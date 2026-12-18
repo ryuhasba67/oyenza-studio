@@ -2033,11 +2033,9 @@ impl App {
         }
     }
 
-    fn oyenza(&self, c: OyenzaCmd) {
-        if let Some(s) = self.services.as_ref() {
-            s.oyenza(c);
-        }
-    }
+    /// Fork: the Oyenza account, money and health are removed, so no command
+    /// ever reaches its service.
+    fn oyenza(&self, _c: OyenzaCmd) {}
 
     fn on_oyenza(&mut self, ev: OyenzaEvent) {
         let now = self.st.now;
@@ -3266,7 +3264,15 @@ impl App {
     /// It follows the full-screen app; the readings and the frame count run
     /// only meanwhile.
     fn sync_game(&mut self) {
-        let want = self.st.settings.game_stats && self.fullscreen_on && !self.st.settings.hide_in_fullscreen && self.selftest.is_none();
+        // Only a game gets the readout: a browser's full-screen video, a media
+        // player or a slideshow keeps the ordinary full-screen behaviour.
+        let in_front = services::fullscreen::fullscreen_pid();
+        let is_game = in_front.and_then(services::sysmon::app_name).is_some_and(|name| !not_a_game(&name));
+        let want = self.st.settings.game_stats
+            && self.fullscreen_on
+            && is_game
+            && !self.st.settings.hide_in_fullscreen
+            && self.selftest.is_none();
         if want != self.st.game.active {
             self.st.game.active = want;
             self.set_peek_hotkey(want);
@@ -3302,7 +3308,7 @@ impl App {
             self.apply_fullscreen(clock::mono());
             return;
         }
-        let pid = services::fullscreen::fullscreen_pid();
+        let pid = in_front;
         if pid != self.game_pid {
             self.game_pid = pid;
             self.st.game.app = pid.and_then(services::sysmon::app_name);
@@ -5953,4 +5959,16 @@ mod tests {
             }
         }
     }
+}
+
+/// Apps that go full screen without being games: browsers, video and music
+/// players, slideshows, meetings and screen recorders.
+fn not_a_game(name: &str) -> bool {
+    const OTHERS: [&str; 28] = [
+        "chrome", "edge", "firefox", "brave", "opera", "vivaldi", "chromium", "coc coc", "cốc cốc",
+        "vlc", "mpv", "potplayer", "kmplayer", "media player", "movies", "netflix", "youtube", "spotify",
+        "powerpoint", "impress", "acrobat", "zoom", "teams", "discord", "photos", "kodi", "plex", "slack",
+    ];
+    let lower = name.to_lowercase();
+    OTHERS.iter().any(|other| lower.contains(other))
 }

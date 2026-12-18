@@ -259,6 +259,7 @@ impl Section {
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
+            Section::Oyenza => false,
             _ => true,
         }
     }
