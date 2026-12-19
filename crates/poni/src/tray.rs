@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn the_theme_submenu_has_every_theme_and_checks_the_one_in_use() {
-        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama"];
+        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura"];
         let choices = theme_choices(&Settings::default());
         assert_eq!(choices.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), names);
         for (i, (label, cmd, _)) in choices.iter().enumerate() {

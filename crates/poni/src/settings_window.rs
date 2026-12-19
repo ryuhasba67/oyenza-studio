@@ -37,7 +37,7 @@ use std::collections::HashMap;
 /// The card, in DIPs. Windows' window gives it room for its shadow and is
 /// less tall on a short screen (the content scrolls).
 pub const CARD_W: f32 = 840.0;
-pub const CARD_H: f32 = 580.0;
+pub const CARD_H: f32 = 812.0;
 /// Its corners when the window draws its own (Windows).
 const RADIUS: f32 = 14.0;
 const SIDEBAR_W: f32 = 220.0;
@@ -1937,9 +1937,11 @@ mod tests {
         apply(&mut st, Key::RememberPage, Act::Toggle);
         assert!(row(Section::Tabs, &st, Key::StartPage).is_some());
         let pages = start_pages(&st);
+        let at = pages.iter().position(|p| *p == PageKind::Media).unwrap();
         apply(&mut st, Key::StartPage, Act::Step(1));
-        assert_eq!(st.settings.start_page, pages[1].key());
-        apply(&mut st, Key::StartPage, Act::Step(-1));
+        assert_eq!(st.settings.start_page, pages[at + 1].key());
+        // Stepping back from the first page wraps to the last one.
+        st.settings.start_page = pages[0].key().to_string();
         apply(&mut st, Key::StartPage, Act::Step(-1));
         assert_eq!(st.settings.start_page, pages[pages.len() - 1].key());
         assert!(!pages.contains(&PageKind::Addons) && !pages.contains(&PageKind::Settings));
@@ -2146,10 +2148,11 @@ mod tests {
         // The content column: the card less the sidebar and the padding.
         let r = Rect::new(SIDEBAR_W + PAD, CONTENT_Y, CARD_W - SIDEBAR_W - 2.0 * PAD, block_h(&state(), &Block::Themes));
         let cards: Vec<Rect> = (0..THEMES.len()).map(|i| theme_card(r, i)).collect();
-        // Five themes: three, then two, the same size.
+        // Seven themes: three, three, then one, the same size.
         assert_eq!(cards.iter().filter(|c| c.y == cards[0].y).count(), 3);
-        assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 2);
-        assert_eq!(r.h, GROUP_TITLE_H + 2.0 * THEME_CARD_H + THEME_GAP);
+        assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 3);
+        assert_eq!(cards.iter().filter(|c| c.y == cards[6].y).count(), 1);
+        assert_eq!(r.h, GROUP_TITLE_H + 3.0 * THEME_CARD_H + 2.0 * THEME_GAP);
         for (i, c) in cards.iter().enumerate() {
             assert_eq!((c.w, c.h), (180.0, THEME_CARD_H), "card {i}");
             assert!(c.x >= r.x && c.right() <= r.right() && c.y >= r.y + GROUP_TITLE_H && c.bottom() <= r.bottom(), "card {i} leaves the block: {c:?}");
