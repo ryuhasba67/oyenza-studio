@@ -862,6 +862,28 @@ pub fn app_name(pid: u32) -> Option<String> {
     Some(file_description(&path).unwrap_or_else(|| display_name(&image)))
 }
 
+/// Where a process's exe is, for the game check.
+pub fn exe_path(pid: u32) -> Option<String> {
+    process_path(u64::from(pid))
+}
+
+/// Whether the exe sits where games are installed: the launchers' library
+/// folders and the usual "Games" folders. An unknown app is never a game
+/// by this test, so a full-screen browser, chat or editor can't be taken
+/// for one.
+pub fn is_known_game(pid: u32) -> bool {
+    const PLACES: [&str; 22] = [
+        "\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\battle.net\\", "\\blizzard",
+        "\\ubisoft", "\\ea games\\", "\\origin games\\", "\\gog galaxy\\games\\", "\\gog games\\",
+        "\\xboxgames\\", "\\roblox\\versions\\", "\\hoyoverse\\", "\\genshin impact", "\\garena",
+        "\\vng\\", "\\league of legends", "\\valorant", "\\games\\", "\\game\\", "\\steamlibrary\\", "\\minecraft",
+    ];
+    exe_path(pid).is_some_and(|p| {
+        let p = p.to_lowercase();
+        PLACES.iter().any(|place| p.contains(place))
+    })
+}
+
 fn process_path(pid: u64) -> Option<String> {
     let pid = u32::try_from(pid).ok()?;
     let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;

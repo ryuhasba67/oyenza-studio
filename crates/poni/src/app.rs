@@ -449,6 +449,8 @@ pub struct App {
     /// The last full-screen state reported, hidden or not.
     fullscreen_on: bool,
     weather_started: bool,
+    /// When the front full-screen window first looked like a game.
+    game_since: Option<f64>,
     /// Step aside: the app windows at the top edge of the island's monitor
     /// (screen pixels, cut to the band along it), as last reported.
     top_windows: Vec<[i32; 4]>,
@@ -711,6 +713,7 @@ impl App {
             fullscreen_hidden: false,
             fullscreen_on: false,
             weather_started: false,
+            game_since: None,
             top_windows: Vec::new(),
             raises_left: 0,
             covered_by: HashSet::new(),
@@ -3297,11 +3300,16 @@ impl App {
     fn sync_game(&mut self) {
         // Only a game gets the readout: a browser's full-screen video, a media
         // player or a slideshow keeps the ordinary full-screen behaviour.
+        // Fork: proof that it is a game (Direct3D exclusive full screen, or a
+        // game library's folder), held for a moment so a window that only
+        // passes through full screen never flashes the readout.
         let in_front = services::fullscreen::fullscreen_pid();
-        let is_game = in_front.and_then(services::sysmon::app_name).is_some_and(|name| !not_a_game(&name));
+        let is_game = self.fullscreen_on && (services::fullscreen::d3d_exclusive() || in_front.is_some_and(services::sysmon::is_known_game));
+        let now = self.st.now;
+        self.game_since = if is_game { self.game_since.or(Some(now)) } else { None };
+        let steady = self.game_since.is_some_and(|since| now - since >= 1.2);
         let want = self.st.settings.game_stats
-            && self.fullscreen_on
-            && is_game
+            && steady
             && !self.st.settings.hide_in_fullscreen
             && self.selftest.is_none();
         if want != self.st.game.active {
@@ -3622,10 +3630,14 @@ impl App {
     }
 
     fn tick(&mut self) {
+        if self.game_since.is_some() && !self.st.game.active {
+            self.sync_game();
+        }
         if !self.weather_started && self.selftest.is_none() {
             self.weather_started = true;
             services::weather::start(self.sink.clone());
             services::control::start(self.sink.clone());
+            services::discord::set_user(&self.st.settings.discord_user);
             services::discord::start(self.sink.clone());
         }
         self.check_recorder_alive();
@@ -3884,9 +3896,6 @@ impl App {
                     // band at the top edge) takes the mouse too.
                     canvas.fill_rect(r, Color::black(1.0 / 255.0));
                 }
-                if !hidden_idle && self.st.settings.glow != poni_core::settings::GlowStyle::Off {
-                    draw_glow(&mut canvas, body, self.st.settings.glow, self.st.accent, now);
-                }
                 if let Some(p) = glass.as_ref() {
                     canvas.glass(p, canvas_r);
                 } else {
@@ -3902,6 +3911,10 @@ impl App {
                     }
                 }
 
+                if !hidden_idle && self.st.settings.glow != poni_core::settings::GlowStyle::Off {
+                    let tint = self.st.settings.glow_color.rgb().map_or(self.st.accent, Color::hex);
+                    draw_glow(&mut canvas, body, self.st.settings.glow, tint, self.st.settings.glow_width.px(), self.st.settings.glow_speed.factor(), now);
+                }
                 if !hidden_idle && self.st.settings.theme == Theme::Sakura && body.h <= 60.0 {
                     draw_petals(&mut canvas, body, now);
                 }
@@ -6013,21 +6026,12 @@ mod tests {
     }
 }
 
-/// Apps that go full screen without being games: browsers, video and music
-/// players, slideshows, meetings and screen recorders.
-fn not_a_game(name: &str) -> bool {
-    const OTHERS: [&str; 28] = [
-        "chrome", "edge", "firefox", "brave", "opera", "vivaldi", "chromium", "coc coc", "cốc cốc",
-        "vlc", "mpv", "potplayer", "kmplayer", "media player", "movies", "netflix", "youtube", "spotify",
-        "powerpoint", "impress", "acrobat", "zoom", "teams", "discord", "photos", "kodi", "plex", "slack",
-    ];
-    let lower = name.to_lowercase();
-    OTHERS.iter().any(|other| lower.contains(other))
-}
-
-/// The edge light: rings of colour just outside the island that fade away
-/// from it. Soft breathes in the accent; Rainbow lets the hue drift round.
-fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::settings::GlowStyle, accent: Color, now: f64) {
+/// The edge light, drawn just inside the island's edge (the window ends at
+/// the island, so nothing outside it would show): one crisp line and a very
+/// faint halo inside it. Breathe fades it in and out, Steady holds, Comet
+/// and Orbit send one or two bright heads round with a tail, Rainbow lets
+/// the hue drift.
+fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::settings::GlowStyle, tint: Color, width: f32, speed: f64, now: f64) {
     use poni_core::settings::GlowStyle;
     let hue = |h: f64| -> Color {
         let h = h.rem_euclid(1.0) * 6.0;
@@ -6040,18 +6044,60 @@ fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::
             4 => (x, 0.0, 1.0),
             _ => (1.0, 0.0, x),
         };
-        Color::rgba(r as f32, g as f32, b as f32, 1.0)
+        Color::rgba(r as f32 * 0.9 + 0.1, g as f32 * 0.9 + 0.1, b as f32 * 0.9 + 0.1, 1.0)
     };
-    let breath = (0.55 + 0.45 * (now * 1.6).sin()) as f32;
-    for (i, grow) in [1.0f32, 3.0, 5.5, 8.0].into_iter().enumerate() {
-        let strength = [0.9, 0.45, 0.2, 0.08][i];
-        let mut c = match style {
-            GlowStyle::Rainbow => hue(now * 0.12 + i as f64 * 0.04),
-            _ => accent,
-        };
-        c.a = strength * if style == GlowStyle::Soft { breath } else { 0.85 };
-        let r = Rect::new(body.x - grow, body.y - grow, body.w + 2.0 * grow, body.h + 2.0 * grow);
-        canvas.stroke_rrect(r, 24.0 + grow, c, 2.4);
+    let radius = (body.h / 2.0).min(24.0);
+    let ring = |canvas: &mut crate::gfx::Canvas<'_>, inset: f32, color: Color, alpha: f32, line: f32| {
+        let mut c = color;
+        c.a = alpha;
+        let r = Rect::new(body.x + inset, body.y + inset, body.w - 2.0 * inset, body.h - 2.0 * inset);
+        canvas.stroke_rrect(r, (radius - inset).max(3.0), c, line);
+    };
+    let line = width;
+    let halo = 1.2 + width;
+    match style {
+        GlowStyle::Off => {}
+        GlowStyle::Steady | GlowStyle::Soft => {
+            let k = if style == GlowStyle::Soft { (0.62 + 0.38 * (now * 1.5 * speed).sin()) as f32 } else { 1.0 };
+            ring(canvas, line / 2.0 + 0.4, tint, 0.9 * k, line);
+            ring(canvas, line + 1.4 + halo / 2.0, tint, 0.10 * k, halo);
+        }
+        GlowStyle::Rainbow => {
+            ring(canvas, line / 2.0 + 0.4, hue(now * 0.10 * speed), 0.9, line);
+            ring(canvas, line + 1.4 + halo / 2.0, hue(now * 0.10 * speed + 0.12), 0.10, halo);
+        }
+        GlowStyle::Chase | GlowStyle::Orbit => {
+            // A faint full line, and heads with tails along the rectangle
+            // just inside it.
+            ring(canvas, line / 2.0 + 0.4, tint, 0.18, line);
+            let inset = line / 2.0 + 0.4;
+            let (x0, y0, w, h) = (body.x + inset, body.y + inset, body.w - 2.0 * inset, body.h - 2.0 * inset);
+            let per = 2.0 * (w + h);
+            let heads = if style == GlowStyle::Orbit { 2 } else { 1 };
+            let front = ((now * 0.20 * speed).rem_euclid(1.0) as f32) * per;
+            let tail = 26;
+            let spacing = (per / 26.0).clamp(2.0, 14.0);
+            for head in 0..heads {
+                let at = front + head as f32 * per / heads as f32;
+                for k in 0..tail {
+                    let s = (at - k as f32 * spacing * 0.5).rem_euclid(per);
+                    let (x, y) = if s < w {
+                        (x0 + s, y0)
+                    } else if s < w + h {
+                        (x0 + w, y0 + (s - w))
+                    } else if s < 2.0 * w + h {
+                        (x0 + w - (s - w - h), y0 + h)
+                    } else {
+                        (x0, y0 + h - (s - 2.0 * w - h))
+                    };
+                    let fade = 1.0 - k as f32 / tail as f32;
+                    let mut c = tint;
+                    c.a = 0.95 * fade * fade;
+                    let size = (line + 0.8) * (0.55 + 0.45 * fade);
+                    canvas.fill_rrect(Rect::new(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, c);
+                }
+            }
+        }
     }
 }
 

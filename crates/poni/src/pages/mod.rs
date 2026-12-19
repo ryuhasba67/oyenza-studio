@@ -245,7 +245,18 @@ impl PageKind {
     /// Notifications, which goes off with its tab (it's offered only where
     /// the copy can read notifications). Oyenza stays; the add-ons' pages come
     /// and go with their switches, AI's with Studio Pro.
-    pub const HIDEABLE: [PageKind; 6] = [PageKind::Media, PageKind::Today, PageKind::Shelf, PageKind::Tasks, PageKind::Focus, PageKind::Notifications];
+    pub const HIDEABLE: [PageKind; 9] = [
+        PageKind::Media,
+        PageKind::Today,
+        PageKind::Shelf,
+        PageKind::Tasks,
+        PageKind::Focus,
+        // Fork: these can be switched off too. Notifications stays last.
+        PageKind::Control,
+        PageKind::Discord,
+        PageKind::Addons,
+        PageKind::Notifications,
+    ];
 
     pub fn hideable(self) -> bool {
         Self::HIDEABLE.contains(&self)
@@ -798,7 +809,7 @@ mod tests {
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
         assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Tasks, Focus, Addons]);
         st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
         // The add-ons' pages come after Oyenza (Health, Oyenza's steps, first), before the "+".
         for id in ["system", "script", "health"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
@@ -814,20 +825,20 @@ mod tests {
         let mut st = state();
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
-        // Oyenza and the "+" can't be hidden.
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Shelf, Focus, Addons]);
+        // Home can't be hidden; the "+" can in this fork.
+        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Shelf, Focus]);
         assert_eq!(first_tab(&st), Oyenza);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Focus]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
         // Every one of them hidden: the island opens on Oyenza.
         st.settings.hidden_tabs = PageKind::HIDEABLE.iter().map(|p| p.key().to_string()).collect();
         st.page = Oyenza;
-        assert_eq!(tabs(&st), [Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Oyenza]);
         assert_eq!(first_tab(&st), Oyenza);
         // A start on a hidden page opens on the first tab instead.
         let mut settings = poni_core::settings::Settings::default();
@@ -930,7 +941,7 @@ mod tests {
         // The download can't read other apps' notifications: no tab, nothing listens.
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..5], "Settings doesn't offer it");
+        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..8], "Settings doesn't offer it");
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));

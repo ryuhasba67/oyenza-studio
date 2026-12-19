@@ -15,6 +15,23 @@ use std::time::Duration;
 const INTENTS: u64 = (1 << 0) | (1 << 7);
 /// Raised by the page when the token was saved or forgotten.
 static RESTART: AtomicBool = AtomicBool::new(false);
+/// Your own user id, if you gave it: the room you are in comes first, and
+/// joins elsewhere stay quiet while you are in a room.
+static USER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_user(id: &str) {
+    if let Ok(mut user) = USER.lock() {
+        let id = id.trim().to_owned();
+        if *user != id {
+            *user = id;
+            RESTART.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+fn my_id() -> String {
+    USER.lock().map(|u| u.clone()).unwrap_or_default()
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Link {
@@ -29,6 +46,8 @@ pub enum Link {
 pub struct Room {
     pub name: String,
     pub members: Vec<String>,
+    /// The room you are in.
+    pub mine: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -127,7 +146,17 @@ impl World {
         }
     }
 
+    fn my_room(&self) -> Option<&String> {
+        let me = my_id();
+        if me.is_empty() {
+            None
+        } else {
+            self.inside.get(&me)
+        }
+    }
+
     fn view(&self) -> Vec<Room> {
+        let mine = self.my_room();
         let mut out: Vec<Room> = Vec::new();
         for (id, name) in &self.rooms {
             let mut members: Vec<String> = self
@@ -138,10 +167,10 @@ impl World {
                 .collect();
             if !members.is_empty() {
                 members.sort();
-                out.push(Room { name: name.clone(), members });
+                out.push(Room { name: name.clone(), members, mine: mine == Some(id) });
             }
         }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.sort_by(|a, b| b.mine.cmp(&a.mine).then_with(|| a.name.cmp(&b.name)));
         out
     }
 }
@@ -211,7 +240,8 @@ fn session(sink: &EventSink, token: &str) -> Result<(), String> {
                         match d["channel_id"].as_str() {
                             Some(room) => {
                                 world.inside.insert(user.to_owned(), room.to_owned());
-                                if before.as_deref() != Some(room) && user != world.me && ready {
+                                let elsewhere = world.my_room().is_some_and(|mine| mine != room);
+                                if before.as_deref() != Some(room) && user != world.me && ready && !elsewhere {
                                     let who = world.names.get(user).cloned().unwrap_or_else(|| "Someone".into());
                                     let room = world.rooms.get(room).cloned().unwrap_or_else(|| "a voice room".into());
                                     sink.send(AppEvent::Discord(DiscordEvent::Joined { who, room }));

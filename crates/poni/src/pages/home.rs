@@ -1,21 +1,23 @@
 //! Home: the Oyenza tab's page in this fork. One look at the time, the
-//! weather, what is playing, the PC's load and the tasks still open.
+//! weather and the days ahead, what is playing, the PC's load and the tasks
+//! still open.
 
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::state::AppState;
 use crate::ui::Ui;
-use poni_core::datetime::{fmt_clock, fmt_date_short};
+use poni_core::datetime::{fmt_clock, fmt_date_short, WEEKDAY_SHORT};
 use poni_core::geom::{palette, Rect};
 
-const HEIGHT: f32 = 150.0;
-const TOP_H: f32 = 52.0;
-const PLAY_H: f32 = 40.0;
-const GAP: f32 = 10.0;
-const CHIP_H: f32 = 36.0;
+const TOP_H: f32 = 58.0;
+const FORECAST_H: f32 = 66.0;
+const PLAY_H: f32 = 42.0;
+const CHIP_H: f32 = 34.0;
+const GAP: f32 = 8.0;
+const R: f32 = 12.0;
 
 pub fn height(_st: &AppState) -> f32 {
-    HEIGHT
+    TOP_H + GAP + FORECAST_H + GAP + PLAY_H + GAP + CHIP_H
 }
 
 pub fn next_wake(_st: &AppState) -> Option<f64> {
@@ -23,25 +25,46 @@ pub fn next_wake(_st: &AppState) -> Option<f64> {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    let area = Rect::new(area.x, area.y, area.w, HEIGHT);
     let dim = TextStyle::footnote().color(palette::TEXT_DIM);
+    let faint = TextStyle::caption().color(palette::TEXT_FAINT);
+    let mut y = area.y;
 
-    // ---- Time and date on the left, the weather on the right.
-    let top = Rect::new(area.x, area.y, area.w, TOP_H);
+    // ---- Time and date on the left; the weather now on the right.
+    let top = Rect::new(area.x, y, area.w, TOP_H);
     let time = fmt_clock(&st.local, st.settings.use_24h);
-    ui.c.text(&time, Rect::new(top.x, top.y, top.w * 0.6, 32.0), &TextStyle::display().weight(Weight::Semibold).tabular());
-    ui.c.text(&fmt_date_short(&st.local), Rect::new(top.x, top.y + 32.0, top.w * 0.6, 18.0), &dim);
+    ui.c.text(&time, Rect::new(top.x + 2.0, top.y, top.w * 0.5, 36.0), &TextStyle::display().weight(Weight::Semibold).tabular());
+    ui.c.text(&fmt_date_short(&st.local), Rect::new(top.x + 3.0, top.y + 38.0, top.w * 0.5, 18.0), &dim);
     if let Some(w) = st.weather {
         let right = top.right();
-        ui.c.icon(w.sky.icon(), Rect::new(right - 110.0, top.y + 6.0, 24.0, 24.0), palette::TEXT);
-        let deg = format!("{}°", w.temp_c);
-        ui.c.text(&deg, Rect::new(right - 80.0, top.y + 2.0, 80.0, 32.0), &TextStyle::headline().weight(Weight::Semibold).tabular().right());
-        ui.c.text("Ha Dong", Rect::new(right - 110.0, top.y + 32.0, 110.0, 18.0), &dim.clone().right());
+        ui.c.icon(w.sky.icon(), Rect::new(right - 128.0, top.y + 4.0, 30.0, 30.0), palette::TEXT);
+        ui.c.text(&format!("{}°", w.temp_c), Rect::new(right - 92.0, top.y, 92.0, 38.0), &TextStyle::headline().weight(Weight::Semibold).tabular().right());
+        let more = format!("Feels {}° · {}% · {} km/h", w.feels_c, w.humidity, w.wind_kmh);
+        ui.c.text(&more, Rect::new(right - 210.0, top.y + 40.0, 210.0, 16.0), &faint.clone().right());
     }
+    y += TOP_H + GAP;
+
+    // ---- The days ahead.
+    let strip = Rect::new(area.x, y, area.w, FORECAST_H);
+    ui.c.fill_rrect(strip, R, palette::SURFACE_HOVER);
+    match st.weather {
+        Some(w) if w.days_n > 0 => {
+            let cell = strip.w / w.days_n as f32;
+            for (i, d) in w.days[..w.days_n].iter().enumerate() {
+                let c = Rect::new(strip.x + i as f32 * cell, strip.y, cell, strip.h);
+                let label = if i == 0 { "Today" } else { WEEKDAY_SHORT[d.weekday as usize % 7] };
+                let ink = if i == 0 { palette::TEXT } else { palette::TEXT_DIM };
+                ui.c.text(label, Rect::new(c.x, c.y + 6.0, c.w, 16.0), &TextStyle::caption().weight(Weight::Semibold).color(ink).center());
+                ui.c.icon(d.sky.icon(), Rect::new(c.center().x - 10.0, c.y + 24.0, 20.0, 20.0), ink);
+                ui.c.text(&format!("{}° {}°", d.high, d.low), Rect::new(c.x, c.y + 46.0, c.w, 16.0), &TextStyle::caption().tabular().color(palette::TEXT_DIM).center());
+            }
+        }
+        _ => ui.c.text("Weather loading…", Rect::new(strip.x, strip.y, strip.w, strip.h), &dim.clone().center()),
+    }
+    y += FORECAST_H + GAP;
 
     // ---- What is playing.
-    let play = Rect::new(area.x, area.y + TOP_H + GAP, area.w, PLAY_H);
-    ui.c.fill_rrect(play, 10.0, palette::SURFACE_HOVER);
+    let play = Rect::new(area.x, y, area.w, PLAY_H);
+    ui.c.fill_rrect(play, R, palette::SURFACE_HOVER);
     let art = Rect::new(play.x + 6.0, play.y + 6.0, PLAY_H - 12.0, PLAY_H - 12.0);
     match st.media.as_ref() {
         Some(m) => {
@@ -51,16 +74,17 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             }
             let x = art.right() + 10.0;
             let w = play.right() - x - 10.0;
-            let line = if m.artist.is_empty() { m.title.clone() } else { format!("{} · {}", m.title, m.artist) };
-            ui.c.text(&line, Rect::new(x, play.y, w, play.h), &TextStyle::body().weight(Weight::Semibold));
+            ui.c.text(&m.title, Rect::new(x, play.y + 4.0, w, 18.0), &TextStyle::footnote().weight(Weight::Semibold));
+            ui.c.text(&m.artist, Rect::new(x, play.y + 21.0, w, 16.0), &faint);
         }
         None => {
             ui.c.icon(Icon::Music, art.inset(3.0, 3.0), palette::TEXT_FAINT);
             ui.c.text("Nothing playing", Rect::new(art.right() + 10.0, play.y, play.w - art.w - 24.0, play.h), &dim);
         }
     }
+    y += PLAY_H + GAP;
 
-    // ---- Chips: battery (or CPU), memory and open tasks.
+    // ---- Chips: battery, CPU, memory and open tasks.
     let open = st.store.tasks.tasks.iter().filter(|t| !t.done).count();
     let mut chips: Vec<(Icon, String)> = Vec::new();
     if st.power.has_battery {
@@ -72,11 +96,10 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         chips.push((Icon::Memory, format!("RAM {mem:.0}%")));
     }
     chips.push((Icon::ListChecks, format!("{open} open")));
-    let y = play.bottom() + GAP;
     let cw = (area.w - GAP * (chips.len() as f32 - 1.0)) / chips.len() as f32;
     for (i, (icon, label)) in chips.iter().enumerate() {
         let r = Rect::new(area.x + i as f32 * (cw + GAP), y, cw, CHIP_H);
-        ui.c.fill_rrect(r, 10.0, palette::SURFACE_HOVER);
+        ui.c.fill_rrect(r, R, palette::SURFACE_HOVER);
         ui.c.icon(*icon, Rect::new(r.x + 10.0, r.center().y - 8.0, 16.0, 16.0), palette::TEXT_DIM);
         ui.c.text(label, Rect::new(r.x + 32.0, r.y, r.w - 36.0, r.h), &TextStyle::footnote().weight(Weight::Semibold).tabular());
     }

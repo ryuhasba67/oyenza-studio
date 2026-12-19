@@ -323,6 +323,7 @@ impl PhoneDrop {
 pub struct PageUiState {
     pub task_input: String,
     pub discord_input: String,
+    pub discord_user_input: String,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
     /// The Today page's list: how far it's scrolled (DIPs), the date clicked

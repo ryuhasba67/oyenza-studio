@@ -55,10 +55,96 @@ pub enum Theme {
 pub enum GlowStyle {
     #[default]
     Off,
-    /// The theme's accent, breathing slowly.
+    /// The colour, breathing slowly.
     Soft,
+    /// The colour, steady.
+    Steady,
+    /// One short comet circling the edge.
+    Chase,
+    /// Two comets, opposite each other.
+    Orbit,
     /// Colours drifting round the whole edge.
     Rainbow,
+}
+
+/// How thick the edge light's line is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowWidth {
+    Thin,
+    #[default]
+    Normal,
+    Bold,
+}
+
+impl GlowWidth {
+    pub fn px(self) -> f32 {
+        match self {
+            GlowWidth::Thin => 1.0,
+            GlowWidth::Normal => 1.6,
+            GlowWidth::Bold => 2.6,
+        }
+    }
+}
+
+/// How fast the moving kinds of edge light go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl GlowSpeed {
+    pub fn factor(self) -> f64 {
+        match self {
+            GlowSpeed::Slow => 0.5,
+            GlowSpeed::Normal => 1.0,
+            GlowSpeed::Fast => 1.8,
+        }
+    }
+}
+
+/// The edge light's colour: the theme's own, or a preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowColor {
+    #[default]
+    Theme,
+    Pink,
+    Lavender,
+    Ice,
+    Mint,
+    Gold,
+}
+
+impl GlowColor {
+    pub const ALL: [GlowColor; 6] = [GlowColor::Theme, GlowColor::Pink, GlowColor::Lavender, GlowColor::Ice, GlowColor::Mint, GlowColor::Gold];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GlowColor::Theme => "Theme",
+            GlowColor::Pink => "Pink",
+            GlowColor::Lavender => "Lavender",
+            GlowColor::Ice => "Ice",
+            GlowColor::Mint => "Mint",
+            GlowColor::Gold => "Gold",
+        }
+    }
+
+    /// `None`: the theme's accent.
+    pub fn rgb(self) -> Option<u32> {
+        match self {
+            GlowColor::Theme => None,
+            GlowColor::Pink => Some(0xF4A7BC),
+            GlowColor::Lavender => Some(0xB9A6F2),
+            GlowColor::Ice => Some(0x9FD3F5),
+            GlowColor::Mint => Some(0x9BE3C4),
+            GlowColor::Gold => Some(0xF2CF7A),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +173,15 @@ pub struct Settings {
     /// The edge light (fork); files from before it have none.
     #[serde(default)]
     pub glow: GlowStyle,
+    #[serde(default)]
+    pub glow_color: GlowColor,
+    #[serde(default)]
+    pub glow_width: GlowWidth,
+    #[serde(default)]
+    pub glow_speed: GlowSpeed,
+    /// Your Discord user id, so the Discord tab can show the room you are in.
+    #[serde(default)]
+    pub discord_user: String,
     pub use_24h: bool,
     /// Delay before hover expands the island.
     pub hover_delay_ms: u32,
@@ -288,6 +383,10 @@ impl Default for Settings {
             theme: Theme::Classic,
             idle_style: IdleStyle::Clock,
             glow: GlowStyle::Off,
+            glow_color: GlowColor::Theme,
+            glow_width: GlowWidth::Normal,
+            glow_speed: GlowSpeed::Normal,
+            discord_user: String::new(),
             use_24h: true,
             hover_delay_ms: 220,
             collapse_delay_ms: 0,

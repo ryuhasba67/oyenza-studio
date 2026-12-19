@@ -37,7 +37,7 @@ use std::collections::HashMap;
 /// The card, in DIPs. Windows' window gives it room for its shadow and is
 /// less tall on a short screen (the content scrolls).
 pub const CARD_W: f32 = 840.0;
-pub const CARD_H: f32 = 812.0;
+pub const CARD_H: f32 = 980.0;
 /// Its corners when the window draws its own (Windows).
 const RADIUS: f32 = 14.0;
 const SIDEBAR_W: f32 = 220.0;
@@ -282,6 +282,9 @@ pub enum Key {
     IdleLook,
     /// The edge light (fork).
     Glow,
+    GlowColor,
+    GlowWidth,
+    GlowSpeed,
     HoverDelay,
     CloseDelay,
     Width,
@@ -488,18 +491,60 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 ),
                 Block::Group(
                     Some("Edge light"),
-                    vec![item(
-                        Key::Glow,
-                        "Border light",
-                        Some("A light round the island's edge"),
-                        Ctl::Choice(
-                            vec!["Off", "Soft", "Rainbow"],
-                            Some(match s.glow {
-                                poni_core::settings::GlowStyle::Off => 0,
-                                poni_core::settings::GlowStyle::Soft => 1,
-                                poni_core::settings::GlowStyle::Rainbow => 2,
-                            }),
+                    vec![
+                        item(
+                            Key::Glow,
+                            "Border light",
+                            Some("A light running round the island's edge"),
+                            Ctl::Choice(
+                                vec!["Off", "Breathe", "Steady", "Comet", "Orbit", "Rainbow"],
+                                Some(match s.glow {
+                                    poni_core::settings::GlowStyle::Off => 0,
+                                    poni_core::settings::GlowStyle::Soft => 1,
+                                    poni_core::settings::GlowStyle::Steady => 2,
+                                    poni_core::settings::GlowStyle::Chase => 3,
+                                    poni_core::settings::GlowStyle::Orbit => 4,
+                                    poni_core::settings::GlowStyle::Rainbow => 5,
+                                }),
+                            ),
                         ),
+                        item(
+                            Key::GlowColor,
+                            "Light colour",
+                            Some("The theme's own colour, or a preset"),
+                            Ctl::Choice(
+                                poni_core::settings::GlowColor::ALL.iter().map(|c| c.name()).collect(),
+                                poni_core::settings::GlowColor::ALL.iter().position(|c| *c == s.glow_color),
+                            ),
+                        ),
+                        item(
+                            Key::GlowWidth,
+                            "Line thickness",
+                            None,
+                            Ctl::Choice(
+                                vec!["Thin", "Normal", "Bold"],
+                                Some(match s.glow_width {
+                                    poni_core::settings::GlowWidth::Thin => 0,
+                                    poni_core::settings::GlowWidth::Normal => 1,
+                                    poni_core::settings::GlowWidth::Bold => 2,
+                                }),
+                            ),
+                        ),
+                        item(
+                            Key::GlowSpeed,
+                            "Speed",
+                            Some("For Breathe, Comet, Orbit and Rainbow"),
+                            Ctl::Choice(
+                                vec!["Slow", "Normal", "Fast"],
+                                Some(match s.glow_speed {
+                                    poni_core::settings::GlowSpeed::Slow => 0,
+                                    poni_core::settings::GlowSpeed::Normal => 1,
+                                    poni_core::settings::GlowSpeed::Fast => 2,
+                                }),
+                            ),
+                        ),
+                    ],
+                ),
                     )],
                 ),
             ]
@@ -753,8 +798,26 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::Glow => match act {
             Act::Pick(i) => {
                 use poni_core::settings::GlowStyle;
-                s.glow = [GlowStyle::Off, GlowStyle::Soft, GlowStyle::Rainbow].get(i).copied().unwrap_or(GlowStyle::Off);
+                s.glow = [GlowStyle::Off, GlowStyle::Soft, GlowStyle::Steady, GlowStyle::Chase, GlowStyle::Orbit, GlowStyle::Rainbow].get(i).copied().unwrap_or(GlowStyle::Off);
             }
+            _ => return,
+        },
+        Key::GlowWidth => match act {
+            Act::Pick(i) => {
+                use poni_core::settings::GlowWidth;
+                s.glow_width = [GlowWidth::Thin, GlowWidth::Normal, GlowWidth::Bold].get(i).copied().unwrap_or_default();
+            }
+            _ => return,
+        },
+        Key::GlowSpeed => match act {
+            Act::Pick(i) => {
+                use poni_core::settings::GlowSpeed;
+                s.glow_speed = [GlowSpeed::Slow, GlowSpeed::Normal, GlowSpeed::Fast].get(i).copied().unwrap_or_default();
+            }
+            _ => return,
+        },
+        Key::GlowColor => match act {
+            Act::Pick(i) => s.glow_color = poni_core::settings::GlowColor::ALL.get(i).copied().unwrap_or_default(),
             _ => return,
         },
         Key::HoverDelay => match act {

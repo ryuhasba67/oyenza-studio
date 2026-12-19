@@ -594,6 +594,13 @@ fn is_cloaked(hwnd: HWND) -> bool {
 
 /// The process of the window that makes the island's monitor full screen
 /// (the game, under Show over games). UI thread only; None when nothing does.
+/// True while a program has the screen in Direct3D exclusive full screen:
+/// only games do that.
+pub fn d3d_exclusive() -> bool {
+    // SAFETY: A read-only shell query.
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
 pub fn fullscreen_pid() -> Option<u32> {
     let w = current()?;
     if !w.fullscreen.get() {
