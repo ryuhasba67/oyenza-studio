@@ -13,7 +13,7 @@ use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eCommunications, eConsole, eMultimedia, eRender, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
-use windows::Win32::UI::Shell::PropertiesSystem::PropVariantToStringAlloc;
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
@@ -143,10 +143,11 @@ fn devices() -> Vec<Device> {
                 let device = active.Item(i)?;
                 let Some(id) = id_of(&device) else { continue };
                 let store = device.OpenPropertyStore(STGM_READ)?;
-                let value = store.GetValue(&PKEY_Device_FriendlyName)?;
-                let raw = PropVariantToStringAlloc(&value)?;
-                let name = raw.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(raw.0.cast()));
+                let mut value = store.GetValue(&PKEY_Device_FriendlyName)?;
+                // The friendly name is a VT_LPWSTR.
+                let raw = value.Anonymous.Anonymous.Anonymous.pwszVal;
+                let name = if raw.is_null() { String::new() } else { raw.to_string().unwrap_or_default() };
+                let _ = PropVariantClear(&mut value);
                 found.push(Device { current: current.as_deref() == Some(id.as_str()), id, name });
             }
             Ok(found)
