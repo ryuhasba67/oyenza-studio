@@ -98,6 +98,11 @@ pub fn oyenza_link_path() -> PathBuf {
     cache_dir().join("oyenza-link.bin")
 }
 
+/// The Discord bot's token (`services::discord`), sealed with DPAPI.
+pub fn discord_token_path() -> PathBuf {
+    cache_dir().join("discord-token.bin")
+}
+
 /// Add-on files, one folder per add-on (`services::addons`). Local, never
 /// roaming: a PC that hasn't them downloads them again. Switching an add-on
 /// off or uninstalling removes them.

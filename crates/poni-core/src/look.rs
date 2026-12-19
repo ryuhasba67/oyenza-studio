@@ -297,6 +297,34 @@ pub const DIORAMA_NIGHT: Look = Look {
     ],
 };
 
+/// Minimal: graphite, a hairline edge, ink a little softer than white.
+pub const MINIMAL: Look = Look {
+    ground: Color::hex(0x161618),
+    ink: Color::hex(0xF2F2F4),
+    accent: Some(Color::hex(0xD4D4DA)),
+    border: Color::white(0.08),
+    light: false,
+    font: None,
+    material: Material::Solid,
+    shape: Shape::Notch,
+    frame: None,
+    swaps: &[],
+};
+
+/// Sakura: dark plum so the pink reads clearly, and blush-white ink.
+pub const SAKURA: Look = Look {
+    ground: Color::hex(0x1E1419),
+    ink: Color::hex(0xFFF4F7),
+    accent: Some(Color::hex(0xF4A7BC)),
+    border: Color::rgba(0.96, 0.65, 0.74, 0.24),
+    light: false,
+    font: None,
+    material: Material::Solid,
+    shape: Shape::Notch,
+    frame: None,
+    swaps: &[],
+};
+
 /// The theme's look. Glass starts dark; the app picks [`glass`] light or
 /// dark from what's behind the island and the Windows mode, and
 /// [`diorama`] by day or at night from the picture's sun.
@@ -307,6 +335,8 @@ pub fn of(theme: Theme) -> &'static Look {
         Theme::Glass => &GLASS_DARK,
         Theme::Pill => &PILL,
         Theme::Diorama => &DIORAMA_DAY,
+        Theme::Minimal => &MINIMAL,
+        Theme::Sakura => &SAKURA,
     }
 }
 
@@ -322,6 +352,8 @@ pub fn around_notch(theme: Theme) -> &'static Look {
         Theme::Glass => &GLASS_DARK,
         Theme::Pill => &PILL,
         Theme::Diorama => &DIORAMA_DAY,
+        Theme::Minimal => &MINIMAL,
+        Theme::Sakura => &SAKURA,
     }
 }
 

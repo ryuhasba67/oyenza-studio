@@ -175,6 +175,9 @@ pub enum AppEvent {
     Update(crate::services::update::UpdateEvent),
     /// Where Windows says the PC is (`services::location`), for prayer times.
     Located(crate::services::location::Located),
+    Weather(crate::services::weather::Weather),
+    Control(crate::services::control::ControlState),
+    Discord(crate::services::discord::DiscordEvent),
     /// One of prayer times' online city files (`services::cities`).
     Cities { file: String, got: Result<poni_core::prayer::World, String> },
     /// The Stocks page's prices, names and years (`services::stocks`).

@@ -82,6 +82,12 @@ pub enum Icon {
     Script,
     /// A crescent moon: Prayer times.
     Moon,
+    /// Weather: sun, cloud, rain, snow and storm.
+    Sun,
+    Cloud,
+    Rain,
+    Snow,
+    Storm,
     /// Stop (the adzan): a rounded square.
     Stop,
     /// A new version: an arrow down into a tray.
@@ -335,6 +341,11 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         // A circle (r 8) less a second one (r 7) up and to the right: both arcs meet where the circles cross.
         Moon => p![s("M19.77 13.9A8 8 0 1 1 10.1 4.23A7 7 0 0 0 19.77 13.9Z")],
         Script => p![s("M10 6.5h10"), s("M10 12h10"), s("M10 17.5h6.5"), f("M3.6 9.3v5.4a.8.8 0 0 0 1.2.7l4.3-2.7a.8.8 0 0 0 0-1.4L4.8 8.6a.8.8 0 0 0-1.2.7z")],
+        Sun => p![s("M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9Z"), s("M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4")],
+        Cloud => p![s("M7 18.5a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 9.5a4.5 4.5 0 0 1 .5 9Z")],
+        Rain => p![s("M7 15.5a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 6.5a4.5 4.5 0 0 1 .5 9Z"), s("M8.5 18.5l-1 2.5M12.5 18.5l-1 2.5M16.5 18.5l-1 2.5")],
+        Snow => p![s("M7 15.5a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 6.5a4.5 4.5 0 0 1 .5 9Z"), s("M8 19h.01M12 20.5h.01M16 19h.01")],
+        Storm => p![s("M7 15.5a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 6.5a4.5 4.5 0 0 1 .5 9Z"), s("M12.5 14.5l-2.5 4h3l-2.5 4")],
         Stop => p![f("M8.2 6.5h7.6a1.7 1.7 0 0 1 1.7 1.7v7.6a1.7 1.7 0 0 1-1.7 1.7H8.2a1.7 1.7 0 0 1-1.7-1.7V8.2a1.7 1.7 0 0 1 1.7-1.7z")],
         Record => p![f("M6.5 12a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z")],
         Recorder => p![s(CIRCLE_9), f("M8.5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z")],

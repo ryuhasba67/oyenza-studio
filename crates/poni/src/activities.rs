@@ -65,7 +65,9 @@ pub enum Mode {
 /// a short pause doesn't morph the island away and back.
 const MEDIA_GRACE: f64 = 30.0;
 /// The media pill, and its width while it peeks at a new track's title.
-const MEDIA_W: f32 = 120.0;
+const MEDIA_W: f32 = 150.0;
+/// The idle clock's weather: the icon, a gap and "-12°".
+const WEATHER_W: f32 = 50.0;
 const MEDIA_PEEK_W: f32 = 300.0;
 /// After a peek ends its text may still draw this long, so it fades out with
 /// the narrowing pill instead of vanishing. Outside this window the title
@@ -274,7 +276,8 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
                     None => 0.0,
                 };
                 let lead = if oyen::on(st.settings.theme) { OYEN_CLOCK_LEAD } else { 0.0 };
-                Geom::new(base + badge + lead, 30.0, 14.0)
+                let weather = if st.weather.is_some() { WEATHER_W } else { 0.0 };
+                Geom::new(base + badge + lead + weather, 30.0, 14.0)
             }
             IdleStyle::Minimal => Geom::new(150.0, 26.0, 12.0),
             // A little taller than the eyes, so his ears clear the top edge.
@@ -441,8 +444,28 @@ fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
             };
             let time = fmt_clock(&st.local, st.settings.use_24h);
             let ts = TextStyle::body().weight(Weight::Semibold).tabular();
+            // Weather first: icon and degrees, then the clock.
+            let weather = st.weather.map(|w| {
+                let icon = match w.sky {
+                    crate::services::weather::Sky::Clear => Icon::Sun,
+                    crate::services::weather::Sky::Night => Icon::Moon,
+                    crate::services::weather::Sky::Cloudy => Icon::Cloud,
+                    crate::services::weather::Sky::Rain => Icon::Rain,
+                    crate::services::weather::Sky::Snow => Icon::Snow,
+                    crate::services::weather::Sky::Storm => Icon::Storm,
+                };
+                (icon, format!("{}°", w.temp_c))
+            });
+            let wts = TextStyle::body().weight(Weight::Semibold).tabular().color(palette::TEXT_DIM);
+            let ww = weather.as_ref().map_or(0.0, |(_, t)| 15.0 + 4.0 + ui.c.measure(t, &wts, 100.0).0 + 12.0);
             let Some(badge) = clock_badge(st) else {
-                ui.c.text(&time, body, &ts.center());
+                let (tw, _) = ui.c.measure(&time, &ts, 400.0);
+                let x0 = body.center().x - (ww + tw) / 2.0;
+                if let Some((icon, deg)) = &weather {
+                    ui.c.icon(*icon, Rect::new(x0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
+                    ui.c.text(deg, Rect::new(x0 + 19.0, body.y, ww, body.h), &wts);
+                }
+                ui.c.text(&time, Rect::new(x0 + ww, body.y, tw + 2.0, body.h), &ts);
                 return;
             };
             // Badge + gap + time, centred as one group.
@@ -455,7 +478,12 @@ fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
                     (ui.c.measure(&s, &pct_ts, 100.0).0, s)
                 }
             };
-            let x0 = body.center().x - (bw + BADGE_GAP + tw) / 2.0;
+            let x0 = body.center().x - (ww + bw + BADGE_GAP + tw) / 2.0;
+            if let Some((icon, deg)) = &weather {
+                ui.c.icon(*icon, Rect::new(x0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
+                ui.c.text(deg, Rect::new(x0 + 19.0, body.y, ww, body.h), &wts);
+            }
+            let x0 = x0 + ww;
             match badge {
                 ClockBadge::Charging => {
                     let r = Rect::new(x0 - BOLT_INSET, cy - BOLT / 2.0, BOLT, BOLT);
@@ -589,6 +617,13 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
         oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
     } else {
         equalizer(ui, eq, st.media_accent(), playing, st.now);
+    }
+    if !sings && alpha < 0.99 {
+        // The clock stays in the middle until the title peeks over it.
+        let ts = TextStyle::body().weight(Weight::Semibold).tabular();
+        let time = fmt_clock(&st.local, st.settings.use_24h);
+        let mid = Rect::new(art.right() + 4.0, body.y, eq.x - art.right() - 8.0, body.h);
+        ui.c.with_alpha(1.0 - alpha, |c| c.text(&time, mid, &ts.center()));
     }
     if sings {
         use crate::pill::media::{middle, PAUSED_TEXT, TEXT_CLEAR};

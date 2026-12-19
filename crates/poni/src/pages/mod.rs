@@ -11,6 +11,8 @@
 
 pub mod addons;
 pub mod caffeine;
+pub mod control;
+pub mod discord;
 pub mod card;
 pub mod downloads;
 pub mod downloads_offer;
@@ -20,6 +22,7 @@ pub mod ielts;
 pub mod media;
 pub mod notes;
 pub mod notifications;
+pub mod home;
 pub mod oyenza;
 pub mod prayer;
 pub mod record;
@@ -68,6 +71,10 @@ pub enum PageKind {
     /// Oyenza, with Oyen himself as its tab (`oyen::tab`): signed out, the
     /// way to sign in; signed in, the money by day.
     Oyenza,
+    /// Volume, output device, Wi-Fi and Bluetooth (fork).
+    Control,
+    /// Who is in the voice rooms of your Discord server (fork).
+    Discord,
     /// The Health add-on's page, while it is on ([`tabs`]): the steps
     /// Oyenza sends, so its tab sits beside Oyenza's.
     Health,
@@ -107,14 +114,16 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 20] = [
+    pub const ALL: [PageKind; 22] = [
+        PageKind::Oyenza,
+        PageKind::Control,
+        PageKind::Discord,
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
         PageKind::Tasks,
         PageKind::Focus,
         PageKind::Ai,
-        PageKind::Oyenza,
         PageKind::Health,
         PageKind::Ielts,
         PageKind::Notes,
@@ -145,6 +154,8 @@ impl PageKind {
             PageKind::Script => "script",
             PageKind::Record => "record",
             PageKind::Oyenza => "oyenza",
+            PageKind::Control => "control",
+            PageKind::Discord => "discord",
             PageKind::Prayer => "prayer",
             PageKind::Stocks => "stocks",
             PageKind::Caffeine => "caffeine",
@@ -175,7 +186,9 @@ impl PageKind {
             PageKind::System => "System",
             PageKind::Script => "Script",
             PageKind::Record => "Record",
-            PageKind::Oyenza => "Oyenza",
+            PageKind::Oyenza => "Home",
+            PageKind::Control => "Control",
+            PageKind::Discord => "Discord",
             PageKind::Prayer => "Prayer",
             PageKind::Stocks => "Stocks",
             PageKind::Caffeine => "Caffeine",
@@ -201,6 +214,8 @@ impl PageKind {
             PageKind::Script => Icon::Script,
             PageKind::Record => Icon::Recorder,
             PageKind::Oyenza => Icon::Wallet,
+            PageKind::Control => Icon::Sliders,
+            PageKind::Discord => Icon::Headphones,
             PageKind::Prayer => Icon::Moon,
             PageKind::Stocks => Icon::Stocks,
             PageKind::Caffeine => Icon::Coffee,
@@ -313,7 +328,9 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::System => system::height(st),
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
-        PageKind::Oyenza => oyenza::height(st),
+        PageKind::Oyenza => home::height(st),
+        PageKind::Control => control::height(st),
+        PageKind::Discord => discord::height(st),
         PageKind::Prayer => prayer::height(st),
         PageKind::Stocks => stocks::height(st),
         PageKind::Caffeine => caffeine::height(st),
@@ -332,7 +349,9 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
     let wake = match page {
         PageKind::Tasks => tasks::next_wake(st),
         PageKind::Shelf => shelf::next_wake(st),
-        PageKind::Oyenza => oyenza::next_wake(st),
+        PageKind::Oyenza => home::next_wake(st),
+        PageKind::Control => control::next_wake(st),
+        PageKind::Discord => discord::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
@@ -456,7 +475,9 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::System => system::draw(ui, st, area),
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
-        PageKind::Oyenza => oyenza::draw(ui, st, area),
+        PageKind::Oyenza => home::draw(ui, st, area),
+        PageKind::Control => control::draw(ui, st, area),
+        PageKind::Discord => discord::draw(ui, st, area),
         PageKind::Prayer => prayer::draw(ui, st, area),
         PageKind::Stocks => stocks::draw(ui, st, area),
         PageKind::Caffeine => caffeine::draw(ui, st, area),

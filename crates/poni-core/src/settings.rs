@@ -43,6 +43,22 @@ pub enum Theme {
     /// that rolls from the house to the tree when night falls
     /// (`crates/studio-diorama`). Everything else is Pill's.
     Diorama,
+    /// Minimal (fork): a soft graphite island, thin edge, quiet grey accent.
+    Minimal,
+    /// Sakura (fork): a dark plum island with cherry-blossom pink.
+    Sakura,
+}
+
+/// A light that runs round the island's edge (fork).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowStyle {
+    #[default]
+    Off,
+    /// The theme's accent, breathing slowly.
+    Soft,
+    /// Colours drifting round the whole edge.
+    Rainbow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +84,9 @@ pub struct Settings {
     pub settings_version: u32,
     pub theme: Theme,
     pub idle_style: IdleStyle,
+    /// The edge light (fork); files from before it have none.
+    #[serde(default)]
+    pub glow: GlowStyle,
     pub use_24h: bool,
     /// Delay before hover expands the island.
     pub hover_delay_ms: u32,
@@ -268,6 +287,7 @@ impl Default for Settings {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Classic,
             idle_style: IdleStyle::Clock,
+            glow: GlowStyle::Off,
             use_24h: true,
             hover_delay_ms: 220,
             collapse_delay_ms: 0,

@@ -448,6 +448,7 @@ pub struct App {
     fullscreen_hidden: bool,
     /// The last full-screen state reported, hidden or not.
     fullscreen_on: bool,
+    weather_started: bool,
     /// Step aside: the app windows at the top edge of the island's monitor
     /// (screen pixels, cut to the band along it), as last reported.
     top_windows: Vec<[i32; 4]>,
@@ -709,6 +710,7 @@ impl App {
             capture_rect: RECT::default(),
             fullscreen_hidden: false,
             fullscreen_on: false,
+            weather_started: false,
             top_windows: Vec::new(),
             raises_left: 0,
             covered_by: HashSet::new(),
@@ -1418,7 +1420,7 @@ impl App {
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
                     self.st.accent = theme_accent(Theme::Glass);
-                } else if msg == WM_SETTINGCHANGE && !oyen::on(self.st.settings.theme) && self.st.settings.theme != Theme::Diorama {
+                } else if msg == WM_SETTINGCHANGE && !oyen::on(self.st.settings.theme) && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura) {
                     if let Some(a) = services::system_accent() {
                         self.st.accent = a;
                     }
@@ -2033,11 +2035,9 @@ impl App {
         }
     }
 
-    fn oyenza(&self, c: OyenzaCmd) {
-        if let Some(s) = self.services.as_ref() {
-            s.oyenza(c);
-        }
-    }
+    /// Fork: the Oyenza account, money and health are removed, so no command
+    /// ever reaches its service.
+    fn oyenza(&self, _c: OyenzaCmd) {}
 
     fn on_oyenza(&mut self, ev: OyenzaEvent) {
         let now = self.st.now;
@@ -2752,6 +2752,35 @@ impl App {
                 self.request_frame();
             }
             AppEvent::Located(found) => self.on_located(found),
+            AppEvent::Discord(ev) => match ev {
+                services::discord::DiscordEvent::View(v) => {
+                    self.st.discord = v;
+                    self.request_frame();
+                }
+                services::discord::DiscordEvent::Joined { who, room } => {
+                    let notice = Notice {
+                        icon: Icon::Headphones,
+                        color: poni_core::geom::palette::GREEN,
+                        title: who,
+                        title_dim: "joined".to_owned(),
+                        subtitle: room,
+                        until: self.st.now + 4.0,
+                        action: Some(NoticeAction::OpenPage(PageKind::Discord)),
+                        inline: None,
+                        reveal: None,
+                    };
+                    self.st.show_or_hold(notice, self.fullscreen_hidden);
+                    self.request_frame();
+                }
+            },
+            AppEvent::Control(c) => {
+                self.st.control = c;
+                self.request_frame();
+            }
+            AppEvent::Weather(w) => {
+                self.st.weather = Some(w);
+                self.request_frame();
+            }
             AppEvent::Cities { file, got } => pages::prayer::cities_came(&mut self.st, file, got),
             AppEvent::Stocks(ev) => self.st.stocks.apply(ev, self.st.unix),
             AppEvent::Notify(ev) => self.on_notify(ev),
@@ -3266,7 +3295,15 @@ impl App {
     /// It follows the full-screen app; the readings and the frame count run
     /// only meanwhile.
     fn sync_game(&mut self) {
-        let want = self.st.settings.game_stats && self.fullscreen_on && !self.st.settings.hide_in_fullscreen && self.selftest.is_none();
+        // Only a game gets the readout: a browser's full-screen video, a media
+        // player or a slideshow keeps the ordinary full-screen behaviour.
+        let in_front = services::fullscreen::fullscreen_pid();
+        let is_game = in_front.and_then(services::sysmon::app_name).is_some_and(|name| !not_a_game(&name));
+        let want = self.st.settings.game_stats
+            && self.fullscreen_on
+            && is_game
+            && !self.st.settings.hide_in_fullscreen
+            && self.selftest.is_none();
         if want != self.st.game.active {
             self.st.game.active = want;
             self.set_peek_hotkey(want);
@@ -3302,7 +3339,7 @@ impl App {
             self.apply_fullscreen(clock::mono());
             return;
         }
-        let pid = services::fullscreen::fullscreen_pid();
+        let pid = in_front;
         if pid != self.game_pid {
             self.game_pid = pid;
             self.st.game.app = pid.and_then(services::sysmon::app_name);
@@ -3585,6 +3622,12 @@ impl App {
     }
 
     fn tick(&mut self) {
+        if !self.weather_started && self.selftest.is_none() {
+            self.weather_started = true;
+            services::weather::start(self.sink.clone());
+            services::control::start(self.sink.clone());
+            services::discord::start(self.sink.clone());
+        }
         self.check_recorder_alive();
         let now = self.st.now;
         if let Some(h) = &self.st.hud {
@@ -3841,6 +3884,9 @@ impl App {
                     // band at the top edge) takes the mouse too.
                     canvas.fill_rect(r, Color::black(1.0 / 255.0));
                 }
+                if !hidden_idle && self.st.settings.glow != poni_core::settings::GlowStyle::Off {
+                    draw_glow(&mut canvas, body, self.st.settings.glow, self.st.accent, now);
+                }
                 if let Some(p) = glass.as_ref() {
                     canvas.glass(p, canvas_r);
                 } else {
@@ -3854,6 +3900,10 @@ impl App {
                     } else {
                         canvas.notch(body, geom.r, SHOULDER, island_color, border);
                     }
+                }
+
+                if !hidden_idle && self.st.settings.theme == Theme::Sakura && body.h <= 60.0 {
+                    draw_petals(&mut canvas, body, now);
                 }
 
                 // Content scales about the top centre, where the island hangs
@@ -3989,7 +4039,8 @@ impl App {
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
         let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let drift_live = ambient_ok && ui_live;
+        let glow_live = self.shown && (self.st.settings.glow != poni_core::settings::GlowStyle::Off || self.st.settings.theme == Theme::Sakura) && !self.fullscreen_hidden;
+        let drift_live = ambient_ok && (ui_live || glow_live);
         self.glass_moving = glass_moving;
         let moving = !self.island.settled()
             || anim
@@ -5020,7 +5071,10 @@ impl App {
                 if !shows || self.locked || self.display_off {
                     return;
                 }
-                if let Some(n) = pages::notifications::message_notice(&seen, &self.st.settings.notifications, self.st.accent, self.st.now) {
+                // Fork: no pop-ups while a game is on; the Notifications tab
+                // still has them afterwards.
+                let in_game = self.game_pid.is_some();
+                if let Some(n) = pages::notifications::message_notice(&seen, &self.st.settings.notifications, self.st.accent, self.st.now).filter(|_| !in_game) {
                     self.st.show_or_hold(n, self.fullscreen_hidden);
                 }
             }
@@ -5688,6 +5742,10 @@ fn theme_accent(theme: Theme) -> Color {
         oyen::ORANGE
     } else if theme == Theme::Diorama {
         poni_core::look::DIORAMA_ACCENT
+    } else if theme == Theme::Sakura {
+        Color::hex(0xF4A7BC)
+    } else if theme == Theme::Minimal {
+        Color::hex(0xD4D4DA)
     } else if theme == Theme::Glass {
         services::system_accent_base().unwrap_or(palette::BLUE)
     } else {
@@ -5952,5 +6010,67 @@ mod tests {
                 assert_eq!(surface_size(&i, 620.0, 400.0, s, mon_w), classic, "back to Classic at {s} on {mon_w}");
             }
         }
+    }
+}
+
+/// Apps that go full screen without being games: browsers, video and music
+/// players, slideshows, meetings and screen recorders.
+fn not_a_game(name: &str) -> bool {
+    const OTHERS: [&str; 28] = [
+        "chrome", "edge", "firefox", "brave", "opera", "vivaldi", "chromium", "coc coc", "cốc cốc",
+        "vlc", "mpv", "potplayer", "kmplayer", "media player", "movies", "netflix", "youtube", "spotify",
+        "powerpoint", "impress", "acrobat", "zoom", "teams", "discord", "photos", "kodi", "plex", "slack",
+    ];
+    let lower = name.to_lowercase();
+    OTHERS.iter().any(|other| lower.contains(other))
+}
+
+/// The edge light: rings of colour just outside the island that fade away
+/// from it. Soft breathes in the accent; Rainbow lets the hue drift round.
+fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::settings::GlowStyle, accent: Color, now: f64) {
+    use poni_core::settings::GlowStyle;
+    let hue = |h: f64| -> Color {
+        let h = h.rem_euclid(1.0) * 6.0;
+        let x = 1.0 - (h % 2.0 - 1.0).abs();
+        let (r, g, b) = match h as u32 {
+            0 => (1.0, x, 0.0),
+            1 => (x, 1.0, 0.0),
+            2 => (0.0, 1.0, x),
+            3 => (0.0, x, 1.0),
+            4 => (x, 0.0, 1.0),
+            _ => (1.0, 0.0, x),
+        };
+        Color::rgba(r as f32, g as f32, b as f32, 1.0)
+    };
+    let breath = (0.55 + 0.45 * (now * 1.6).sin()) as f32;
+    for (i, grow) in [1.0f32, 3.0, 5.5, 8.0].into_iter().enumerate() {
+        let strength = [0.9, 0.45, 0.2, 0.08][i];
+        let mut c = match style {
+            GlowStyle::Rainbow => hue(now * 0.12 + i as f64 * 0.04),
+            _ => accent,
+        };
+        c.a = strength * if style == GlowStyle::Soft { breath } else { 0.85 };
+        let r = Rect::new(body.x - grow, body.y - grow, body.w + 2.0 * grow, body.h + 2.0 * grow);
+        canvas.stroke_rrect(r, 24.0 + grow, c, 2.4);
+    }
+}
+
+/// Sakura: a few small petals drifting down inside the closed island, slow
+/// and faint, fading in and out so none ever appears or vanishes suddenly.
+/// Only the compact island gets them; open pages stay clean.
+fn draw_petals(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, now: f64) {
+    // (start, fall speed, sway phase, size)
+    const PETALS: [(f64, f64, f64, f32); 5] = [(0.05, 0.085, 0.0, 3.0), (0.31, 0.070, 1.7, 2.4), (0.52, 0.095, 3.1, 3.2), (0.74, 0.075, 4.4, 2.6), (0.93, 0.090, 5.6, 2.8)];
+    let pink = Color::hex(0xF4A7BC);
+    let pale = Color::hex(0xFFD6E2);
+    for (i, (start, speed, phase, size)) in PETALS.into_iter().enumerate() {
+        let fall = (now * speed + start * 3.0 + i as f64 * 0.37).rem_euclid(1.0);
+        let sway = (now * 0.7 + phase).sin() * 0.025;
+        let x = body.x + 14.0 + ((start + sway).rem_euclid(1.0) as f32) * (body.w - 28.0);
+        let y = body.y + 3.0 + fall as f32 * (body.h - 9.0);
+        let fade = (std::f64::consts::PI * fall).sin() as f32;
+        let mut c = if i % 2 == 0 { pink } else { pale };
+        c.a = 0.30 * fade;
+        canvas.fill_rrect(Rect::new(x - size, y - size * 0.6, size * 2.0, size * 1.2), size * 0.6, c);
     }
 }

@@ -54,6 +54,10 @@ features = [
     "Web_Http_Filters",
     "Web_Http_Headers",
     "Devices_Enumeration",
+    "Devices_Radios",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com_StructuredStorage",
     "Devices_Bluetooth",
     "UI",
     # The Notifications add-on: Windows' notification listener (services/notifications.rs).

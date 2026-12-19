@@ -322,6 +322,7 @@ impl PhoneDrop {
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
     pub task_input: String,
+    pub discord_input: String,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
     /// The Today page's list: how far it's scrolled (DIPs), the date clicked
@@ -773,6 +774,12 @@ pub struct AppState {
     pub local: LocalDateTime,
     pub unix: i64,
     pub media: Option<MediaSession>,
+    /// The weather beside the idle clock, once known (`services::weather`).
+    pub weather: Option<crate::services::weather::Weather>,
+    /// The Control tab: output devices and radios (`services::control`).
+    pub control: crate::services::control::ControlState,
+    /// The Discord tab (`services::discord`).
+    pub discord: crate::services::discord::DiscordView,
     pub lyrics: LyricsState,
     pub pomodoro: Pomodoro,
     pub volume: VolumeState,
@@ -894,6 +901,9 @@ impl AppState {
             local: LocalDateTime::default(),
             unix: 0,
             media: None,
+            weather: None,
+            control: Default::default(),
+            discord: Default::default(),
             lyrics: LyricsState::default(),
             pomodoro,
             volume: VolumeState::default(),

@@ -259,6 +259,7 @@ impl Section {
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
+            Section::Oyenza => false,
             _ => true,
         }
     }
@@ -279,6 +280,8 @@ pub enum Key {
     Clock24,
     SystemHistory,
     IdleLook,
+    /// The edge light (fork).
+    Glow,
     HoverDelay,
     CloseDelay,
     Width,
@@ -384,12 +387,14 @@ const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
-const THEMES: [(Theme, &str, &str); 5] = [
+const THEMES: [(Theme, &str, &str); 7] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
     (Theme::Oyen, "Oyen", "Oyen lives in the island"),
     (Theme::Glass, "Glass", "Frosted glass over your screen"),
     (Theme::Pill, "Pill", "Floats just below the top edge"),
     (Theme::Diorama, "Diorama", "A little place that keeps your day"),
+    (Theme::Minimal, "Minimal", "Quiet graphite, easy on the eyes"),
+    (Theme::Sakura, "Sakura", "Dark plum with cherry-blossom pink"),
 ];
 /// Start with Windows, or at login on a Mac (its menu bar says so).
 const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
@@ -480,6 +485,22 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 Block::Group(
                     Some("Island at rest"),
                     vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))],
+                ),
+                Block::Group(
+                    Some("Edge light"),
+                    vec![item(
+                        Key::Glow,
+                        "Border light",
+                        Some("A light round the island's edge"),
+                        Ctl::Choice(
+                            vec!["Off", "Soft", "Rainbow"],
+                            Some(match s.glow {
+                                poni_core::settings::GlowStyle::Off => 0,
+                                poni_core::settings::GlowStyle::Soft => 1,
+                                poni_core::settings::GlowStyle::Rainbow => 2,
+                            }),
+                        ),
+                    )],
                 ),
             ]
         }
@@ -729,6 +750,13 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
                 _ => return,
             }
         }
+        Key::Glow => match act {
+            Act::Pick(i) => {
+                use poni_core::settings::GlowStyle;
+                s.glow = [GlowStyle::Off, GlowStyle::Soft, GlowStyle::Rainbow].get(i).copied().unwrap_or(GlowStyle::Off);
+            }
+            _ => return,
+        },
         Key::HoverDelay => match act {
             Act::Pick(i) if i < HOVER.len() => s.hover_delay_ms = HOVER[i].0,
             _ => return,
@@ -1753,10 +1781,12 @@ fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
     let cx = screen.center().x;
     let clock = TextStyle::caption().weight(Weight::Semibold).tabular().center();
     match theme {
-        Theme::Classic | Theme::Oyen | Theme::Glass => {
+        Theme::Classic | Theme::Oyen | Theme::Glass | Theme::Minimal | Theme::Sakura => {
             let body = Rect::new(cx - 34.0, screen.y, 68.0, 20.0);
             let (fill, border) = match theme {
                 Theme::Glass => (Color::white(0.30), Some(Color::white(0.45))),
+                Theme::Minimal => (Color::hex(0x161618), Some(Color::white(0.10))),
+                Theme::Sakura => (Color::hex(0x1E1419), Some(Color::hex(0xF4A7BC))),
                 _ => (palette::ISLAND, None),
             };
             c.notch(body, 9.0, 5.0, fill, border);
@@ -2097,6 +2127,8 @@ mod tests {
             Theme::Glass => 2,
             Theme::Pill => 3,
             Theme::Diorama => 4,
+            Theme::Minimal => 5,
+            Theme::Sakura => 6,
         }
     }
 
