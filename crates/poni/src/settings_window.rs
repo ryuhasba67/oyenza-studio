@@ -545,8 +545,6 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                         ),
                     ],
                 ),
-                    )],
-                ),
             ]
         }
         Section::Island => {
