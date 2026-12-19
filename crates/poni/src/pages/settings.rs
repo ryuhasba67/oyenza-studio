@@ -735,6 +735,8 @@ mod tests {
             Theme::Glass => 2,
             Theme::Pill => 3,
             Theme::Diorama => 4,
+            Theme::Minimal => 5,
+            Theme::Sakura => 6,
         }
     }
 
