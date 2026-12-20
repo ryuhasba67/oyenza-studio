@@ -58,7 +58,11 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
                 ui.c.text(&format!("{}° {}°", d.high, d.low), Rect::new(c.x, c.y + 46.0, c.w, 16.0), &TextStyle::caption().tabular().color(palette::TEXT_DIM).center());
             }
         }
-        _ => ui.c.text("Weather loading…", Rect::new(strip.x, strip.y, strip.w, strip.h), &dim.clone().center()),
+        _ => {
+            let why = crate::services::weather::problem();
+            let text = if why.is_empty() { "Weather loading…".to_owned() } else { format!("Weather: {why}") };
+            ui.c.text(&text, Rect::new(strip.x + 8.0, strip.y, strip.w - 16.0, strip.h), &dim.clone().center());
+        }
     }
     y += FORECAST_H + GAP;
 

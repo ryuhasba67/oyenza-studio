@@ -65,7 +65,7 @@ pub enum Mode {
 /// a short pause doesn't morph the island away and back.
 const MEDIA_GRACE: f64 = 30.0;
 /// The media pill, and its width while it peeks at a new track's title.
-const MEDIA_W: f32 = 150.0;
+const MEDIA_W: f32 = 190.0;
 /// The idle clock's weather: the icon, a gap and "-12°".
 const WEATHER_W: f32 = 50.0;
 const MEDIA_PEEK_W: f32 = 300.0;
@@ -276,8 +276,10 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
                     None => 0.0,
                 };
                 let lead = if oyen::on(st.settings.theme) { OYEN_CLOCK_LEAD } else { 0.0 };
-                let weather = if st.weather.is_some() { WEATHER_W } else { 0.0 };
-                Geom::new(base + badge + lead + weather, 30.0, 14.0)
+                // With the weather on the left the clock stays in the middle, so
+                // the right side is as wide: the badge fits in it.
+                let sides = if st.weather.is_some() { 2.0 * WEATHER_W } else { badge };
+                Geom::new(base + lead + sides, 30.0, 14.0)
             }
             IdleStyle::Minimal => Geom::new(150.0, 26.0, 12.0),
             // A little taller than the eyes, so his ears clear the top edge.
@@ -444,54 +446,30 @@ fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
             };
             let time = fmt_clock(&st.local, st.settings.use_24h);
             let ts = TextStyle::body().weight(Weight::Semibold).tabular();
-            // Weather first: icon and degrees, then the clock.
-            let weather = st.weather.map(|w| {
-                let icon = match w.sky {
-                    crate::services::weather::Sky::Clear => Icon::Sun,
-                    crate::services::weather::Sky::Night => Icon::Moon,
-                    crate::services::weather::Sky::Cloudy => Icon::Cloud,
-                    crate::services::weather::Sky::Rain => Icon::Rain,
-                    crate::services::weather::Sky::Snow => Icon::Snow,
-                    crate::services::weather::Sky::Storm => Icon::Storm,
-                };
-                (icon, format!("{}°", w.temp_c))
-            });
+            // The clock sits in the exact middle; the weather is on its right
+            // and a charging or low-battery badge on its left (Oyen, where
+            // he is, keeps his place on the far left).
+            let weather = st.weather.map(|w| (w.sky.icon(), format!("{}°", w.temp_c)));
             let wts = TextStyle::body().weight(Weight::Semibold).tabular().color(palette::TEXT_DIM);
-            let ww = weather.as_ref().map_or(0.0, |(_, t)| 15.0 + 4.0 + ui.c.measure(t, &wts, 100.0).0 + 12.0);
-            let Some(badge) = clock_badge(st) else {
-                let (tw, _) = ui.c.measure(&time, &ts, 400.0);
-                let x0 = body.center().x - (ww + tw) / 2.0;
-                if let Some((icon, deg)) = &weather {
-                    ui.c.icon(*icon, Rect::new(x0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
-                    ui.c.text(deg, Rect::new(x0 + 19.0, body.y, ww, body.h), &wts);
-                }
-                ui.c.text(&time, Rect::new(x0 + ww, body.y, tw + 2.0, body.h), &ts);
-                return;
-            };
-            // Badge + gap + time, centred as one group.
             let (tw, _) = ui.c.measure(&time, &ts, 400.0);
-            let pct_ts = TextStyle::footnote().weight(Weight::Semibold).tabular().color(palette::RED);
-            let (bw, pct) = match badge {
-                ClockBadge::Charging => (BOLT_VISIBLE, String::new()),
-                ClockBadge::Low(p) => {
-                    let s = format!("{p}%");
-                    (ui.c.measure(&s, &pct_ts, 100.0).0, s)
-                }
-            };
-            let x0 = body.center().x - (ww + bw + BADGE_GAP + tw) / 2.0;
+            let tx = body.center().x - tw / 2.0;
+            ui.c.text(&time, Rect::new(tx, body.y, tw + 2.0, body.h), &ts);
             if let Some((icon, deg)) = &weather {
-                ui.c.icon(*icon, Rect::new(x0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
-                ui.c.text(deg, Rect::new(x0 + 19.0, body.y, ww, body.h), &wts);
+                let (dw, _) = ui.c.measure(deg, &wts, 100.0);
+                let dx = body.right() - 14.0 - dw;
+                ui.c.icon(*icon, Rect::new(dx - 19.0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
+                ui.c.text(deg, Rect::new(dx, body.y, dw + 2.0, body.h), &wts);
             }
-            let x0 = x0 + ww;
-            match badge {
-                ClockBadge::Charging => {
-                    let r = Rect::new(x0 - BOLT_INSET, cy - BOLT / 2.0, BOLT, BOLT);
-                    ui.c.icon(Icon::Bolt, r, palette::GREEN);
+            match clock_badge(st) {
+                Some(ClockBadge::Charging) => {
+                    ui.c.icon(Icon::Bolt, Rect::new(tx - 8.0 - BOLT + BOLT_INSET, cy - BOLT / 2.0, BOLT, BOLT), palette::GREEN);
                 }
-                ClockBadge::Low(_) => ui.c.text(&pct, Rect::new(x0, body.y, bw + 2.0, body.h), &pct_ts),
+                Some(ClockBadge::Low(p)) => {
+                    let pct_ts = TextStyle::footnote().weight(Weight::Semibold).tabular().color(palette::RED).right();
+                    ui.c.text(&format!("{p}%"), Rect::new(tx - 8.0 - 40.0, body.y, 40.0, body.h), &pct_ts);
+                }
+                None => {}
             }
-            ui.c.text(&time, Rect::new(x0 + bw + BADGE_GAP, body.y, tw + 2.0, body.h), &ts);
         }
         IdleStyle::Eyes if oyen::on(st.settings.theme) => {
             draw_oyen_rest(ui, st, body, body.center().x, OYEN_IDLE_W, body.bottom() - 7.0);
@@ -519,12 +497,14 @@ pub fn draw_eyes(ui: &mut Ui, st: &AppState, cx: f32, cy: f32, look: f32) {
 
 /// Little equalizer (4 bars): animated while playing, low and static when paused.
 fn equalizer(ui: &mut Ui, r: Rect, color: Color, playing: bool, t: f64) {
-    let n = 4;
-    let gap = 2.5;
+    let n = 5;
+    let gap = 2.2;
     let bw = (r.w - gap * (n as f32 - 1.0)) / n as f32;
     for i in 0..n {
-        let phase = t * (5.0 + i as f64 * 1.3) + i as f64 * 1.7;
-        let amp = if playing { 0.35 + 0.65 * (0.5 + 0.5 * phase.sin()) as f32 } else { 0.25 };
+        // Two beats at different speeds, so the bars jump instead of sway.
+        let a = t * (6.5 + i as f64 * 1.7) + i as f64 * 1.9;
+        let b = t * (3.1 + i as f64 * 0.9) + i as f64 * 0.7;
+        let amp = if playing { 0.18 + 0.82 * (0.55 * a.sin().abs() + 0.45 * b.sin().abs()) as f32 } else { 0.2 };
         let h = (r.h * amp).max(3.0);
         let x = r.x + i as f32 * (bw + gap);
         ui.c.fill_rrect(Rect::new(x, r.center().y - h / 2.0, bw, h), bw / 2.0, color);
@@ -601,29 +581,32 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
     let cy = body.center().y;
     let art = Rect::new(body.x + 12.0, cy - 11.0, 22.0, 22.0);
     let playing = st.media.as_ref().is_some_and(|m| m.is_playing());
-    art_or_icon(ui, st, art, playing);
-    let eq = Rect::new(body.right() - 34.0, cy - 8.0, 20.0, 16.0);
+    let eq = Rect::new(body.right() - 38.0, cy - 9.0, 24.0, 18.0);
     let sings = words && crate::pill::lyric::sings(st);
     let alpha = if sings { 1.0 } else { peek_alpha(st, body.w) };
     if oyen::on(st.settings.theme) {
-        // Oyen bops to the music where the equalizer would be, and a
-        // note floats up beside him on every beat (the ones on his
-        // left make way for the words: the sung line or the title).
-        let (cx, bar_y) = (body.right() - 26.0, body.bottom() - 5.0);
+        // Oyen stays on the left, where he sits at rest, and bops to the
+        // music there; a note floats up beside him on every beat (the ones
+        // on his right make way for the words: the sung line or the title).
+        let (cx, bar_y) = (body.x + 11.0 + OYEN_CLOCK_W / 2.0, body.bottom() - 5.0);
         st.ui.notes.step(st.now, playing);
         let sky = Rect::new(body.x, body.y + 1.0, body.w, body.h - 1.0);
         oyen::notes(ui.c, &st.ui.notes, st.now, cx, bar_y, sky, 1.0 - alpha);
         let f = oyen::music(st.now, playing, st.media_paused_at);
         oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
     } else {
-        equalizer(ui, eq, st.media_accent(), playing, st.now);
+        art_or_icon(ui, st, art, playing);
     }
+    // The visualizer is on the right in every theme.
+    equalizer(ui, eq, st.media_accent(), playing, st.now);
     if !sings && alpha < 0.99 {
         // The clock stays in the middle until the title peeks over it.
         let ts = TextStyle::body().weight(Weight::Semibold).tabular();
         let time = fmt_clock(&st.local, st.settings.use_24h);
-        let mid = Rect::new(art.right() + 4.0, body.y, eq.x - art.right() - 8.0, body.h);
-        ui.c.with_alpha(1.0 - alpha, |c| c.text(&time, mid, &ts.center()));
+        ui.c.with_alpha(1.0 - alpha, |c| {
+            let (tw, _) = c.measure(&time, &ts, 400.0);
+            c.text(&time, Rect::new(body.center().x - tw / 2.0, body.y, tw + 2.0, body.h), &ts);
+        });
     }
     if sings {
         use crate::pill::media::{middle, PAUSED_TEXT, TEXT_CLEAR};

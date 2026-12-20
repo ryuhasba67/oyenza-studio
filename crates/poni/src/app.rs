@@ -3913,7 +3913,7 @@ impl App {
 
                 if !hidden_idle && self.st.settings.glow != poni_core::settings::GlowStyle::Off {
                     let tint = self.st.settings.glow_color.rgb().map_or(self.st.accent, Color::hex);
-                    draw_glow(&mut canvas, body, self.st.settings.glow, tint, self.st.settings.glow_width.px(), self.st.settings.glow_speed.factor(), now);
+                    draw_glow(&mut canvas, body, geom.r, floating, self.st.settings.glow, tint, self.st.settings.glow_width.px(), self.st.settings.glow_speed.factor(), now);
                 }
                 if !hidden_idle && self.st.settings.theme == Theme::Sakura && body.h <= 60.0 {
                     draw_petals(&mut canvas, body, now);
@@ -4256,17 +4256,20 @@ impl App {
 
     /// Check for updates… (the menu): read the update file now, even on
     /// battery saver (someone asked); the answer goes on the island.
+    ///
+    /// Fork: updates are off. The app never reads the original project's
+    /// update file, so a new release of theirs can't replace this build.
     fn check_for_updates(&mut self) {
-        let now = crate::updates::unix_now();
-        if self.updater.as_mut().is_some_and(|u| u.ask(now)) {
-            self.read_update_file(now);
-        }
         self.request_frame();
     }
 
     /// Read the update file on the add-on thread; the answer comes back as
     /// `UpdateEvent::Checked`.
     fn read_update_file(&mut self, now: u64) {
+        // Fork: never reaches the network for updates.
+        if now != u64::MAX {
+            return;
+        }
         let job = services::update::check_job(self.sink.clone());
         let started = self.services.as_ref().is_some_and(|s| s.run_job(job));
         if let Some(u) = self.updater.as_mut() {
@@ -6026,12 +6029,58 @@ mod tests {
     }
 }
 
-/// The edge light, drawn just inside the island's edge (the window ends at
-/// the island, so nothing outside it would show): one crisp line and a very
-/// faint halo inside it. Breathe fades it in and out, Steady holds, Comet
-/// and Orbit send one or two bright heads round with a tail, Rainbow lets
-/// the hue drift.
-fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::settings::GlowStyle, tint: Color, width: f32, speed: f64, now: f64) {
+/// The island's edge as a polyline, `inset` inside it: the two sides and the
+/// rounded bottom of the notch (not its flat top, which is flush with the
+/// screen), or the whole loop of the floating pill. `closed` says which.
+fn glow_outline(body: Rect, radius: f32, floating: bool, inset: f32) -> (Vec<(f32, f32)>, bool) {
+    let r = radius.min(body.h).min(body.w / 2.0).max(1.0);
+    let ri = (r - inset).max(1.0);
+    let (x0, x1, y0, y1) = (body.x + inset, body.right() - inset, body.y + inset, body.bottom() - inset);
+    let mut p: Vec<(f32, f32)> = Vec::new();
+    let arc = |p: &mut Vec<(f32, f32)>, cx: f32, cy: f32, from: f32, to: f32| {
+        for k in 0..=12 {
+            let a = from + (to - from) * k as f32 / 12.0;
+            p.push((cx + ri * a.cos(), cy + ri * a.sin()));
+        }
+    };
+    let pi = std::f32::consts::PI;
+    if floating {
+        // Clockwise from the top edge's left end.
+        arc(&mut p, x0 + ri, y0 + ri, 1.5 * pi, 2.0 * pi);
+        arc(&mut p, x1 - ri, y0 + ri, 0.0, 0.5 * pi);
+        arc(&mut p, x1 - ri, y1 - ri, 0.5 * pi, pi);
+        arc(&mut p, x0 + ri, y1 - ri, pi, 1.5 * pi);
+        (p, true)
+    } else {
+        let top = SHOULDER.min(body.h);
+        p.push((x0, top));
+        arc(&mut p, x0 + ri, y1 - ri, pi, 0.5 * pi);
+        arc(&mut p, x1 - ri, y1 - ri, 0.5 * pi, 0.0);
+        p.push((x1, top));
+        (p, false)
+    }
+}
+
+/// The point `s` along a polyline, or `None` past its end.
+fn along(points: &[(f32, f32)], lens: &[f32], s: f32) -> Option<(f32, f32)> {
+    let total = *lens.last()?;
+    if !(0.0..=total).contains(&s) {
+        return None;
+    }
+    let i = lens.partition_point(|&l| l < s).clamp(1, points.len() - 1);
+    let (a, b) = (points[i - 1], points[i]);
+    let span = (lens[i] - lens[i - 1]).max(1e-4);
+    let t = (s - lens[i - 1]) / span;
+    Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+}
+
+/// The edge light, along the island's real outline and just inside it (the
+/// window ends at the island, so nothing outside would show): one crisp
+/// line and a very faint halo. Breathe fades it in and out, Steady holds,
+/// Comet and Orbit send one or two bright heads round with a tail, Rainbow
+/// lets the hue drift.
+fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, radius: f32, floating: bool, style: poni_core::settings::GlowStyle, tint: Color, width: f32, speed: f64, now: f64) {
+    use crate::gfx::Seg;
     use poni_core::settings::GlowStyle;
     let hue = |h: f64| -> Color {
         let h = h.rem_euclid(1.0) * 6.0;
@@ -6046,55 +6095,57 @@ fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, style: poni_core::
         };
         Color::rgba(r as f32 * 0.9 + 0.1, g as f32 * 0.9 + 0.1, b as f32 * 0.9 + 0.1, 1.0)
     };
-    let radius = (body.h / 2.0).min(24.0);
-    let ring = |canvas: &mut crate::gfx::Canvas<'_>, inset: f32, color: Color, alpha: f32, line: f32| {
+    let line_at = |canvas: &mut crate::gfx::Canvas<'_>, inset: f32, color: Color, alpha: f32, w: f32| {
+        let (pts, closed) = glow_outline(body, radius, floating, inset);
+        let mut segs = vec![Seg::MoveTo(pts[0].0, pts[0].1)];
+        segs.extend(pts[1..].iter().map(|p| Seg::LineTo(p.0, p.1)));
+        if closed {
+            segs.push(Seg::Close);
+        }
         let mut c = color;
         c.a = alpha;
-        let r = Rect::new(body.x + inset, body.y + inset, body.w - 2.0 * inset, body.h - 2.0 * inset);
-        canvas.stroke_rrect(r, (radius - inset).max(3.0), c, line);
+        canvas.path(&segs, None, Some((c, w)));
     };
-    let line = width;
-    let halo = 1.2 + width;
+    let inset = width / 2.0 + 0.5;
     match style {
         GlowStyle::Off => {}
         GlowStyle::Steady | GlowStyle::Soft => {
             let k = if style == GlowStyle::Soft { (0.62 + 0.38 * (now * 1.5 * speed).sin()) as f32 } else { 1.0 };
-            ring(canvas, line / 2.0 + 0.4, tint, 0.9 * k, line);
-            ring(canvas, line + 1.4 + halo / 2.0, tint, 0.10 * k, halo);
+            line_at(canvas, inset, tint, 0.92 * k, width);
+            line_at(canvas, inset + width + 1.2, tint, 0.10 * k, width + 1.4);
         }
         GlowStyle::Rainbow => {
-            ring(canvas, line / 2.0 + 0.4, hue(now * 0.10 * speed), 0.9, line);
-            ring(canvas, line + 1.4 + halo / 2.0, hue(now * 0.10 * speed + 0.12), 0.10, halo);
+            line_at(canvas, inset, hue(now * 0.10 * speed), 0.92, width);
+            line_at(canvas, inset + width + 1.2, hue(now * 0.10 * speed + 0.12), 0.10, width + 1.4);
         }
         GlowStyle::Chase | GlowStyle::Orbit => {
-            // A faint full line, and heads with tails along the rectangle
-            // just inside it.
-            ring(canvas, line / 2.0 + 0.4, tint, 0.18, line);
-            let inset = line / 2.0 + 0.4;
-            let (x0, y0, w, h) = (body.x + inset, body.y + inset, body.w - 2.0 * inset, body.h - 2.0 * inset);
-            let per = 2.0 * (w + h);
+            line_at(canvas, inset, tint, 0.16, width);
+            let (pts, closed) = glow_outline(body, radius, floating, inset);
+            let mut lens = vec![0.0f32];
+            for w in pts.windows(2) {
+                let l = lens[lens.len() - 1] + ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+                lens.push(l);
+            }
+            let total = lens[lens.len() - 1];
+            // Over the flat top (no light there) the head travels unseen.
+            let cycle = if closed { total } else { total + body.w };
             let heads = if style == GlowStyle::Orbit { 2 } else { 1 };
-            let front = ((now * 0.20 * speed).rem_euclid(1.0) as f32) * per;
-            let tail = 26;
-            let spacing = (per / 26.0).clamp(2.0, 14.0);
+            let front = ((now * 0.22 * speed).rem_euclid(1.0) as f32) * cycle;
+            let steps = 22;
+            let tail = (total * 0.28).clamp(24.0, 90.0);
             for head in 0..heads {
-                let at = front + head as f32 * per / heads as f32;
-                for k in 0..tail {
-                    let s = (at - k as f32 * spacing * 0.5).rem_euclid(per);
-                    let (x, y) = if s < w {
-                        (x0 + s, y0)
-                    } else if s < w + h {
-                        (x0 + w, y0 + (s - w))
-                    } else if s < 2.0 * w + h {
-                        (x0 + w - (s - w - h), y0 + h)
-                    } else {
-                        (x0, y0 + h - (s - 2.0 * w - h))
-                    };
-                    let fade = 1.0 - k as f32 / tail as f32;
+                let at = front + head as f32 * cycle / heads as f32;
+                for k in 0..steps {
+                    let (sa, sb) = (at - tail * k as f32 / steps as f32, at - tail * (k + 1) as f32 / steps as f32);
+                    let (sa, sb) = if closed { (sa.rem_euclid(total), sb.rem_euclid(total)) } else { (sa.rem_euclid(cycle), sb.rem_euclid(cycle)) };
+                    let (Some(a), Some(b)) = (along(&pts, &lens, sa), along(&pts, &lens, sb)) else { continue };
+                    if (a.0 - b.0).abs() + (a.1 - b.1).abs() > 30.0 {
+                        continue;
+                    }
+                    let fade = 1.0 - k as f32 / steps as f32;
                     let mut c = tint;
                     c.a = 0.95 * fade * fade;
-                    let size = (line + 0.8) * (0.55 + 0.45 * fade);
-                    canvas.fill_rrect(Rect::new(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, c);
+                    canvas.path(&[Seg::MoveTo(a.0, a.1), Seg::LineTo(b.0, b.1)], None, Some((c, width * (0.6 + 0.6 * fade))));
                 }
             }
         }

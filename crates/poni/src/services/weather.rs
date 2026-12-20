@@ -6,10 +6,31 @@ use crate::events::{AppEvent, EventSink};
 use crate::services::http;
 use std::time::Duration;
 
+/// Why the last fetch failed, for the Home page to say.
+static PROBLEM: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn problem() -> String {
+    PROBLEM.lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+fn set_problem(why: &str) {
+    if let Ok(mut p) = PROBLEM.lock() {
+        *p = why.to_owned();
+    }
+}
+
 const EVERY: Duration = Duration::from_secs(30 * 60);
 /// Ha Dong, Ha Noi.
 const PLACE: (f64, f64) = (20.96, 105.77);
-const RETRY: Duration = Duration::from_secs(10 * 60);
+/// 20 s, then a minute, then every five.
+fn retry(failures: &mut u32) -> Duration {
+    *failures += 1;
+    match *failures {
+        1 => Duration::from_secs(20),
+        2 => Duration::from_secs(60),
+        _ => Duration::from_secs(5 * 60),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sky {
@@ -110,18 +131,37 @@ fn parse(body: &str) -> Option<Weather> {
 pub fn start(sink: EventSink) {
     let _ = std::thread::Builder::new().name("poni-weather".into()).spawn(move || {
         let _com = http::MtaGuard::new();
+        let mut failures = 0u32;
         loop {
             let (lat, lon) = PLACE;
             let url = format!(
                 "https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"
             );
-            let wait = match http::get(&url, "OyenzaStudio-fork").ok().filter(|(s, _)| *s == 200).and_then(|(_, b)| parse(&b)) {
-                Some(w) => {
-                    sink.send(AppEvent::Weather(w));
-                    EVERY
+            let wait = match http::get(&url, "OyenzaStudio-fork") {
+                Ok((200, body)) => match parse(&body) {
+                    Some(w) => {
+                        set_problem("");
+                        sink.send(AppEvent::Weather(w));
+                        failures = 0;
+                        EVERY
+                    }
+                    None => {
+                        set_problem("the forecast could not be read");
+                        retry(&mut failures)
+                    }
+                },
+                Ok((status, _)) => {
+                    set_problem(&format!("the forecast server answered {status}"));
+                    retry(&mut failures)
                 }
-                None => RETRY,
+                Err(e) => {
+                    set_problem(&format!("no connection ({e})"));
+                    retry(&mut failures)
+                }
             };
+            if !problem().is_empty() {
+                crate::pwarn!("weather: {}", problem());
+            }
             std::thread::sleep(wait);
         }
     });
