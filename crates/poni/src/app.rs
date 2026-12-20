@@ -1423,7 +1423,7 @@ impl App {
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
                     self.st.accent = theme_accent(Theme::Glass);
-                } else if msg == WM_SETTINGCHANGE && !oyen::on(self.st.settings.theme) && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura) {
+                } else if msg == WM_SETTINGCHANGE && self.st.settings.theme != Theme::Oyen && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura) {
                     if let Some(a) = services::system_accent() {
                         self.st.accent = a;
                     }
@@ -3304,7 +3304,15 @@ impl App {
         // game library's folder), held for a moment so a window that only
         // passes through full screen never flashes the readout.
         let in_front = services::fullscreen::fullscreen_pid();
-        let is_game = self.fullscreen_on && (services::fullscreen::d3d_exclusive() || in_front.is_some_and(services::sysmon::is_known_game));
+        use poni_core::settings::GameDetect;
+        let known = |pid: u32| services::sysmon::is_known_game(pid);
+        let is_game = self.fullscreen_on
+            && (services::fullscreen::d3d_exclusive()
+                || in_front.is_some_and(|pid| match self.st.settings.game_detect {
+                    GameDetect::Strict => known(pid),
+                    GameDetect::Normal => known(pid) || services::sysmon::windows_knows_game(pid),
+                    GameDetect::Any => known(pid) || services::sysmon::windows_knows_game(pid) || !services::sysmon::is_not_a_game(pid),
+                }));
         let now = self.st.now;
         self.game_since = if is_game { self.game_since.or(Some(now)) } else { None };
         let steady = self.game_since.is_some_and(|since| now - since >= 1.2);
@@ -3630,6 +3638,7 @@ impl App {
     }
 
     fn tick(&mut self) {
+        oyen::set_everywhere(self.st.settings.mascot);
         if self.game_since.is_some() && !self.st.game.active {
             self.sync_game();
         }
@@ -5754,7 +5763,7 @@ impl App {
 /// Oyen's orange in his theme, Diorama's own (which its day and night looks
 /// paint as theirs), Windows' accent colour otherwise.
 fn theme_accent(theme: Theme) -> Color {
-    if oyen::on(theme) {
+    if theme == Theme::Oyen {
         oyen::ORANGE
     } else if theme == Theme::Diorama {
         poni_core::look::DIORAMA_ACCENT

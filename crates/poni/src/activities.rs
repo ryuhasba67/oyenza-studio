@@ -311,7 +311,10 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         }
         Mode::Activity(Activity::MediaTimer) => Geom::new(132.0, 32.0, 15.0),
         Mode::Activity(Activity::Prayer) => Geom::new(PRAYER_W, 32.0, 15.0),
-        Mode::Activity(Activity::Game) => Geom::new(if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0),
+        Mode::Activity(Activity::Game) => {
+            let lead = if oyen::on(st.settings.theme) { OYEN_CLOCK_LEAD } else { 0.0 };
+            Geom::new(lead + if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0)
+        }
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
         Mode::Activity(Activity::Notes) => Geom::new(notes_w(st), 32.0, 15.0),
@@ -841,6 +844,16 @@ fn draw_game(ui: &mut Ui, st: &AppState, body: Rect) {
     let cpu = reading.and_then(|r| r.cpu.as_ref()).map_or_else(dash, |c| fmt_pct(c.load));
     let groups = [fps, [("GPU ".into(), label), (gpu, value)], [("CPU ".into(), label), (cpu, value)]];
 
+    // Oyen sits on the left with a game controller on his head; the readout
+    // centres in the rest.
+    let body = if oyen::on(st.settings.theme) {
+        let cx = body.x + 11.0 + OYEN_CLOCK_W / 2.0;
+        draw_oyen_rest(ui, st, body, cx, OYEN_CLOCK_W, body.bottom() - 5.0);
+        ui.c.icon(Icon::Gamepad, Rect::new(cx - 8.0, body.y + 1.0, 16.0, 12.0), palette::ORANGE);
+        Rect::new(body.x + OYEN_CLOCK_LEAD, body.y, body.w - OYEN_CLOCK_LEAD, body.h)
+    } else {
+        body
+    };
     const GAP: f32 = 11.0;
     let widths: Vec<[f32; 2]> = groups.iter().map(|g| g.each_ref().map(|(t, ts)| ui.c.measure(t, ts, 200.0).0)).collect();
     let total = widths.iter().flatten().sum::<f32>() + (groups.len() - 1) as f32 * (2.0 * GAP + 1.0);

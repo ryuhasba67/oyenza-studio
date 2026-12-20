@@ -43,8 +43,15 @@ const SMALL_EYES: f64 = 1.19;
 const REST_CYCLE: f64 = 6.5;
 const BLINK_WINDOW: f64 = 0.4;
 
+/// Fork: Oyen can live in every theme. Set from the settings once a tick.
+static EVERYWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_everywhere(on: bool) {
+    EVERYWHERE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn on(theme: Theme) -> bool {
-    theme == Theme::Oyen
+    theme == Theme::Oyen || EVERYWHERE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Is a rest move (blink or ear flick) under way at `now`?

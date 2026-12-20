@@ -884,6 +884,50 @@ pub fn is_known_game(pid: u32) -> bool {
     })
 }
 
+/// Programs Windows itself has recognised as games (Game Bar and Game Mode
+/// keep them under `GameConfigStore`). Read through `reg` at most once a
+/// minute, since this runs while a full-screen window is up.
+pub fn windows_knows_game(pid: u32) -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    let Some(path) = exe_path(pid).map(|p| p.to_lowercase()) else { return false };
+    let Ok(mut cache) = CACHE.lock() else { return false };
+    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
+        let mut found = Vec::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            if let Ok(out) = std::process::Command::new("reg")
+                .args(["query", "HKCU\\System\\GameConfigStore\\Children", "/s", "/v", "MatchedExeFullPath"])
+                .creation_flags(0x0800_0000)
+                .output()
+            {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some(i) = line.find("REG_SZ") {
+                        found.push(line[i + 6..].trim().to_lowercase());
+                    }
+                }
+            }
+        }
+        *cache = Some((Instant::now(), found));
+    }
+    cache.as_ref().is_some_and(|(_, list)| list.iter().any(|p| *p == path))
+}
+
+/// Programs that go full screen without being games: browsers, video and
+/// music players, slideshows, chat and screen recorders.
+pub fn is_not_a_game(pid: u32) -> bool {
+    const NOT: [&str; 22] = [
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "coccoc", "vlc", "mpv", "potplayer", "wmplayer",
+        "spotify", "powerpnt", "zoom", "teams", "discord", "claude", "code", "obs", "slack", "plex",
+    ];
+    exe_path(pid).is_some_and(|p| {
+        let name = p.rsplit('\\').next().unwrap_or(&p).to_lowercase();
+        NOT.iter().any(|n| name.contains(n))
+    })
+}
+
 fn process_path(pid: u64) -> Option<String> {
     let pid = u32::try_from(pid).ok()?;
     let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;

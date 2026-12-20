@@ -285,6 +285,8 @@ pub enum Key {
     GlowColor,
     GlowWidth,
     GlowSpeed,
+    GameDetect,
+    Mascot,
     HoverDelay,
     CloseDelay,
     Width,
@@ -553,9 +555,23 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             if cfg!(windows) {
                 shows.push(item(Key::Display, "Display", Some("The screen the island hangs on"), Ctl::Choice(names(&DISPLAYS), chosen(&DISPLAYS, s.monitor))));
             }
+            shows.push(switch(Key::Mascot, "Oyen in every theme", Some("The cat on the left at rest, with music and over games"), s.mascot));
             shows.push(item(Key::Fullscreen, "In full-screen apps", Some("Games and videos that fill the screen"), Ctl::Choice(names(&FULLSCREEN), chosen(&FULLSCREEN, s.hide_in_fullscreen))));
             if cfg!(windows) {
                 shows.push(switch(Key::GameStats, "Show FPS, GPU and CPU over games", Some("Keeps the island on top of full-screen apps"), s.game_stats));
+                shows.push(item(
+                    Key::GameDetect,
+                    "Game detection",
+                    Some("Normal also trusts what Windows knows as a game; Any full-screen app skips only browsers and players"),
+                    Ctl::Choice(
+                        vec!["Strict", "Normal", "Any full-screen app"],
+                        Some(match s.game_detect {
+                            poni_core::settings::GameDetect::Strict => 0,
+                            poni_core::settings::GameDetect::Normal => 1,
+                            poni_core::settings::GameDetect::Any => 2,
+                        }),
+                    ),
+                ));
                 shows.push(switch(Key::GamePeek, "Only for a few seconds", Some("Then the island hides and adds no delay to the game"), s.game_peek));
             }
             vec![
@@ -836,6 +852,15 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
             _ => return,
         },
         Key::GameStats => s.game_stats = !s.game_stats,
+        Key::Mascot => s.mascot = !s.mascot,
+        Key::GameDetect => {
+            if let Act::Pick(i) = act {
+                use poni_core::settings::GameDetect;
+                s.game_detect = [GameDetect::Strict, GameDetect::Normal, GameDetect::Any].get(i).copied().unwrap_or_default();
+            } else {
+                return;
+            }
+        }
         Key::GamePeek => s.game_peek = !s.game_peek,
         Key::Lyrics => s.lyrics = !s.lyrics,
         Key::Pronunciation => s.lyrics_pronunciation = !s.lyrics_pronunciation,

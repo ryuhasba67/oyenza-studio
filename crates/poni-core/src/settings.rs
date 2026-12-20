@@ -49,6 +49,19 @@ pub enum Theme {
     Sakura,
 }
 
+/// How sure the app must be that a full-screen window is a game (fork).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameDetect {
+    /// Direct3D exclusive full screen, or a game library's folder.
+    Strict,
+    /// Strict, plus what Windows itself has recognised as a game.
+    #[default]
+    Normal,
+    /// Any full-screen app except browsers, video players and chat.
+    Any,
+}
+
 /// A light that runs round the island's edge (fork).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -175,6 +188,11 @@ pub struct Settings {
     pub glow: GlowStyle,
     #[serde(default)]
     pub glow_color: GlowColor,
+    #[serde(default)]
+    pub game_detect: GameDetect,
+    /// Oyen lives in every theme, not only his own (fork).
+    #[serde(default)]
+    pub mascot: bool,
     #[serde(default)]
     pub glow_width: GlowWidth,
     #[serde(default)]
@@ -384,6 +402,8 @@ impl Default for Settings {
             idle_style: IdleStyle::Clock,
             glow: GlowStyle::Off,
             glow_color: GlowColor::Theme,
+            game_detect: GameDetect::Normal,
+            mascot: false,
             glow_width: GlowWidth::Normal,
             glow_speed: GlowSpeed::Normal,
             discord_user: String::new(),
