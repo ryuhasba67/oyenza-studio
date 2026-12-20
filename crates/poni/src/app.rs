@@ -6080,7 +6080,7 @@ fn along(points: &[(f32, f32)], lens: &[f32], s: f32) -> Option<(f32, f32)> {
 /// Comet and Orbit send one or two bright heads round with a tail, Rainbow
 /// lets the hue drift.
 fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, radius: f32, floating: bool, style: poni_core::settings::GlowStyle, tint: Color, width: f32, speed: f64, now: f64) {
-    use crate::gfx::Seg;
+    use poni_core::svgpath::Seg;
     use poni_core::settings::GlowStyle;
     let hue = |h: f64| -> Color {
         let h = h.rem_euclid(1.0) * 6.0;
