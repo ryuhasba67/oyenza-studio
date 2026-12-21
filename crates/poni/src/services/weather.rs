@@ -128,40 +128,99 @@ fn parse(body: &str) -> Option<Weather> {
     })
 }
 
+/// World Weather Online codes (wttr.in), folded to the same skies.
+fn sky_wwo(code: i64, day: bool) -> Sky {
+    match code {
+        113 if day => Sky::Clear,
+        113 => Sky::Night,
+        200 | 386 | 389 | 392 | 395 => Sky::Storm,
+        179 | 227 | 230 | 323 | 326 | 329 | 332 | 335 | 338 | 350 | 368 | 371 | 374 | 377 => Sky::Snow,
+        176 | 263 | 266 | 281 | 284 | 293 | 296 | 299 | 302 | 305 | 308 | 311 | 314 | 317 | 320 | 353 | 356 | 359 | 362 | 365 => Sky::Rain,
+        _ => Sky::Cloudy,
+    }
+}
+
+/// wttr.in's JSON, the fallback when the first service can't be reached.
+fn parse_wttr(body: &str) -> Option<Weather> {
+    use poni_core::datetime::{days_from_civil, weekday_from_days};
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let cur = v.get("current_condition")?.get(0)?;
+    let num = |k: &str| cur.get(k).and_then(|x| x.as_str()).and_then(|x| x.parse::<f64>().ok());
+    let code = cur.get("weatherCode")?.as_str()?.parse::<i64>().ok()?;
+    // "2026-12-20 11:30 PM": night from six in the evening to six in the morning.
+    let when = cur.get("localObsDateTime").and_then(|x| x.as_str()).unwrap_or_default();
+    let hour = when.split_whitespace().nth(1).and_then(|t| t.split(':').next()).and_then(|h| h.parse::<u32>().ok()).unwrap_or(12) % 12
+        + if when.ends_with("PM") { 12 } else { 0 };
+    let day = (6..18).contains(&hour);
+    let mut days = [Day { weekday: 0, high: 0, low: 0, sky: Sky::Cloudy }; DAYS];
+    let mut days_n = 0;
+    for d in v.get("weather").and_then(|w| w.as_array()).into_iter().flatten().take(DAYS) {
+        let text = |k: &str| d.get(k).and_then(|x| x.as_str()).and_then(|x| x.parse::<f64>().ok());
+        let mut part = d.get("date").and_then(|x| x.as_str()).unwrap_or_default().split('-').filter_map(|p| p.parse::<i64>().ok());
+        let (Some(y), Some(m), Some(dd)) = (part.next(), part.next(), part.next()) else { continue };
+        let noon = d.get("hourly").and_then(|h| h.get(4)).and_then(|h| h.get("weatherCode")).and_then(|c| c.as_str()).and_then(|c| c.parse::<i64>().ok()).unwrap_or(119);
+        days[days_n] = Day {
+            weekday: weekday_from_days(days_from_civil(y as i32, m as u8, dd as u8)),
+            high: text("maxtempC").unwrap_or(0.0).round() as i16,
+            low: text("mintempC").unwrap_or(0.0).round() as i16,
+            sky: sky_wwo(noon, true),
+        };
+        days_n += 1;
+    }
+    Some(Weather {
+        temp_c: num("temp_C")?.round() as i16,
+        feels_c: num("FeelsLikeC").or_else(|| num("temp_C")).unwrap_or(0.0).round() as i16,
+        humidity: num("humidity").unwrap_or(0.0).round().clamp(0.0, 100.0) as u8,
+        wind_kmh: num("windspeedKmph").unwrap_or(0.0).round().clamp(0.0, 255.0) as u8,
+        sky: sky_wwo(code, day),
+        days,
+        days_n,
+    })
+}
+
+/// Ask Open-Meteo first, then wttr.in. The error names what each said.
+fn fetch() -> Result<Weather, String> {
+    let (lat, lon) = PLACE;
+    let sources: [(&str, String, fn(&str) -> Option<Weather>); 2] = [
+        (
+            "open-meteo",
+            format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"),
+            parse,
+        ),
+        ("wttr.in", "https://wttr.in/Ha+Dong?format=j1".to_owned(), parse_wttr),
+    ];
+    let mut said = Vec::new();
+    for (name, url, read) in sources {
+        match http::get(&url, "OyenzaStudio-fork") {
+            Ok((200, body)) => match read(&body) {
+                Some(w) => return Ok(w),
+                None => said.push(format!("{name}: unreadable")),
+            },
+            Ok((status, _)) => said.push(format!("{name}: HTTP {status}")),
+            Err(e) => said.push(format!("{name}: {e}")),
+        }
+    }
+    Err(said.join("; "))
+}
+
 pub fn start(sink: EventSink) {
     let _ = std::thread::Builder::new().name("poni-weather".into()).spawn(move || {
         let _com = http::MtaGuard::new();
         let mut failures = 0u32;
         loop {
-            let (lat, lon) = PLACE;
-            let url = format!(
-                "https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"
-            );
-            let wait = match http::get(&url, "OyenzaStudio-fork") {
-                Ok((200, body)) => match parse(&body) {
-                    Some(w) => {
-                        set_problem("");
-                        sink.send(AppEvent::Weather(w));
-                        failures = 0;
-                        EVERY
-                    }
-                    None => {
-                        set_problem("the forecast could not be read");
-                        retry(&mut failures)
-                    }
-                },
-                Ok((status, _)) => {
-                    set_problem(&format!("the forecast server answered {status}"));
-                    retry(&mut failures)
+            let wait = match fetch() {
+                Ok(w) => {
+                    set_problem("");
+                    sink.send(AppEvent::Weather(w));
+                    failures = 0;
+                    EVERY
                 }
-                Err(e) => {
-                    set_problem(&format!("no connection ({e})"));
+                Err(why) => {
+                    set_problem(&why);
+                    crate::pwarn!("weather: {why}");
                     retry(&mut failures)
                 }
             };
-            if !problem().is_empty() {
-                crate::pwarn!("weather: {}", problem());
-            }
             std::thread::sleep(wait);
         }
     });

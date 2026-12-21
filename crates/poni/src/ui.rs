@@ -368,6 +368,14 @@ impl<'a, 'g> Ui<'a, 'g> {
     /// A list-row style field: no box until hovered/focused, a leading icon in
     /// the same column as list checkboxes (centred at x+18, text at x+36), and
     /// an accent focus ring.
+    /// Put the keyboard in a text box without a click (the Search page when
+    /// its shortcut opens it).
+    pub fn focus_input(&mut self, id: WidgetId, buf: &str) {
+        self.input.focused = Some(id);
+        self.input.caret = buf.chars().count();
+        self.wants_focus = Some(true);
+    }
+
     pub fn text_input_row(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize, accent: Color, icon: Option<Icon>) -> TextInputResp {
         self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Row { accent, icon })
     }

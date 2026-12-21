@@ -71,6 +71,8 @@ const DROP_PEEK_EVERY_S: f64 = 30.0;
 const HOTKEY_PEEK: i32 = 1;
 /// Alt+Shift+S pauses and resumes the Script page's reading from any app.
 const HOTKEY_SCRIPT: i32 = 2;
+/// Alt+Space: Search (fork).
+const HOTKEY_SEARCH: i32 = 3;
 /// Record pressed: how long the Record page says "Opening the recorder"
 /// without word from it (a cold start of the recorder takes a few seconds).
 const REC_OPENING_S: f64 = 15.0;
@@ -1513,6 +1515,14 @@ impl App {
             }
             WM_HOTKEY if wp.0 == HOTKEY_PEEK as usize => {
                 self.toggle_readout();
+                self.request_frame();
+                Some(LRESULT(0))
+            }
+            WM_HOTKEY if wp.0 == HOTKEY_SEARCH as usize => {
+                self.st.now = clock::mono();
+                self.st.page = PageKind::Search;
+                self.st.ui.search_focus = true;
+                self.expand();
                 self.request_frame();
                 Some(LRESULT(0))
             }
@@ -3646,6 +3656,13 @@ impl App {
             self.weather_started = true;
             services::weather::start(self.sink.clone());
             services::control::start(self.sink.clone());
+            services::search::start();
+            // SAFETY: Registers one shortcut on the helper window.
+            unsafe {
+                if let Err(e) = RegisterHotKey(self.helper, HOTKEY_SEARCH, MOD_ALT | MOD_NOREPEAT, 0x20) {
+                    pwarn!("search: Alt+Space is taken ({e})");
+                }
+            }
             services::discord::set_user(&self.st.settings.discord_user);
             services::discord::start(self.sink.clone());
         }

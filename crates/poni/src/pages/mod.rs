@@ -13,6 +13,7 @@ pub mod addons;
 pub mod caffeine;
 pub mod control;
 pub mod discord;
+pub mod search;
 pub mod card;
 pub mod downloads;
 pub mod downloads_offer;
@@ -75,6 +76,8 @@ pub enum PageKind {
     Control,
     /// Who is in the voice rooms of your Discord server (fork).
     Discord,
+    /// Search apps and settings; opened by Alt+Space, not a tab (fork).
+    Search,
     /// The Health add-on's page, while it is on ([`tabs`]): the steps
     /// Oyenza sends, so its tab sits beside Oyenza's.
     Health,
@@ -114,10 +117,11 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 22] = [
+    pub const ALL: [PageKind; 23] = [
         PageKind::Oyenza,
         PageKind::Control,
         PageKind::Discord,
+        PageKind::Search,
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
@@ -156,6 +160,7 @@ impl PageKind {
             PageKind::Oyenza => "oyenza",
             PageKind::Control => "control",
             PageKind::Discord => "discord",
+            PageKind::Search => "search",
             PageKind::Prayer => "prayer",
             PageKind::Stocks => "stocks",
             PageKind::Caffeine => "caffeine",
@@ -189,6 +194,7 @@ impl PageKind {
             PageKind::Oyenza => "Home",
             PageKind::Control => "Control",
             PageKind::Discord => "Discord",
+            PageKind::Search => "Search",
             PageKind::Prayer => "Prayer",
             PageKind::Stocks => "Stocks",
             PageKind::Caffeine => "Caffeine",
@@ -216,6 +222,7 @@ impl PageKind {
             PageKind::Oyenza => Icon::Wallet,
             PageKind::Control => Icon::Sliders,
             PageKind::Discord => Icon::Headphones,
+            PageKind::Search => Icon::Search,
             PageKind::Prayer => Icon::Moon,
             PageKind::Stocks => Icon::Stocks,
             PageKind::Caffeine => Icon::Coffee,
@@ -238,7 +245,7 @@ impl PageKind {
 
     /// Has a tab in the header's row (Settings has the gear instead).
     pub fn tabbed(self) -> bool {
-        self != PageKind::Settings
+        self != PageKind::Settings && self != PageKind::Search
     }
 
     /// The island's own pages, which Settings can take off the row, and
@@ -299,6 +306,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
     PageKind::ALL
         .into_iter()
         .filter(|&p| match p {
+            PageKind::Search => false,
             PageKind::Health => st.health_on(),
             PageKind::Ielts => st.ielts_on(),
             PageKind::Notes => st.notes_on(),
@@ -342,6 +350,7 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Oyenza => home::height(st),
         PageKind::Control => control::height(st),
         PageKind::Discord => discord::height(st),
+        PageKind::Search => search::height(st),
         PageKind::Prayer => prayer::height(st),
         PageKind::Stocks => stocks::height(st),
         PageKind::Caffeine => caffeine::height(st),
@@ -363,6 +372,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Oyenza => home::next_wake(st),
         PageKind::Control => control::next_wake(st),
         PageKind::Discord => discord::next_wake(st),
+        PageKind::Search => search::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
@@ -489,6 +499,7 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Oyenza => home::draw(ui, st, area),
         PageKind::Control => control::draw(ui, st, area),
         PageKind::Discord => discord::draw(ui, st, area),
+        PageKind::Search => search::draw(ui, st, area),
         PageKind::Prayer => prayer::draw(ui, st, area),
         PageKind::Stocks => stocks::draw(ui, st, area),
         PageKind::Caffeine => caffeine::draw(ui, st, area),
