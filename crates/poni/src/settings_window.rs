@@ -287,6 +287,7 @@ pub enum Key {
     GlowSpeed,
     GameDetect,
     Mascot,
+    Dock,
     HoverDelay,
     CloseDelay,
     Width,
@@ -555,6 +556,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             if cfg!(windows) {
                 shows.push(item(Key::Display, "Display", Some("The screen the island hangs on"), Ctl::Choice(names(&DISPLAYS), chosen(&DISPLAYS, s.monitor))));
             }
+            shows.push(switch(Key::Dock, "Dock (beta)", Some("The apps pinned to the Windows taskbar, at the bottom of the screen"), s.dock));
             shows.push(switch(Key::Mascot, "Oyen in every theme", Some("The cat on the left at rest, with music and over games"), s.mascot));
             shows.push(item(Key::Fullscreen, "In full-screen apps", Some("Games and videos that fill the screen"), Ctl::Choice(names(&FULLSCREEN), chosen(&FULLSCREEN, s.hide_in_fullscreen))));
             if cfg!(windows) {
@@ -853,6 +855,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         },
         Key::GameStats => s.game_stats = !s.game_stats,
         Key::Mascot => s.mascot = !s.mascot,
+        Key::Dock => s.dock = !s.dock,
         Key::GameDetect => {
             if let Act::Pick(i) = act {
                 use poni_core::settings::GameDetect;

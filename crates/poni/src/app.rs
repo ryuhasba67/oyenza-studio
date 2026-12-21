@@ -14,6 +14,7 @@ use crate::paths;
 use crate::pill;
 use crate::services::notifications::NotifyEvent;
 use crate::services::{self, Services};
+use crate::dock_host;
 use crate::settings_host::{self, SettingsWindow};
 use crate::settings_window::Section;
 use crate::state::{
@@ -162,6 +163,9 @@ pub fn main_entry() -> i32 {
 
 fn run(selftest_dir: Option<String>) -> Result<i32> {
     window::register_classes(island_wndproc, helper_wndproc)?;
+    if let Err(e) = dock_host::register(dock_wndproc) {
+        pwarn!("dock: class not registered ({e})");
+    }
     if let Err(e) = settings_host::register(settings_wndproc) {
         pwarn!("settings window: class not registered ({e})");
     }
@@ -320,6 +324,14 @@ unsafe extern "system" fn helper_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
     }
 }
 
+/// The dock's messages (`dock_host`).
+unsafe extern "system" fn dock_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match with_app(|app| app.handle_dock_window(hwnd, msg, wp, lp)) {
+        Some(Some(r)) => r,
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
 /// The Settings window's messages (`settings_window`).
 unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut deferred = Vec::new();
@@ -378,6 +390,9 @@ pub struct App {
     monitor: MonitorInfo,
     /// The Settings window, while it is open.
     settings_win: Option<SettingsWindow>,
+    /// The dock of pinned apps (fork), while it is switched on.
+    dock_win: Option<dock_host::DockWindow>,
+    dock_tried: bool,
     clock: FrameClock,
     sink: EventSink,
     rx: Receiver<AppEvent>,
@@ -678,6 +693,8 @@ impl App {
             prev_foreground: HWND::default(),
             monitor,
             settings_win: None,
+            dock_win: None,
+            dock_tried: false,
             clock,
             sink,
             rx,
@@ -1650,6 +1667,67 @@ impl App {
     /// ticking at the display's rate until it has arrived.
     fn settings_moving(&self) -> bool {
         self.settings_win.as_ref().is_some_and(|w| w.view.moving)
+    }
+
+    /// The dock window's pointer: lifts the icon under it, opens it on a click.
+    fn handle_dock_window(&mut self, hwnd: HWND, msg: u32, _wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+        let d = self.dock_win.as_mut().filter(|d| d.hwnd == hwnd)?;
+        let xy = |lp: LPARAM| ((lp.0 & 0xffff) as u16 as i16 as i32, ((lp.0 >> 16) & 0xffff) as u16 as i16 as i32);
+        match msg {
+            WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
+            WM_MOUSEMOVE => {
+                let (x, y) = xy(lp);
+                if !d.tracking {
+                    d.tracking = true;
+                    unsafe {
+                        let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        let _ = TrackMouseEvent(&mut tme);
+                    }
+                }
+                let at = d.item_at(x, y);
+                if at != d.hover {
+                    d.hover = at;
+                    d.paint();
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSELEAVE => {
+                d.tracking = false;
+                if d.hover.take().is_some() {
+                    d.paint();
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = xy(lp);
+                if let Some(i) = d.item_at(x, y) {
+                    d.open(i);
+                }
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }
+    }
+
+    /// The dock follows its switch in Settings: made when it goes on, dropped
+    /// (window, renderer and all) when it goes off.
+    fn sync_dock(&mut self) {
+        if self.st.settings.dock {
+            if self.dock_win.is_none() && !self.dock_tried {
+                self.dock_tried = true;
+                match dock_host::DockWindow::new(self.monitor.work, self.gfx.dpi.round() as u32) {
+                    Ok(Some(mut d)) => {
+                        d.paint();
+                        self.dock_win = Some(d);
+                    }
+                    Ok(None) => pwarn!("dock: nothing is pinned to the taskbar"),
+                    Err(e) => pwarn!("dock: not made ({e})"),
+                }
+            }
+        } else {
+            self.dock_tried = false;
+            self.dock_win = None;
+        }
     }
 
     fn handle_settings_window(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
@@ -3649,6 +3727,7 @@ impl App {
 
     fn tick(&mut self) {
         oyen::set_everywhere(self.st.settings.mascot);
+        self.sync_dock();
         if self.game_since.is_some() && !self.st.game.active {
             self.sync_game();
         }

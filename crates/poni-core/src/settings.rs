@@ -193,6 +193,9 @@ pub struct Settings {
     /// Oyen lives in every theme, not only his own (fork).
     #[serde(default)]
     pub mascot: bool,
+    /// The dock of pinned apps at the bottom of the screen (fork, beta).
+    #[serde(default)]
+    pub dock: bool,
     #[serde(default)]
     pub glow_width: GlowWidth,
     #[serde(default)]
@@ -404,6 +407,7 @@ impl Default for Settings {
             glow_color: GlowColor::Theme,
             game_detect: GameDetect::Normal,
             mascot: false,
+            dock: false,
             glow_width: GlowWidth::Normal,
             glow_speed: GlowSpeed::Normal,
             discord_user: String::new(),

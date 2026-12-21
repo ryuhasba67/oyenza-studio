@@ -60,6 +60,21 @@ jobs:
           path: target/release/poni.exe
           if-no-files-found: error
 
+      # Fork: start it on the runner's desktop and photograph the screen, so
+      # what the fork draws can be looked at without installing anything.
+      - name: Fork preview (dock, weather, theme)
+        continue-on-error: true
+        shell: powershell
+        run: ./tools/ci-preview-fork.ps1 -Exe target\release\poni.exe -Out fork-preview
+
+      - name: Upload the fork preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-preview
+          path: fork-preview
+          if-no-files-found: ignore
+
   # The tests compile the app again, in test mode. They need the same
   # dependencies as the build, so they use its cache (its key is the job id
   # "windows"); only the build saves it.

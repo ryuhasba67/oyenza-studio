@@ -57,6 +57,8 @@ mod png;
 #[cfg(windows)]
 mod selftest;
 #[cfg(windows)]
+mod dock_host;
+#[cfg(windows)]
 mod services;
 #[cfg(windows)]
 mod settings_host;
