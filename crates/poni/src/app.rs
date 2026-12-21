@@ -407,6 +407,8 @@ pub struct App {
     dock_guard: Option<crate::dock_taskbar::Guard>,
     dock_tray: Option<crate::dock_tray::host::TrayHost>,
     dock_tray_dirty: bool,
+    dock_pins: Option<crate::dock_pins::Watcher>,
+    dock_pins_dirty: bool,
     dock_keys: Option<crate::dock_keys::NumberKeys>,
     dock_net: bool,
     dock_net_last: Option<(f64, u64, u64)>,
@@ -720,6 +722,8 @@ impl App {
             dock_guard: None,
             dock_tray: None,
             dock_tray_dirty: false,
+            dock_pins: None,
+            dock_pins_dirty: true,
             dock_keys: None,
             dock_net: false,
             dock_net_last: None,
@@ -1866,11 +1870,33 @@ impl App {
         if !self.st.settings.dock {
             self.dock_tried = false;
             self.dock_windows.clear();
+            self.dock_pins = None;
             self.dock_keys = None;
             self.dock_tray = None;
             self.dock_guard = None;
             self.sync_dock_net();
             return;
+        }
+        let watch_pins = self.st.settings.dock_options.sync_windows_pins && !self.locked && !self.display_off && !self.st.power.saver && self.selftest.is_none();
+        if watch_pins && self.dock_pins.is_none() {
+            self.dock_pins = crate::dock_pins::Watcher::start(self.sink.clone());
+            self.dock_pins_dirty = true;
+        } else if !watch_pins { self.dock_pins = None; }
+        if self.dock_pins_dirty && watch_pins {
+            self.dock_pins_dirty = false;
+            let options = &mut self.st.settings.dock_options;
+            if let Some(windows) = crate::dock_pins::import() {
+                let pins = match (&options.pins, &options.windows_pins) {
+                    (Some(pins), Some(seen)) => crate::dock_pins::merge(pins, &windows, seen),
+                    (Some(pins), None) => pins.clone(),
+                    (None, _) => windows.clone(),
+                };
+                if options.pins.as_ref() != Some(&pins) || options.windows_pins.as_ref() != Some(&windows) {
+                    options.pins = Some(pins);
+                    options.windows_pins = Some(windows);
+                    self.save_settings();
+                }
+            }
         }
         let options = &self.st.settings.dock_options;
         if !options.replace_windows && self.dock_guard.is_some() {
@@ -2976,6 +3002,7 @@ impl App {
                 self.sync_game();
             }
             AppEvent::SearchReady => { if self.expanded && self.st.page == PageKind::Search { self.request_frame(); } }
+            AppEvent::DockPinsChanged => { self.dock_pins_dirty = true; self.request_frame(); },
             AppEvent::DockTrayChanged => { self.dock_tray_dirty = true; self.request_frame(); },
             AppEvent::Foreground => {
                 self.dock_policy_dirty = true;

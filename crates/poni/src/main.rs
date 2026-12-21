@@ -67,6 +67,12 @@ mod dock_keys;
 #[cfg(windows)]
 mod dock_preview;
 #[cfg(windows)]
+mod dock_glass;
+#[cfg(windows)]
+mod dock_pins;
+#[cfg(windows)]
+mod dock_jump;
+#[cfg(windows)]
 mod services;
 #[cfg(windows)]
 mod settings_host;

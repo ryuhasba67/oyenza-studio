@@ -6,10 +6,11 @@ param(
     [string]$Out = "fork-preview"
 )
 
-$ErrorActionPreference = "Continue"
+$ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
+using System;
 using System.Runtime.InteropServices;
 public static class Cur {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -44,7 +45,7 @@ $data = Join-Path $Out "profile"
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 $settings = @{
     dock = $true; theme = "sakura"; glow = "chase"; glow_color = "pink"; game_stats = $true
-    dock_options = @{ pins = @(Get-ChildItem $pins -Filter *.lnk | ForEach-Object FullName); replace_windows = $false; monitors = "primary" }
+    dock_options = @{ pins = @(Get-ChildItem $pins -Filter *.lnk | ForEach-Object FullName); replace_windows = $false; monitors = "primary"; sync_windows_pins = $false }
 }
 [IO.File]::WriteAllText((Join-Path $data "settings.json"), ($settings | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 if (Get-Process -Name poni -ErrorAction SilentlyContinue) { throw "Close the existing Oyenza Studio before running this preview." }

@@ -284,7 +284,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-PixelPerch (tray handling and dock number shortcuts, adapted)
+PixelPerch (tray handling, dock number shortcuts, Explorer pin import and Jump List parsing, adapted)
 Source: https://github.com/Rover1218/PixelPerch
 
 MIT License

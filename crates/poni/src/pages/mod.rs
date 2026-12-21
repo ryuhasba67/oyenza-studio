@@ -814,7 +814,7 @@ mod tests {
         for id in ["system", "script", "health"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
-        assert_eq!(&tabs(&st)[9..], [Health, System, Script, Addons]);
+        assert_eq!(&tabs(&st)[8..], [Health, System, Script, Addons]);
         // Clipboard left the app: an island last open there opens on Music.
         assert_eq!(PageKind::from_key("clipboard"), Media);
     }
@@ -845,7 +845,7 @@ mod tests {
         settings.start_page = "today".into();
         settings.remember_page = false;
         settings.hidden_tabs = vec!["media".into(), "today".into()];
-        assert_eq!(AppState::new(settings, Store::default()).page, Shelf);
+        assert_eq!(AppState::new(settings, Store::default()).page, Oyenza);
     }
 
     #[test]
@@ -941,7 +941,7 @@ mod tests {
         // The download can't read other apps' notifications: no tab, nothing listens.
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..8], "Settings doesn't offer it");
+        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..PageKind::HIDEABLE.len() - 1], "Settings doesn't offer it");
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(!tabs(&st).contains(&Ielts), "off for everyone until switched on");
         st.addons.insert("ielts", poni_core::addons::Status::Ready);
         st.addons.insert("health", poni_core::addons::Status::Ready);
-        assert_eq!(&tabs(&st)[8..], [Health, Ielts, Addons]);
+        assert_eq!(&tabs(&st)[7..], [Health, Ielts, Addons]);
         // Signed out it shows the sign-in card; signed in, every state is as
         // tall, and never taller than System: the window keeps its size.
         let signed_out = content_height(Ielts, &st);
@@ -1033,13 +1033,13 @@ mod tests {
         // An island last open on it opens on the first tab once it's off.
         let store = Store { last_page: "ielts".into(), ..Store::default() };
         let mut settings = Settings { remember_page: true, ..Settings::default() };
-        assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::Media);
+        assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::Oyenza);
         // IELTS is taken down for now (`addons::TAKEN_DOWN`): someone who had
         // it switched on, and left the island on it, opens on the first tab
         // with no IELTS tab, signed in with Pro or not.
         settings.set_addon("ielts", true);
         let mut st = AppState::new(settings, store);
-        assert_eq!(st.page, PageKind::Media);
+        assert_eq!(st.page, PageKind::Oyenza);
         assert_eq!(st.addon("ielts"), poni_core::addons::Status::Off);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
         st.oyenza.pro = Some(true);

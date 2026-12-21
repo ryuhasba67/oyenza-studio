@@ -639,10 +639,6 @@ jobs:
           # Portable build inside its own folder, as tools/package.sh makes it.
           ( cd dist && mkdir Poni && cp poni.exe ../THIRD-PARTY-NOTICES.txt Poni/ && zip -qr "Oyenza-Studio-$PONI_VERSION-portable.zip" Poni && rm -rf Poni )
           ls -la dist
-      # The download against tools/weight-budget.json (the Windows job's smoke
-      # run weighs memory, CPU and wake-ups).
-      - name: Weight check, download size
-        run: tools/ci-weight-download.sh "dist/Oyenza-Studio-Setup-$PONI_VERSION.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: oyenza-studio-setup
@@ -650,6 +646,10 @@ jobs:
             dist/Oyenza-Studio-Setup-${{ env.PONI_VERSION }}.exe
             dist/Oyenza-Studio-${{ env.PONI_VERSION }}-portable.zip
           if-no-files-found: error
+      # The download against tools/weight-budget.json (the Windows job's smoke
+      # run weighs memory, CPU and wake-ups).
+      - name: Weight check, download size
+        run: tools/ci-weight-download.sh "dist/Oyenza-Studio-Setup-$PONI_VERSION.exe"
 
   install-test:
     name: Install over 0.1.1, check and uninstall (Windows)

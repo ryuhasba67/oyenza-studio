@@ -521,7 +521,7 @@ mod tests {
     use poni_core::store::Store;
 
     fn state(hour: u8, minute: u8) -> AppState {
-        let mut st = AppState::new(Settings { theme: Theme::Diorama, ..Settings::default() }, Store::default());
+        let mut st = AppState::new(Settings { theme: Theme::Diorama, idle_style: IdleStyle::Status, ..Settings::default() }, Store::default());
         st.local = LocalDateTime { year: 2026, month: 11, day: 10, hour, minute, second: 30 };
         st.power = PowerState { has_battery: false, percent: 100, charging: false, on_ac: true, saver: false };
         st
@@ -547,6 +547,8 @@ mod tests {
         st.settings.idle_style = IdleStyle::Hidden;
         assert_eq!(geom(&st), None);
         st.settings.idle_style = IdleStyle::Clock;
+        assert_eq!(geom(&st), None, "the default Clock uses the fork layout");
+        st.settings.idle_style = IdleStyle::Status;
         for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill] {
             st.settings.theme = theme;
             assert_eq!(geom(&st), None, "{theme:?}");

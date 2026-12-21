@@ -129,6 +129,7 @@ pub enum OyenzaEvent {
 
 pub enum AppEvent {
     DockTrayChanged,
+    DockPinsChanged,
     SearchReady,
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),

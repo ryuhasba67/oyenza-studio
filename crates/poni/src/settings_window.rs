@@ -299,6 +299,7 @@ pub enum Key {
     DockAutoHide,
     DockMonitorApps,
     DockApps,
+    DockSyncPins,
     DockFloating,
     DockWidth,
     DockZoom,
@@ -320,6 +321,7 @@ pub enum Key {
     DockWheelVolume,
     DockIconScale,
     DockOpacity,
+    DockGlass,
     DockFollowTheme,
     DockReserve,
     DockPreviews,
@@ -639,6 +641,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::DockMonitors, "Screens", None, Ctl::Choice(vec!["All", "Primary", "Island"], Some(match d.monitors { DockMonitors::All => 0, DockMonitors::Primary => 1, DockMonitors::Island => 2 }))),
                     switch(Key::DockMonitorApps, "Only apps on this screen", None, d.monitor_apps),
                     item(Key::DockAutoHide, "Auto-hide", None, Ctl::Choice(vec!["Never", "Maximized", "Always"], Some(match d.hide { DockHide::Never => 0, DockHide::Maximized => 1, DockHide::Always => 2 }))),
+                    switch(Key::DockSyncPins, "Sync Windows pins", Some("Import and follow Explorer taskbar pins"), d.sync_windows_pins),
                     item(Key::DockApps, "Apps", None, Ctl::Choice(vec!["All", "Pinned", "Running"], Some(match d.apps { DockApps::All => 0, DockApps::Pinned => 1, DockApps::Running => 2 }))),
                     switch(Key::DockFloating, "Floating", None, d.floating),
                     switch(Key::DockWidth, "Full width", None, d.full_width),
@@ -653,6 +656,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::DockSize, "Icon size", None, Ctl::Stepper(format!("{}", d.size))),
                     item(Key::DockGap, "Screen gap", None, Ctl::Stepper(format!("{}", d.gap))),
                     item(Key::DockIconScale, "Icon scale", None, Ctl::Stepper(format!("{}%", d.icon_scale))),
+                    switch(Key::DockGlass, "Glass blur", Some("Windows compositor backdrop"), d.glass_blur),
                     item(Key::DockOpacity, "Opacity", None, Ctl::Stepper(format!("{}%", d.opacity))),
                     switch(Key::DockFollowTheme, "Follow island accent", None, d.follow_theme),
                 ]),
@@ -955,6 +959,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
             s.dock_options.hide = [DockHide::Never, DockHide::Maximized, DockHide::Always].get(i).copied().unwrap_or_default();
         } else { return; },
         Key::DockMonitorApps => s.dock_options.monitor_apps = !s.dock_options.monitor_apps,
+        Key::DockSyncPins => s.dock_options.sync_windows_pins = !s.dock_options.sync_windows_pins,
         Key::DockApps => if let Act::Pick(i) = act {
             use poni_core::settings::DockApps;
             s.dock_options.apps = [DockApps::All, DockApps::Pinned, DockApps::Running].get(i).copied().unwrap_or_default();
@@ -985,6 +990,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::DockReserve => s.dock_options.reserve_space = !s.dock_options.reserve_space,
         Key::DockPreviews => s.dock_options.previews = !s.dock_options.previews,
         Key::DockNumberKeys => s.dock_options.number_keys = !s.dock_options.number_keys,
+        Key::DockGlass => s.dock_options.glass_blur = !s.dock_options.glass_blur,
         Key::DockOpacity => s.dock_options.opacity = (s.dock_options.opacity as i32 + step * 5).clamp(30, 100) as u32,
         Key::DockFollowTheme => s.dock_options.follow_theme = !s.dock_options.follow_theme,
         Key::DockIconScale => s.dock_options.icon_scale = (s.dock_options.icon_scale as i32 + step * 10).clamp(100, 150) as u32,

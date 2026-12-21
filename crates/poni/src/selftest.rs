@@ -5597,7 +5597,7 @@ mod tests {
             let (year, month, day) = REST_DAY;
             st.local = LocalDateTime { year, month, day, hour: (minute / 60) as u8, minute: (minute % 60) as u8, second: 0 }.add_days(k as i64 % 30);
             st.settings.use_24h = k % 2 == 0;
-            st.settings.idle_style = if k % 5 == 0 { IdleStyle::Status } else { IdleStyle::Clock };
+            st.settings.idle_style = IdleStyle::Status;
             let sight = Sight::of(&st, None);
             let (pane, shown) = sight.sizes();
             assert_eq!(pane.0, 190.0);

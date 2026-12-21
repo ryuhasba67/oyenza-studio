@@ -75,6 +75,16 @@ impl Item {
     }
 }
 
+fn launch(item: &Item) {
+    if let Some(id) = crate::dock_pins::app_id(&item.path) {
+        crate::shell::open_app(id);
+    } else if !item.path.to_ascii_lowercase().ends_with(".lnk") && item.app_id.contains('!') {
+        crate::shell::open_app(&item.app_id);
+    } else {
+        crate::shell::open(&item.path);
+    }
+}
+
 pub enum Action {
     None,
     Search,
@@ -97,6 +107,7 @@ pub struct DockWindow {
     reserved: Option<RECT>,
     appbar_registered: bool,
     gfx: Gfx,
+    glass: Option<crate::dock_glass::Glass>,
     items: Vec<Item>,
     pins: Vec<String>,
     tray_shown: Vec<crate::dock_tray::host::Icon>,
@@ -163,7 +174,7 @@ pub fn register(wndproc: crate::window::WndProc) -> Result<()> {
 }
 
 /// The shortcuts the person pinned to the Windows taskbar, by name.
-fn pinned() -> Vec<(String, String)> {
+pub fn pinned() -> Vec<(String, String)> {
     let Some(base) = std::env::var_os("APPDATA") else {
         return Vec::new();
     };
@@ -187,6 +198,29 @@ fn pinned() -> Vec<(String, String)> {
 
 /// A file's icon as an image (premultiplied BGRA), or `None`.
 fn icon_of(path: &str) -> Option<Image> {
+    if crate::dock_pins::app_id(path).is_some() {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SHGetIDListFromObject, SHGFI_PIDL};
+        unsafe {
+            let shell: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+            let pidl = SHGetIDListFromObject(&shell).ok()?;
+            let mut info = SHFILEINFOW::default();
+            let ok = SHGetFileInfoW(
+                PCWSTR(pidl.cast()),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut info),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON | SHGFI_PIDL,
+            );
+            CoTaskMemFree(Some(pidl.cast()));
+            if ok == 0 || info.hIcon.is_invalid() {
+                return None;
+            }
+            let image = image_from_icon(info.hIcon);
+            let _ = DestroyIcon(info.hIcon);
+            return image;
+        }
+    }
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: Plain shell and GDI calls on handles that are released below.
     unsafe {
@@ -269,7 +303,10 @@ fn image_from_icon(handle: HICON) -> Option<Image> {
 
 /// Resolve pinned shortcuts to their executable for grouping. The original
 /// shortcut is kept for launching so its arguments and working directory work.
-fn target(path: &str) -> String {
+pub fn target(path: &str) -> String {
+    if let Some(id) = crate::dock_pins::app_id(path) {
+        return crate::dock_pins::program_of_app(id).unwrap_or_default();
+    }
     if !path.to_ascii_lowercase().ends_with(".lnk") {
         return path.to_owned();
     }
@@ -310,7 +347,10 @@ fn window_app_id(window: HWND) -> String {
     }
 }
 
-fn shortcut_app_id(path: &str) -> String {
+pub fn shortcut_app_id(path: &str) -> String {
+    if let Some(id) = crate::dock_pins::app_id(path) {
+        return id.to_owned();
+    }
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     if !path.to_ascii_lowercase().ends_with(".lnk") {
         return String::new();
@@ -324,47 +364,6 @@ fn shortcut_app_id(path: &str) -> String {
             Ok(properties.GetValue(&APP_ID)?.to_string())
         })();
         result.unwrap_or_default()
-    }
-}
-
-/// Recent/Frequent documents through the Shell's own Jump List API.
-/// Desktop shortcuts without a declared AppID can still use the executable
-/// path where Windows has a list for it.
-fn jump_documents(app_id: &str, exe: &str) -> Vec<(String, String)> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::Common::IObjectArray;
-    use windows::Win32::UI::Shell::{
-        ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, ADLT_FREQUENT, ADLT_RECENT, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
-    };
-    unsafe {
-        let Ok(lists): Result<IApplicationDocumentLists> = CoCreateInstance(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER) else {
-            return Vec::new();
-        };
-        let id = if app_id.is_empty() { exe } else { app_id };
-        if id.is_empty() || lists.SetAppID(&HSTRING::from(id)).is_err() {
-            return Vec::new();
-        }
-        let mut out = Vec::<(String, String)>::new();
-        for kind in [ADLT_RECENT, ADLT_FREQUENT] {
-            let Ok(items) = lists.GetList::<IObjectArray>(kind, 5) else {
-                continue;
-            };
-            for i in 0..items.GetCount().unwrap_or(0).min(5) {
-                let Ok(item) = items.GetAt::<IShellItem>(i) else { continue };
-                let display = |kind| {
-                    let ptr = item.GetDisplayName(kind).ok()?;
-                    let name = ptr.to_string().ok();
-                    CoTaskMemFree(Some(ptr.0.cast()));
-                    name
-                };
-                if let (Some(name), Some(path)) = (display(SIGDN_NORMALDISPLAY), display(SIGDN_FILESYSPATH)) {
-                    if !out.iter().any(|(_, p)| p == &path) {
-                        out.push((name, path));
-                    }
-                }
-            }
-        }
-        out
     }
 }
 
@@ -509,6 +508,11 @@ impl DockWindow {
             reserved: None,
             appbar_registered: false,
             gfx,
+            glass: if options.glass_blur {
+                crate::dock_glass::Glass::new().ok()
+            } else {
+                None
+            },
             items: Vec::new(),
             pins,
             tray_shown: Vec::new(),
@@ -618,7 +622,7 @@ impl DockWindow {
             } else {
                 Item {
                     button: Button::App,
-                    name: name_of(path),
+                    name: crate::dock_pins::display_name(path).unwrap_or_else(|| name_of(path)),
                     path: path.clone(),
                     exe: target(path),
                     app_id: shortcut_app_id(path),
@@ -1093,7 +1097,7 @@ impl DockWindow {
             .map(|(i, _)| i);
         if let Some(i) = index {
             if new_window {
-                crate::shell::open(&self.items[i].path);
+                launch(&self.items[i]);
                 return Action::None;
             }
             return self.open(i);
@@ -1118,6 +1122,9 @@ impl DockWindow {
         }
         self.hidden = hidden;
         if hidden {
+            if let Some(glass) = &mut self.glass {
+                glass.hide();
+            }
             self.preview = None;
         }
         if hidden {
@@ -1220,13 +1227,7 @@ impl DockWindow {
                 let active = unsafe { GetForegroundWindow() };
                 let valid: Vec<_> = item.windows.iter().copied().filter(|h| unsafe { IsWindow(*h).as_bool() }).collect();
                 if valid.is_empty() {
-                    if item.path.to_ascii_lowercase().ends_with(".lnk") || item.app_id.is_empty() {
-                        crate::shell::open(&item.path);
-                    } else if item.app_id.contains('!') {
-                        crate::shell::open_app(&item.app_id);
-                    } else {
-                        crate::shell::open(&item.path);
-                    }
+                    launch(item);
                 } else if valid.len() == 1 && active == valid[0] {
                     unsafe {
                         let _ = ShowWindow(valid[0], SW_MINIMIZE);
@@ -1314,7 +1315,14 @@ impl DockWindow {
             return Action::None;
         }
         let item = i.and_then(|i| self.items.get(i)).filter(|i| i.button == Button::App);
-        let documents = item.map_or_else(Vec::new, |item| jump_documents(&item.app_id, &item.exe));
+        let documents = item.map_or_else(crate::dock_jump::JumpList::default, |item| {
+            crate::dock_jump::load_for_group(
+                (!item.app_id.is_empty()).then_some(item.app_id.as_str()),
+                &item.exe,
+                Some(&item.path),
+            )
+        });
+        let jump_items: Vec<_> = documents.sections.iter().flat_map(|section| &section.items).collect();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return Action::None };
             if let Some(item) = item {
@@ -1329,10 +1337,13 @@ impl DockWindow {
                     let _ = AppendMenuW(menu, MF_STRING, 3, w!("Close windows"));
                 }
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                for (i, (name, _)) in documents.iter().enumerate() {
-                    let _ = AppendMenuW(menu, MF_STRING, 100 + i, &HSTRING::from(name));
-                }
-                if !documents.is_empty() {
+                let mut index = 100;
+                for section in &documents.sections {
+                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&section.title));
+                    for item in &section.items {
+                        let _ = AppendMenuW(menu, MF_STRING, index, &HSTRING::from(item.label.replace('&', "&&")));
+                        index += 1;
+                    }
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 }
             }
@@ -1352,14 +1363,18 @@ impl DockWindow {
                         if item.pinned {
                             self.pins.retain(|p| p != &item.path);
                         } else {
-                            self.pins.push(item.path.clone());
+                            self.pins.push(if item.app_id.contains('!') && !item.path.ends_with(".lnk") {
+                                format!("shell:AppsFolder\\{}", item.app_id)
+                            } else {
+                                item.path.clone()
+                            });
                         }
                         return Action::Pins(self.pins.clone());
                     }
                 }
                 2 => {
                     if let Some(item) = item {
-                        crate::shell::open(&item.path);
+                        launch(item);
                     }
                 }
                 3 => {
@@ -1376,8 +1391,8 @@ impl DockWindow {
                 }
                 7 => return Action::Quit,
                 n if n >= 100 => {
-                    if let Some((_, path)) = documents.get((n - 100) as usize) {
-                        crate::shell::open(path);
+                    if let Some(item) = jump_items.get((n - 100) as usize) {
+                        crate::dock_jump::launch_item(&item.action);
                     }
                 }
                 _ => {}
@@ -1392,6 +1407,9 @@ impl DockWindow {
         }
         let s = self.scale();
         if self.tucked {
+            if let Some(glass) = &mut self.glass {
+                glass.hide();
+            }
             let (w, h) = if self.vertical() {
                 (3, (self.size.1 * s).ceil() as i32)
             } else {
@@ -1434,10 +1452,21 @@ impl DockWindow {
             bottom: h,
         };
         let card = self.card();
+        let radius = if self.options.floating { 20.0 } else { 8.0 };
+        if let Some(glass) = &mut self.glass {
+            let rect = RECT {
+                left: self.at.0 + (card.x * s).round() as i32,
+                top: self.at.1 + (card.y * s).round() as i32,
+                right: self.at.0 + (card.right() * s).round() as i32,
+                bottom: self.at.1 + (card.bottom() * s).round() as i32,
+            };
+            if glass.show(self.hwnd, rect, (radius * s).round() as i32).is_err() {
+                self.glass = None;
+            }
+        }
         let tiles: Vec<_> = (0..self.items.len()).map(|i| self.tile(i)).collect();
         let vertical = self.vertical();
         if let Ok(mut c) = self.gfx.begin(full) {
-            let radius = if self.options.floating { 20.0 } else { 8.0 };
             let background = Color::lerp(
                 Color::rgba(0.08, 0.08, 0.10, 1.0),
                 self.accent,

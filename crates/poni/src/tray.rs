@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn full_screen_submenu_checks_the_current_choice() {
-        let mut s = Settings::default();
+        let mut s = Settings { game_stats: false, ..Settings::default() };
         for hide in [true, false] {
             s.hide_in_fullscreen = hide;
             let choices = fullscreen_choices(&s);

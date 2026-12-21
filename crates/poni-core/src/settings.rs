@@ -259,6 +259,7 @@ pub struct DockOptions {
     pub wheel_volume: bool,
     pub icon_scale: u32,
     pub opacity: u32,
+    pub glass_blur: bool,
     pub follow_theme: bool,
     pub reserve_space: bool,
     pub previews: bool,
@@ -270,6 +271,8 @@ pub struct DockOptions {
     pub size: u32,
     pub gap: u32,
     pub pins: Option<Vec<String>>,
+    pub windows_pins: Option<Vec<String>>,
+    pub sync_windows_pins: bool,
 }
 
 impl Default for DockOptions {
@@ -280,9 +283,9 @@ impl Default for DockOptions {
             badges: true, desktop: false, desktop_line: true, mic: true,
             network: true, net_speed: false, quick: DockQuick::Auto, battery: DockBattery::Control,
             language: true, start_logo: DockStartLogo::Accent, wheel_volume: false,
-            icon_scale: 100, opacity: 86, follow_theme: true, reserve_space: false, previews: true, number_keys: true,
+            icon_scale: 100, opacity: 86, glass_blur: true, follow_theme: true, reserve_space: false, previews: true, number_keys: true,
             start: true, search: true, sound: true, clock: false,
-            size: 48, gap: 8, pins: None,
+            size: 48, gap: 8, pins: None, windows_pins: None, sync_windows_pins: true,
         }
     }
 }
