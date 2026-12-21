@@ -12,7 +12,7 @@ use poni_core::geom::{palette, Rect};
 const INPUT_H: f32 = 36.0;
 const ROW_H: f32 = 34.0;
 const GAP: f32 = 8.0;
-const MAX_ROWS: usize = 6;
+const MAX_ROWS: usize = 10;
 
 pub fn height(st: &AppState) -> f32 {
     let rows = search::query(&st.ui.search_input, MAX_ROWS).len().max(1) as f32;
@@ -31,9 +31,10 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         ui.focus_input(input, &st.ui.search_input);
     }
     let r = Rect::new(area.x, area.y, area.w, INPUT_H);
-    let resp = ui.text_input_row(input, r, &mut st.ui.search_input, "Search apps and settings", 60, accent, Some(Icon::Search));
+    let resp = ui.text_input_row(input, r, &mut st.ui.search_input, "Search apps, settings and files", 60, accent, Some(Icon::Search));
     if resp.changed {
         st.ui.search_arm = None;
+        search::files(&st.ui.search_input);
     }
     let hits = search::query(&st.ui.search_input, MAX_ROWS);
     if resp.submitted {
@@ -54,13 +55,13 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         if resp.hovered || i == 0 {
             ui.c.fill_rrect(row, 8.0, palette::SURFACE_HOVER);
         }
-        let icon = if e.kind == Kind::App { Icon::Open } else { Icon::Sliders };
+        let icon = match e.kind { Kind::App => Icon::Open, Kind::Setting => Icon::Sliders, Kind::File => Icon::File };
         ui.c.icon(icon, Rect::new(row.x + 10.0, row.center().y - 8.0, 16.0, 16.0), palette::TEXT_DIM);
         let right = if e.kind == Kind::App { 96.0 } else { 70.0 };
         ui.c.text(&e.name, Rect::new(row.x + 34.0, row.y, row.w - 34.0 - right, row.h), &TextStyle::footnote().weight(Weight::Semibold));
         if e.kind == Kind::Setting {
             ui.c.text("Settings", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_FAINT).right());
-        } else {
+        } else if e.kind == Kind::App {
             let armed = st.ui.search_arm.as_deref() == Some(e.name.as_str());
             let (label, style) = if armed { ("Sure?", PillStyle::Primary(palette::RED)) } else { ("Uninstall", PillStyle::Utility) };
             let pill = Rect::new(row.right() - 88.0, row.y + 3.0, 82.0, row.h - 6.0);

@@ -149,6 +149,7 @@ pub enum Section {
     General,
     Appearance,
     Island,
+    Taskbar,
     Music,
     Popups,
     Tabs,
@@ -162,10 +163,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::General,
         Section::Appearance,
         Section::Island,
+        Section::Taskbar,
         Section::Music,
         Section::Popups,
         Section::Tabs,
@@ -183,6 +185,7 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Island => "Island",
+            Section::Taskbar => "Taskbar",
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
             Section::Tabs => "Tabs",
@@ -202,6 +205,7 @@ impl Section {
             Section::General => "general",
             Section::Appearance => "appearance",
             Section::Island => "island",
+            Section::Taskbar => "taskbar",
             Section::Music => "music",
             Section::Popups => "popups",
             Section::Tabs => "tabs",
@@ -220,6 +224,7 @@ impl Section {
             Section::General => Icon::Gear,
             Section::Appearance => Icon::Eye,
             Section::Island => Icon::AppWindow,
+            Section::Taskbar => Icon::Windows,
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
             Section::Tabs => Icon::App,
@@ -239,6 +244,7 @@ impl Section {
             Section::General => Color::hex(0x8E8E93),
             Section::Appearance => Color::hex(0x5E5CE6),
             Section::Island => palette::BLUE,
+            Section::Taskbar => palette::BLUE,
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
             Section::Tabs => palette::GREEN,
@@ -256,6 +262,7 @@ impl Section {
     /// on, AI usage only with Studio Pro.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
+            Section::Taskbar => cfg!(windows),
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
@@ -286,8 +293,43 @@ pub enum Key {
     GlowWidth,
     GlowSpeed,
     GameDetect,
-    Mascot,
     Dock,
+    DockEdge,
+    DockMonitors,
+    DockAutoHide,
+    DockMonitorApps,
+    DockApps,
+    DockFloating,
+    DockWidth,
+    DockZoom,
+    DockSpeed,
+    DockAlign,
+    DockHideFullscreen,
+    DockReplaceWindows,
+    DockTray,
+    DockBadges,
+    DockDesktop,
+    DockDesktopLine,
+    DockMic,
+    DockNetwork,
+    DockNetSpeed,
+    DockQuick,
+    DockBattery,
+    DockLanguage,
+    DockStartLogo,
+    DockWheelVolume,
+    DockIconScale,
+    DockOpacity,
+    DockFollowTheme,
+    DockReserve,
+    DockPreviews,
+    DockNumberKeys,
+    DockStart,
+    DockSearch,
+    DockSound,
+    DockClock,
+    DockSize,
+    DockGap,
     HoverDelay,
     CloseDelay,
     Width,
@@ -556,15 +598,13 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             if cfg!(windows) {
                 shows.push(item(Key::Display, "Display", Some("The screen the island hangs on"), Ctl::Choice(names(&DISPLAYS), chosen(&DISPLAYS, s.monitor))));
             }
-            shows.push(switch(Key::Dock, "Dock (beta)", Some("The apps pinned to the Windows taskbar, at the bottom of the screen"), s.dock));
-            shows.push(switch(Key::Mascot, "Oyen in every theme", Some("The cat on the left at rest, with music and over games"), s.mascot));
             shows.push(item(Key::Fullscreen, "In full-screen apps", Some("Games and videos that fill the screen"), Ctl::Choice(names(&FULLSCREEN), chosen(&FULLSCREEN, s.hide_in_fullscreen))));
             if cfg!(windows) {
                 shows.push(switch(Key::GameStats, "Show FPS, GPU and CPU over games", Some("Keeps the island on top of full-screen apps"), s.game_stats));
                 shows.push(item(
                     Key::GameDetect,
                     "Game detection",
-                    Some("Normal also trusts what Windows knows as a game; Any full-screen app skips only browsers and players"),
+                    Some("Normal detects game engines, libraries and games known to Windows; Any also accepts unknown fullscreen apps"),
                     Ctl::Choice(
                         vec!["Strict", "Normal", "Any full-screen app"],
                         Some(match s.game_detect {
@@ -586,6 +626,53 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     ],
                 ),
                 Block::Group(Some("Where it shows"), shows),
+            ]
+        }
+        Section::Taskbar => {
+            use poni_core::settings::{DockApps, DockEdge, DockHide, DockMonitors, DockTray, DockQuick, DockBattery, DockStartLogo, DockSpeed, DockAlign};
+            let d = &s.dock_options;
+            vec![
+                Block::Group(Some("Taskbar"), vec![
+                    switch(Key::Dock, "Enable dock", Some("Pinned and running apps"), s.dock),
+                    switch(Key::DockReplaceWindows, "Replace Windows taskbar", Some("Restores Windows taskbar when the dock closes"), d.replace_windows),
+                    item(Key::DockEdge, "Position", None, Ctl::Choice(vec!["Auto", "Bottom", "Top", "Left", "Right"], Some(match d.edge { DockEdge::Auto => 0, DockEdge::Bottom => 1, DockEdge::Top => 2, DockEdge::Left => 3, DockEdge::Right => 4 }))),
+                    item(Key::DockMonitors, "Screens", None, Ctl::Choice(vec!["All", "Primary", "Island"], Some(match d.monitors { DockMonitors::All => 0, DockMonitors::Primary => 1, DockMonitors::Island => 2 }))),
+                    switch(Key::DockMonitorApps, "Only apps on this screen", None, d.monitor_apps),
+                    item(Key::DockAutoHide, "Auto-hide", None, Ctl::Choice(vec!["Never", "Maximized", "Always"], Some(match d.hide { DockHide::Never => 0, DockHide::Maximized => 1, DockHide::Always => 2 }))),
+                    item(Key::DockApps, "Apps", None, Ctl::Choice(vec!["All", "Pinned", "Running"], Some(match d.apps { DockApps::All => 0, DockApps::Pinned => 1, DockApps::Running => 2 }))),
+                    switch(Key::DockFloating, "Floating", None, d.floating),
+                    switch(Key::DockWidth, "Full width", None, d.full_width),
+                    switch(Key::DockZoom, "Magnify icons", None, d.zoom),
+                    item(Key::DockSpeed, "Animation speed", None, Ctl::Choice(vec!["Slow", "Normal", "Fast"], Some(match d.speed { DockSpeed::Slow => 0, DockSpeed::Normal => 1, DockSpeed::Fast => 2 }))),
+                    item(Key::DockAlign, "Vertical alignment", None, Ctl::Choice(vec!["Start", "Centre"], Some(match d.vertical_align { DockAlign::Start => 0, DockAlign::Centre => 1 }))),
+                    switch(Key::DockReserve, "Reserve screen space", Some("When replacing Windows taskbar and auto-hide is off"), d.reserve_space),
+                    switch(Key::DockPreviews, "Live window previews", None, d.previews),
+                    switch(Key::DockBadges, "Notification badges", None, d.badges),
+                    switch(Key::DockNumberKeys, "Win + 1 to 9", None, d.number_keys),
+                    switch(Key::DockHideFullscreen, "Hide in fullscreen", None, d.hide_fullscreen),
+                    item(Key::DockSize, "Icon size", None, Ctl::Stepper(format!("{}", d.size))),
+                    item(Key::DockGap, "Screen gap", None, Ctl::Stepper(format!("{}", d.gap))),
+                    item(Key::DockIconScale, "Icon scale", None, Ctl::Stepper(format!("{}%", d.icon_scale))),
+                    item(Key::DockOpacity, "Opacity", None, Ctl::Stepper(format!("{}%", d.opacity))),
+                    switch(Key::DockFollowTheme, "Follow island accent", None, d.follow_theme),
+                ]),
+                Block::Group(Some("Buttons"), vec![
+                    item(Key::DockTray, "Tray icons", None, Ctl::Choice(vec!["Off", "Primary", "All"], Some(match d.tray { DockTray::None => 0, DockTray::Primary => 1, DockTray::All => 2 }))),
+                    switch(Key::DockStart, "Start", None, d.start),
+                    switch(Key::DockSearch, "Search", Some("Opens search on the island"), d.search),
+                    switch(Key::DockSound, "Volume", Some("Opens Control on the island"), d.sound),
+                    switch(Key::DockClock, "Clock", None, d.clock),
+                    item(Key::DockStartLogo, "Start logo", None, Ctl::Choice(vec!["Accent", "White", "Windows"], Some(match d.start_logo { DockStartLogo::Accent => 0, DockStartLogo::White => 1, DockStartLogo::Windows => 2 }))),
+                    switch(Key::DockMic, "Microphone", None, d.mic),
+                    switch(Key::DockNetwork, "Network", None, d.network),
+                    switch(Key::DockNetSpeed, "Network speed", None, d.net_speed),
+                    item(Key::DockQuick, "Quick settings", None, Ctl::Choice(vec!["Off", "Auto", "Always"], Some(match d.quick { DockQuick::Off => 0, DockQuick::Auto => 1, DockQuick::Always => 2 }))),
+                    item(Key::DockBattery, "Battery opens", None, Ctl::Choice(vec!["Control", "Today", "Windows"], Some(match d.battery { DockBattery::Control => 0, DockBattery::Today => 1, DockBattery::Windows => 2 }))),
+                    switch(Key::DockLanguage, "Keyboard language", None, d.language),
+                    switch(Key::DockDesktop, "Show desktop strip", None, d.desktop),
+                    switch(Key::DockDesktopLine, "Show desktop line", None, d.desktop_line),
+                    switch(Key::DockWheelVolume, "Wheel changes volume", None, d.wheel_volume),
+                ]),
             ]
         }
         Section::Music => vec![
@@ -854,8 +941,73 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
             _ => return,
         },
         Key::GameStats => s.game_stats = !s.game_stats,
-        Key::Mascot => s.mascot = !s.mascot,
         Key::Dock => s.dock = !s.dock,
+        Key::DockEdge => if let Act::Pick(i) = act {
+            use poni_core::settings::DockEdge;
+            s.dock_options.edge = [DockEdge::Auto, DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockMonitors => if let Act::Pick(i) = act {
+            use poni_core::settings::DockMonitors;
+            s.dock_options.monitors = [DockMonitors::All, DockMonitors::Primary, DockMonitors::Island].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockAutoHide => if let Act::Pick(i) = act {
+            use poni_core::settings::DockHide;
+            s.dock_options.hide = [DockHide::Never, DockHide::Maximized, DockHide::Always].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockMonitorApps => s.dock_options.monitor_apps = !s.dock_options.monitor_apps,
+        Key::DockApps => if let Act::Pick(i) = act {
+            use poni_core::settings::DockApps;
+            s.dock_options.apps = [DockApps::All, DockApps::Pinned, DockApps::Running].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockFloating => s.dock_options.floating = !s.dock_options.floating,
+        Key::DockWidth => s.dock_options.full_width = !s.dock_options.full_width,
+        Key::DockSpeed => if let Act::Pick(i) = act {
+            use poni_core::settings::DockSpeed;
+            s.dock_options.speed = [DockSpeed::Slow, DockSpeed::Normal, DockSpeed::Fast].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockAlign => if let Act::Pick(i) = act {
+            use poni_core::settings::DockAlign;
+            s.dock_options.vertical_align = [DockAlign::Start, DockAlign::Centre].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockZoom => s.dock_options.zoom = !s.dock_options.zoom,
+        Key::DockTray => if let Act::Pick(i) = act {
+            use poni_core::settings::DockTray;
+            s.dock_options.tray = [DockTray::None, DockTray::Primary, DockTray::All].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockBadges => s.dock_options.badges = !s.dock_options.badges,
+        Key::DockDesktop => s.dock_options.desktop = !s.dock_options.desktop,
+        Key::DockDesktopLine => s.dock_options.desktop_line = !s.dock_options.desktop_line,
+        Key::DockMic => s.dock_options.mic = !s.dock_options.mic,
+        Key::DockNetwork => s.dock_options.network = !s.dock_options.network,
+        Key::DockNetSpeed => s.dock_options.net_speed = !s.dock_options.net_speed,
+        Key::DockLanguage => s.dock_options.language = !s.dock_options.language,
+        Key::DockWheelVolume => s.dock_options.wheel_volume = !s.dock_options.wheel_volume,
+        Key::DockReserve => s.dock_options.reserve_space = !s.dock_options.reserve_space,
+        Key::DockPreviews => s.dock_options.previews = !s.dock_options.previews,
+        Key::DockNumberKeys => s.dock_options.number_keys = !s.dock_options.number_keys,
+        Key::DockOpacity => s.dock_options.opacity = (s.dock_options.opacity as i32 + step * 5).clamp(30, 100) as u32,
+        Key::DockFollowTheme => s.dock_options.follow_theme = !s.dock_options.follow_theme,
+        Key::DockIconScale => s.dock_options.icon_scale = (s.dock_options.icon_scale as i32 + step * 10).clamp(100, 150) as u32,
+        Key::DockQuick => if let Act::Pick(i) = act {
+            use poni_core::settings::DockQuick;
+            s.dock_options.quick = [DockQuick::Off, DockQuick::Auto, DockQuick::Always].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockBattery => if let Act::Pick(i) = act {
+            use poni_core::settings::DockBattery;
+            s.dock_options.battery = [DockBattery::Control, DockBattery::Today, DockBattery::Windows].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockStartLogo => if let Act::Pick(i) = act {
+            use poni_core::settings::DockStartLogo;
+            s.dock_options.start_logo = [DockStartLogo::Accent, DockStartLogo::White, DockStartLogo::Windows].get(i).copied().unwrap_or_default();
+        } else { return; },
+        Key::DockReplaceWindows => s.dock_options.replace_windows = !s.dock_options.replace_windows,
+        Key::DockHideFullscreen => s.dock_options.hide_fullscreen = !s.dock_options.hide_fullscreen,
+        Key::DockStart => s.dock_options.start = !s.dock_options.start,
+        Key::DockSearch => s.dock_options.search = !s.dock_options.search,
+        Key::DockSound => s.dock_options.sound = !s.dock_options.sound,
+        Key::DockClock => s.dock_options.clock = !s.dock_options.clock,
+        Key::DockSize => s.dock_options.size = (s.dock_options.size as i32 + step * 4).clamp(32, 72) as u32,
+        Key::DockGap => s.dock_options.gap = (s.dock_options.gap as i32 + step * 2).clamp(0, 24) as u32,
         Key::GameDetect => {
             if let Act::Pick(i) = act {
                 use poni_core::settings::GameDetect;

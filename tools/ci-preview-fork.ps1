@@ -1,8 +1,6 @@
-# Fork preview on the runner's real desktop: pins a few apps to the Windows
-# taskbar, switches the fork's features on in the settings file, starts the
-# app and photographs the screen (resting, with the pointer over the dock,
-# with the pointer over the island), then keeps the app's log. Only for
-# looking at what the fork draws; it asserts nothing.
+# Fork preview on a Windows desktop. Fixtures and settings live under Out;
+# the actual user's Windows taskbar pins and Oyenza data are untouched.
+# Screenshots cover the resting dock, hover, and open island.
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [string]$Out = "fork-preview"
@@ -16,6 +14,7 @@ using System.Runtime.InteropServices;
 public static class Cur {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
 }
 "@
 [Cur]::SetProcessDPIAware() | Out-Null
@@ -29,8 +28,9 @@ function Shot($name) {
     $g.Dispose(); $bmp.Dispose()
 }
 
-# Apps pinned to the taskbar, as Windows keeps them.
-$pins = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+# Local shortcut fixtures, imported through the dock's own configuration.
+$Out = (Resolve-Path $Out).Path
+$pins = Join-Path $Out "pins"
 New-Item -ItemType Directory -Force -Path $pins | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 foreach ($app in @(@("Notepad", "$env:WINDIR\System32\notepad.exe"), @("Calculator", "$env:WINDIR\System32\calc.exe"), @("Paint", "$env:WINDIR\System32\mspaint.exe"), @("Explorer", "$env:WINDIR\explorer.exe"), @("Command Prompt", "$env:WINDIR\System32\cmd.exe"))) {
@@ -40,14 +40,22 @@ foreach ($app in @(@("Notepad", "$env:WINDIR\System32\notepad.exe"), @("Calculat
 }
 
 # The fork's features on, in the settings file the app reads.
-$data = Join-Path $env:APPDATA "Poni"
+$data = Join-Path $Out "profile"
 New-Item -ItemType Directory -Force -Path $data | Out-Null
-'{"dock":true,"mascot":true,"theme":"sakura","glow":"chase","glow_color":"pink","game_stats":true}' | Set-Content -Path (Join-Path $data "settings.json") -Encoding UTF8
-
-$p = Start-Process -FilePath $Exe -PassThru
+$settings = @{
+    dock = $true; theme = "sakura"; glow = "chase"; glow_color = "pink"; game_stats = $true
+    dock_options = @{ pins = @(Get-ChildItem $pins -Filter *.lnk | ForEach-Object FullName); replace_windows = $false; monitors = "primary" }
+}
+[IO.File]::WriteAllText((Join-Path $data "settings.json"), ($settings | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
+if (Get-Process -Name poni -ErrorAction SilentlyContinue) { throw "Close the existing Oyenza Studio before running this preview." }
+$oldHome = $env:PONI_HOME
+$env:PONI_HOME = $data
+try { $p = Start-Process -FilePath $Exe -PassThru } finally { $env:PONI_HOME = $oldHome }
+try {
 Start-Sleep -Seconds 20
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 Shot "1-resting"
+if ($p.HasExited -or [Cur]::FindWindow("Studio.Dock", $null) -eq [IntPtr]::Zero) { throw "The enabled dock window was not created." }
 
 # Over the dock: the middle of the bottom edge, a little above it.
 [Cur]::SetCursorPos([int]($b.Width / 2), [int]($b.Height - 50)) | Out-Null
@@ -64,8 +72,10 @@ Shot "3-over-the-island"
 Start-Sleep -Seconds 20
 Shot "4-resting-again"
 
-if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-foreach ($dir in @($data, (Join-Path $env:LOCALAPPDATA "Poni"))) {
+} finally {
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+}
+foreach ($dir in @($data)) {
     Get-ChildItem $dir -Recurse -Include *.log, settings.json -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName (Join-Path $Out ("data-" + $_.Name)) -ErrorAction SilentlyContinue }
 }
 "screen: $($b.Width)x$($b.Height)" | Set-Content (Join-Path $Out "info.txt")

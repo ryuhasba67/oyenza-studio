@@ -59,6 +59,14 @@ mod selftest;
 #[cfg(windows)]
 mod dock_host;
 #[cfg(windows)]
+mod dock_taskbar;
+#[cfg(windows)]
+mod dock_tray;
+#[cfg(windows)]
+mod dock_keys;
+#[cfg(windows)]
+mod dock_preview;
+#[cfg(windows)]
 mod services;
 #[cfg(windows)]
 mod settings_host;

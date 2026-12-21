@@ -4036,9 +4036,7 @@ impl SelfTest {
         crate::pill::hold_night(None);
         let st = &mut app.st;
         st.settings.use_24h = !r.h12;
-        if r.minimal {
-            st.settings.idle_style = IdleStyle::Minimal;
-        }
+        st.settings.idle_style = if r.minimal { IdleStyle::Minimal } else { IdleStyle::Status };
         st.power = r.power();
         if r.hover {
             let on_it = app.island_body().center();
@@ -4421,7 +4419,7 @@ impl SelfTest {
             }
             // In the Diorama theme the clock rests as the picture, and so does
             // the status bar's look (the bar itself is the Pill theme's own).
-            if self.theme == Theme::Diorama && (rest.is_some() || matches!(scene, Scene::IdleClock | Scene::IdleStatus)) {
+            if self.theme == Theme::Diorama && (rest.is_some() || matches!(scene, Scene::IdleStatus)) {
                 let (mode, _) = app.selftest_mode();
                 let said = if picture { "the resting pill is the picture" } else { "the resting pill is not the picture" };
                 checks.push(check("diorama-shows", picture, format!("{mode:?} with the {:?} look: {said}", app.st.settings.idle_style)));
@@ -5470,7 +5468,7 @@ mod tests {
         let mut st = AppState::new(Settings { theme: Theme::Diorama, ..Settings::default() }, Store::default());
         st.local = r.time();
         st.settings.use_24h = !r.h12;
-        st.settings.idle_style = if r.minimal { IdleStyle::Minimal } else { IdleStyle::Clock };
+        st.settings.idle_style = if r.minimal { IdleStyle::Minimal } else { IdleStyle::Status };
         st.power = r.power();
         st
     }

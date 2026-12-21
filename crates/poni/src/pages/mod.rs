@@ -12,7 +12,6 @@
 pub mod addons;
 pub mod caffeine;
 pub mod control;
-pub mod discord;
 pub mod search;
 pub mod card;
 pub mod downloads;
@@ -74,8 +73,6 @@ pub enum PageKind {
     Oyenza,
     /// Volume, output device, Wi-Fi and Bluetooth (fork).
     Control,
-    /// Who is in the voice rooms of your Discord server (fork).
-    Discord,
     /// Search apps and settings; opened by Alt+Space, not a tab (fork).
     Search,
     /// The Health add-on's page, while it is on ([`tabs`]): the steps
@@ -117,10 +114,9 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 23] = [
+    pub const ALL: [PageKind; 22] = [
         PageKind::Oyenza,
         PageKind::Control,
-        PageKind::Discord,
         PageKind::Search,
         PageKind::Media,
         PageKind::Today,
@@ -159,7 +155,6 @@ impl PageKind {
             PageKind::Record => "record",
             PageKind::Oyenza => "oyenza",
             PageKind::Control => "control",
-            PageKind::Discord => "discord",
             PageKind::Search => "search",
             PageKind::Prayer => "prayer",
             PageKind::Stocks => "stocks",
@@ -193,7 +188,6 @@ impl PageKind {
             PageKind::Record => "Record",
             PageKind::Oyenza => "Home",
             PageKind::Control => "Control",
-            PageKind::Discord => "Discord",
             PageKind::Search => "Search",
             PageKind::Prayer => "Prayer",
             PageKind::Stocks => "Stocks",
@@ -221,7 +215,6 @@ impl PageKind {
             PageKind::Record => Icon::Recorder,
             PageKind::Oyenza => Icon::Wallet,
             PageKind::Control => Icon::Sliders,
-            PageKind::Discord => Icon::Headphones,
             PageKind::Search => Icon::Search,
             PageKind::Prayer => Icon::Moon,
             PageKind::Stocks => Icon::Stocks,
@@ -252,7 +245,7 @@ impl PageKind {
     /// Notifications, which goes off with its tab (it's offered only where
     /// the copy can read notifications). Oyenza stays; the add-ons' pages come
     /// and go with their switches, AI's with Studio Pro.
-    pub const HIDEABLE: [PageKind; 9] = [
+    pub const HIDEABLE: [PageKind; 8] = [
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
@@ -260,7 +253,6 @@ impl PageKind {
         PageKind::Focus,
         // Fork: these can be switched off too. Notifications stays last.
         PageKind::Control,
-        PageKind::Discord,
         PageKind::Addons,
         PageKind::Notifications,
     ];
@@ -349,7 +341,6 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Record => record::height(st),
         PageKind::Oyenza => home::height(st),
         PageKind::Control => control::height(st),
-        PageKind::Discord => discord::height(st),
         PageKind::Search => search::height(st),
         PageKind::Prayer => prayer::height(st),
         PageKind::Stocks => stocks::height(st),
@@ -371,7 +362,6 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Shelf => shelf::next_wake(st),
         PageKind::Oyenza => home::next_wake(st),
         PageKind::Control => control::next_wake(st),
-        PageKind::Discord => discord::next_wake(st),
         PageKind::Search => search::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
         PageKind::Script => script::next_wake(st),
@@ -498,7 +488,6 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Oyenza => home::draw(ui, st, area),
         PageKind::Control => control::draw(ui, st, area),
-        PageKind::Discord => discord::draw(ui, st, area),
         PageKind::Search => search::draw(ui, st, area),
         PageKind::Prayer => prayer::draw(ui, st, area),
         PageKind::Stocks => stocks::draw(ui, st, area),
@@ -816,11 +805,11 @@ mod tests {
         // with Studio Pro; Oyenza last, signed in or not.
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Tasks, Focus, Addons]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Addons]);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Tasks, Focus, Addons]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Addons]);
         st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
         // The add-ons' pages come after Oyenza (Health, Oyenza's steps, first), before the "+".
         for id in ["system", "script", "health"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
@@ -837,12 +826,12 @@ mod tests {
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
         // Home can't be hidden; the "+" can in this fork.
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Shelf, Focus]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Media, Shelf, Focus]);
         assert_eq!(first_tab(&st), Oyenza);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Oyenza, Control, Discord, Media, Today, Shelf, Focus]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Focus]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));

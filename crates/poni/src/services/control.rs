@@ -39,44 +39,50 @@ pub enum Cmd {
     ToggleBluetooth,
 }
 
-static TX: OnceLock<Mutex<Sender<Cmd>>> = OnceLock::new();
+static TX: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
+static SINK: OnceLock<EventSink> = OnceLock::new();
 
-/// Ask the worker for something; nothing happens before [`start`].
-pub fn send(cmd: Cmd) {
-    if let Some(tx) = TX.get().and_then(|m| m.lock().ok()) {
-        let _ = tx.send(cmd);
-    }
+/// Remember the event sink when Control is first needed. A worker exists
+/// only during a burst of requests; it exits after the last request settles.
+pub fn start(sink: EventSink) {
+    let _ = SINK.set(sink);
 }
 
-pub fn start(sink: EventSink) {
-    let (tx, rx) = mpsc::channel();
-    if TX.set(Mutex::new(tx)).is_err() {
-        return;
+pub fn send(cmd: Cmd) {
+    let Some(sink) = SINK.get() else { return };
+    let Ok(mut slot) = TX.lock() else { return };
+    if let Some(tx) = slot.as_ref() {
+        if tx.send(cmd.clone()).is_ok() { return; }
     }
-    let _ = std::thread::Builder::new().name("poni-control".into()).spawn(move || {
+    let (tx, rx) = mpsc::channel();
+    if tx.send(cmd).is_err() { return; }
+    let sink = sink.clone();
+    if std::thread::Builder::new().name("poni-control".into()).spawn(move || {
         let _com = MtaGuard::new();
-        while let Ok(mut cmd) = rx.recv() {
-            // A dragged slider sends many levels; only the last one counts.
+        loop {
+            // A short grace period reuses COM during a slider drag. After
+            // ten seconds without a command, the worker and COM go away.
+            let mut cmd = match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(cmd) => cmd,
+                Err(_) => {
+                    let Ok(mut slot) = TX.lock() else { return };
+                    match rx.try_recv() {
+                        Ok(cmd) => cmd,
+                        Err(_) => { *slot = None; return; }
+                    }
+                }
+            };
             if let Cmd::SetVolume(_) = cmd {
                 while let Ok(next) = rx.try_recv() {
-                    if matches!(next, Cmd::SetVolume(_)) {
-                        cmd = next;
-                    } else {
-                        let _ = run(&cmd);
-                        cmd = next;
-                        break;
-                    }
+                    if matches!(next, Cmd::SetVolume(_)) { cmd = next; }
+                    else { let _ = run(&cmd); cmd = next; break; }
                 }
             }
             let quiet = matches!(cmd, Cmd::SetVolume(_) | Cmd::ToggleMute);
-            if let Err(e) = run(&cmd) {
-                crate::pwarn!("control: {e}");
-            }
-            if !quiet {
-                sink.send(AppEvent::Control(state()));
-            }
+            if let Err(e) = run(&cmd) { crate::pwarn!("control: {e}"); }
+            if !quiet { sink.send(AppEvent::Control(state())); }
         }
-    });
+    }).is_ok() { *slot = Some(tx); }
 }
 
 fn run(cmd: &Cmd) -> windows::core::Result<()> {

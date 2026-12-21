@@ -30,6 +30,8 @@ pub enum NotifyEvent {
     /// The apps with notifications in Windows' list when listening began
     /// (id, name), so the page lists them before they send a new one.
     Apps(Vec<(String, String)>),
+    BadgeSnapshot(Vec<(u32, String, String)>),
+    Badge { id: u32, app: Option<(String, String)> },
     /// A new notification.
     Seen(Seen),
 }
@@ -139,11 +141,17 @@ impl Listener {
         let sink = self.sink.clone();
         let handler = TypedEventHandler::<UserNotificationListener, UserNotificationChangedEventArgs>::new(move |sender, args| {
             let (Some(listener), Some(args)) = (sender.as_ref(), args.as_ref()) else { return Ok(()) };
+            let id = args.UserNotificationId()?;
             if args.ChangeKind()? != UserNotificationChangedKind::Added {
+                sink.send(AppEvent::Notify(NotifyEvent::Badge { id, app: None }));
                 return Ok(());
             }
+            let notification = listener.GetNotification(id);
+            if let Ok((app_id, app)) = notification.as_ref().map_err(Clone::clone).and_then(app_of) {
+                sink.send(AppEvent::Notify(NotifyEvent::Badge { id, app: Some((app_id, app)) }));
+            }
             // One that can't be read (gone already, no words) is skipped.
-            match listener.GetNotification(args.UserNotificationId()?).and_then(|n| read(&n)) {
+            match notification.and_then(|n| read(&n)) {
                 Ok(seen) => sink.send(AppEvent::Notify(NotifyEvent::Seen(seen))),
                 Err(e) => crate::pinfo!("notifications: one skipped: {e}"),
             }
@@ -165,21 +173,29 @@ impl Listener {
             // `.get()` waits, so it runs here, never on the UI thread.
             let apps = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get()).and_then(|list| {
                 let mut apps: Vec<(String, String)> = Vec::new();
+                let mut badges = Vec::new();
                 for i in 0..list.Size()? {
-                    if let Ok((id, name)) = list.GetAt(i).and_then(|n| app_of(&n)) {
+                    if let Ok(n) = list.GetAt(i) {
+                        if let (Ok(notification_id), Ok((id, name))) = (n.Id(), app_of(&n)) {
+                            badges.push((notification_id, id.clone(), name.clone()));
                         if !apps.iter().any(|a| a.0 == id) {
                             apps.push((id, name));
                         }
+                        }
                     }
                 }
-                Ok(apps)
+                Ok((apps, badges))
             });
             match apps {
-                Ok(apps) => sink.send(AppEvent::Notify(NotifyEvent::Apps(apps))),
-                Err(e) => crate::pinfo!("notifications: Windows' list unreadable: {e}"),
+                Ok((apps, badges)) => {
+                    sink.send(AppEvent::Notify(NotifyEvent::BadgeSnapshot(badges)));
+                    sink.send(AppEvent::Notify(NotifyEvent::Apps(apps)));
+                }
+                Err(e) => { crate::pinfo!("notifications: Windows' list unreadable: {e}"); sink.send(AppEvent::Notify(NotifyEvent::BadgeSnapshot(Vec::new()))); }
             }
         });
         if let Err(e) = spawned {
+            self.sink.send(AppEvent::Notify(NotifyEvent::BadgeSnapshot(Vec::new())));
             crate::pwarn!("notifications: no thread to list the apps on: {e}");
         }
     }

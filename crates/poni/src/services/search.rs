@@ -1,14 +1,16 @@
 //! Search (fork): the apps in the Start menu and the Settings pages, found
-//! from a small index built once at start, opened or uninstalled from the
+//! from a small index built when search first opens, opened or uninstalled from the
 //! island's Search page (Alt+Space).
 
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::{RwLock, Mutex, OnceLock};
+use crate::events::{AppEvent, EventSink};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     App,
     Setting,
+    File,
 }
 
 #[derive(Clone, Debug)]
@@ -20,6 +22,11 @@ pub struct Entry {
 }
 
 static INDEX: RwLock<Vec<Entry>> = RwLock::new(Vec::new());
+static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static SINK: OnceLock<EventSink> = OnceLock::new();
+#[derive(Default)]
+struct FileSearch { requested: String, completed: String, results: Vec<Entry>, working: bool }
+static FILES: Mutex<FileSearch> = Mutex::new(FileSearch { requested: String::new(), completed: String::new(), results: Vec::new(), working: false });
 
 const SETTINGS: [(&str, &str); 22] = [
     ("Display", "ms-settings:display"),
@@ -47,7 +54,8 @@ const SETTINGS: [(&str, &str); 22] = [
 ];
 
 /// Read the Start menu once, off the UI thread.
-pub fn start() {
+pub fn start(sink: EventSink) {
+    if SINK.set(sink).is_err() { return; }
     let _ = std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
         let mut found: Vec<Entry> = Vec::new();
         for var in ["ProgramData", "APPDATA"] {
@@ -64,6 +72,7 @@ pub fn start() {
         if let Ok(mut index) = INDEX.write() {
             *index = found;
         }
+        if let Some(sink) = SINK.get() { sink.send(AppEvent::SearchReady); }
     });
 }
 
@@ -90,7 +99,11 @@ fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
 pub fn query(text: &str, limit: usize) -> Vec<Entry> {
     let q = text.trim().to_lowercase();
     if q.is_empty() {
-        return Vec::new();
+        return HISTORY.lock().map(|items| items.iter().take(limit).cloned().collect()).unwrap_or_default();
+    }
+    let raw = text.trim().trim_matches('"');
+    if Path::new(raw).is_absolute() {
+        return vec![Entry { name: raw.to_owned(), kind: Kind::File, target: raw.to_owned() }];
     }
     let Ok(index) = INDEX.read() else { return Vec::new() };
     let mut hits: Vec<(u8, usize, &Entry)> = index
@@ -110,7 +123,73 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
         })
         .collect();
     hits.sort_by_key(|(rank, len, _)| (*rank, *len));
-    hits.into_iter().take(limit).map(|(_, _, e)| e.clone()).collect()
+    let mut entries: Vec<_> = hits.into_iter().take(limit).map(|(_, _, e)| e.clone()).collect();
+    if let Ok(files) = FILES.lock() {
+        if files.completed == q {
+            for file in &files.results {
+                if entries.len() == limit { break; }
+                entries.push(file.clone());
+            }
+        }
+    }
+    entries
+}
+
+/// Ask the Windows Search index for files, off the UI thread. At most one
+/// query worker exists; while it runs, later keystrokes replace its pending
+/// query. No recursive file scan or polling while the page is closed.
+pub fn files(text: &str) {
+    let text = text.trim().to_ascii_lowercase();
+    if text.len() < 2 || Path::new(&text).is_absolute() { return; }
+    let Ok(mut state) = FILES.lock() else { return };
+    if state.requested == text { return; }
+    state.requested = text;
+    if state.working { return; }
+    state.working = true;
+    drop(state);
+    if std::thread::Builder::new().name("poni-search-files".into()).spawn(|| {
+        let _com = crate::services::http::MtaGuard::new();
+        loop {
+            let request = match FILES.lock() { Ok(s) => s.requested.clone(), Err(_) => return };
+            let results = indexed_files(&request);
+            let Ok(mut state) = FILES.lock() else { return };
+            if state.requested != request { continue; }
+            state.completed = request;
+            state.results = results;
+            state.working = false;
+            drop(state);
+            if let Some(sink) = SINK.get() { sink.send(AppEvent::SearchReady); }
+            break;
+        }
+    }).is_err() {
+        if let Ok(mut state) = FILES.lock() { state.working = false; }
+    }
+}
+
+fn indexed_files(query: &str) -> Vec<Entry> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, IShellItem, IEnumShellItems, BHID_EnumItems, SIGDN_FILESYSPATH};
+    let encoded: String = query.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    unsafe {
+        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(format!("search-ms:query={encoded}")), None) else { return Vec::new() };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return Vec::new() };
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            let mut values = [None];
+            let mut fetched = 0;
+            if items.Next(&mut values, Some(&mut fetched)).is_err() || fetched == 0 { break; }
+            let Some(item) = values[0].take() else { break };
+            let Ok(ptr) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue };
+            let path = ptr.to_string().ok();
+            CoTaskMemFree(Some(ptr.0.cast()));
+            if let Some(target) = path {
+                let name = Path::new(&target).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| target.clone());
+                out.push(Entry { name, kind: Kind::File, target });
+            }
+        }
+        out
+    }
 }
 
 #[cfg(windows)]
@@ -126,7 +205,13 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
 
 /// Open an app or a Settings page the way Explorer would.
 pub fn open(entry: &Entry) {
-    let _ = std::process::Command::new("explorer.exe").arg(&entry.target).spawn();
+    if let Ok(mut history) = HISTORY.lock() {
+        history.retain(|item| item.target != entry.target);
+        history.insert(0, entry.clone());
+        history.truncate(10);
+    }
+    if entry.kind == Kind::Setting { let _ = std::process::Command::new("explorer.exe").arg(&entry.target).spawn(); }
+    else { crate::shell::open(&entry.target); }
 }
 
 /// Run the app's own uninstaller (found by its name in the uninstall list

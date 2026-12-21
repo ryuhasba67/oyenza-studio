@@ -65,6 +65,7 @@ const TIMER_RAISE: usize = 9;
 const TIMER_PEEK: usize = 10;
 /// The next read of the update file (`crate::updates`).
 const TIMER_UPDATE: usize = 11;
+const TIMER_DOCK_NET: usize = 12;
 /// Show over games: how long the readout shows over a game, the least time
 /// between two peeks for a frame-rate drop, and Alt+Shift+F's id.
 const PEEK_S: f64 = 5.0;
@@ -110,6 +111,10 @@ pub enum Deferred {
 
 pub fn main_entry() -> i32 {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = args.iter().position(|a| a == crate::dock_taskbar::GUARD_ARG).and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+        crate::dock_taskbar::watchdog(pid);
+        return 0;
+    }
     // Show over games' one-time OK runs this exe elevated, just for this.
     if let Some(i) = args.iter().position(|a| a == services::frames::ALLOW_ARG) {
         return services::frames::allow_main(args.get(i + 1).map_or("", String::as_str));
@@ -136,6 +141,7 @@ pub fn main_entry() -> i32 {
         pinfo!("another instance is running; exiting");
         return 0;
     }
+    if selftest_dir.is_none() { crate::dock_taskbar::recover(); }
     if let Err(e) = unsafe { OleInitialize(None) } {
         perror!("OleInitialize failed: {e}");
         return 2;
@@ -163,6 +169,7 @@ pub fn main_entry() -> i32 {
 
 fn run(selftest_dir: Option<String>) -> Result<i32> {
     window::register_classes(island_wndproc, helper_wndproc)?;
+    if let Err(e) = crate::dock_preview::register(dock_wndproc) { pwarn!("dock preview: class not registered ({e})"); }
     if let Err(e) = dock_host::register(dock_wndproc) {
         pwarn!("dock: class not registered ({e})");
     }
@@ -326,7 +333,10 @@ unsafe extern "system" fn helper_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
 
 /// The dock's messages (`dock_host`).
 unsafe extern "system" fn dock_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match with_app(|app| app.handle_dock_window(hwnd, msg, wp, lp)) {
+    let mut deferred = Vec::new();
+    let res = with_app(|app| app.handle_dock_window(hwnd, msg, wp, lp, &mut deferred));
+    for d in deferred { run_deferred(d); }
+    match res {
         Some(Some(r)) => r,
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
@@ -391,7 +401,19 @@ pub struct App {
     /// The Settings window, while it is open.
     settings_win: Option<SettingsWindow>,
     /// The dock of pinned apps (fork), while it is switched on.
-    dock_win: Option<dock_host::DockWindow>,
+    dock_windows: Vec<dock_host::DockWindow>,
+    dock_policy_dirty: bool,
+    dock_environment: (bool, bool, bool, bool),
+    dock_guard: Option<crate::dock_taskbar::Guard>,
+    dock_tray: Option<crate::dock_tray::host::TrayHost>,
+    dock_tray_dirty: bool,
+    dock_keys: Option<crate::dock_keys::NumberKeys>,
+    dock_net: bool,
+    dock_net_last: Option<(f64, u64, u64)>,
+    dock_badges: std::collections::HashMap<u32, (String, String)>,
+    dock_badge_counts: std::collections::HashMap<String, u32>,
+    dock_badges_waiting: bool,
+    dock_badges_touched: HashSet<u32>,
     dock_tried: bool,
     clock: FrameClock,
     sink: EventSink,
@@ -465,9 +487,8 @@ pub struct App {
     fullscreen_hidden: bool,
     /// The last full-screen state reported, hidden or not.
     fullscreen_on: bool,
-    weather_started: bool,
+    fork_started: bool,
     /// When the front full-screen window first looked like a game.
-    game_since: Option<f64>,
     /// Step aside: the app windows at the top edge of the island's monitor
     /// (screen pixels, cut to the band along it), as last reported.
     top_windows: Vec<[i32; 4]>,
@@ -693,7 +714,19 @@ impl App {
             prev_foreground: HWND::default(),
             monitor,
             settings_win: None,
-            dock_win: None,
+            dock_windows: Vec::new(),
+            dock_policy_dirty: true,
+            dock_environment: (false, false, false, false),
+            dock_guard: None,
+            dock_tray: None,
+            dock_tray_dirty: false,
+            dock_keys: None,
+            dock_net: false,
+            dock_net_last: None,
+            dock_badges: Default::default(),
+            dock_badge_counts: Default::default(),
+            dock_badges_waiting: false,
+            dock_badges_touched: HashSet::new(),
             dock_tried: false,
             clock,
             sink,
@@ -731,8 +764,7 @@ impl App {
             capture_rect: RECT::default(),
             fullscreen_hidden: false,
             fullscreen_on: false,
-            weather_started: false,
-            game_since: None,
+            fork_started: false,
             top_windows: Vec::new(),
             raises_left: 0,
             covered_by: HashSet::new(),
@@ -802,12 +834,9 @@ impl App {
             if self.st.settings.system_history_on() {
                 self.start_sysmon();
             }
-            // A frame count left running by a Poni that crashed, and whether
-            // Windows lets this sign-in read frames (the System page shows it).
+            // Clean up a crashed copy. Open the FPS trace only when a game
+            // actually comes forward (or the user checks it in Settings).
             services::frames::stop_stale();
-            if self.st.settings.game_stats {
-                self.check_fps();
-            }
             // IELTS is taken down for now (`addons::TAKEN_DOWN`), so the
             // switch-off that cleared its files never comes: what a session
             // of an older copy left (a clip, an answer being recorded when
@@ -849,6 +878,10 @@ impl App {
     fn shutdown(&mut self) -> i32 {
         self.save_now();
         self.settings_win = None;
+        self.dock_windows.clear();
+        self.dock_keys = None;
+        self.dock_tray = None;
+        self.dock_guard = None;
         // Stops the frame count's trace session (it would outlive Poni).
         self.frames = None;
         self.set_peek_hotkey(false);
@@ -1459,6 +1492,8 @@ impl App {
 
     fn handle_helper(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
         if msg == self.taskbar_created_msg && msg != 0 {
+            if let Some(guard) = &mut self.dock_guard { guard.explorer_restarted(); }
+            if let Some(tray) = &self.dock_tray { tray.ensure_first(); tray.adopt_missing_later(); }
             if let Some(t) = self.tray.take() {
                 t.remove();
             }
@@ -1535,12 +1570,14 @@ impl App {
                 self.request_frame();
                 Some(LRESULT(0))
             }
+            crate::events::WM_APP_DOCK_NUMBER => {
+                if let Some(d) = self.dock_windows.iter_mut().find(|d| d.monitor().handle == self.monitor.handle) {
+                    d.open_number(wp.0, lp.0 != 0);
+                } else if let Some(d) = self.dock_windows.first_mut() { d.open_number(wp.0, lp.0 != 0); }
+                Some(LRESULT(0))
+            }
             WM_HOTKEY if wp.0 == HOTKEY_SEARCH as usize => {
-                self.st.now = clock::mono();
-                self.st.page = PageKind::Search;
-                self.st.ui.search_focus = true;
-                self.expand();
-                self.request_frame();
+                self.open_dock_page(PageKind::Search);
                 Some(LRESULT(0))
             }
             WM_HOTKEY if wp.0 == HOTKEY_SCRIPT as usize => {
@@ -1560,6 +1597,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+                if msg == WM_DISPLAYCHANGE { self.dock_tried = false; }
                 self.refresh_monitor();
                 None
             }
@@ -1669,12 +1707,67 @@ impl App {
         self.settings_win.as_ref().is_some_and(|w| w.view.moving)
     }
 
-    /// The dock window's pointer: lifts the icon under it, opens it on a click.
-    fn handle_dock_window(&mut self, hwnd: HWND, msg: u32, _wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-        let d = self.dock_win.as_mut().filter(|d| d.hwnd == hwnd)?;
+    /// The dock's shell events and pointer actions. Dock buttons open the
+    /// existing island pages rather than a second set of flyouts.
+    fn handle_dock_window(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
+        let d = self.dock_windows.iter_mut().find(|d| d.hwnd == hwnd || d.preview.as_ref().is_some_and(|p| p.hwnd == hwnd))?;
         let xy = |lp: LPARAM| ((lp.0 & 0xffff) as u16 as i16 as i32, ((lp.0 >> 16) & 0xffff) as u16 as i16 as i32);
-        match msg {
-            WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
+        if let Some(preview) = d.preview.as_mut().filter(|p| p.hwnd == hwnd) {
+            match msg {
+                WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+                WM_MOUSEMOVE => {
+                    if !preview.tracking {
+                        preview.tracking = true;
+                        unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 }); }
+                    }
+                    return Some(LRESULT(0));
+                }
+                WM_MOUSELEAVE => { preview.tracking = false; unsafe { SetTimer(d.hwnd, 3, 350, None); } return Some(LRESULT(0)); }
+                WM_LBUTTONUP | WM_RBUTTONUP => { let (x, y) = xy(lp); preview.select(x, y, msg == WM_RBUTTONUP); d.preview = None; return Some(LRESULT(0)); }
+                _ => return None,
+            }
+        }
+        if msg == d.appbar_message && msg != 0 {
+            if wp.0 as u32 == windows::Win32::UI::Shell::ABN_POSCHANGED { d.appbar_changed(); }
+            return Some(LRESULT(0));
+        }
+        if msg == d.shell_message && msg != 0 {
+            // Coalesce a burst of shell events into one task-list refresh.
+            // This one-shot timer exists only after a shell event.
+            let event = wp.0 as u32 & 0x7fff;
+            if !d.shell_refresh_pending && !self.locked && !self.display_off && !self.st.power.saver
+                && matches!(event, HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWACTIVATED | HSHELL_REDRAW | HSHELL_WINDOWREPLACED | HSHELL_WINDOWREPLACING | HSHELL_MONITORCHANGED) {
+                d.shell_refresh_pending = true;
+                unsafe { SetTimer(hwnd, 1, 75, None); }
+            }
+            return Some(LRESULT(0));
+        }
+        let action = match msg {
+            WM_TIMER if wp.0 == 4 => {
+                if !d.animate_hover(!self.locked && !self.display_off && !self.st.power.saver) { unsafe { let _ = KillTimer(hwnd, 4); } }
+                return Some(LRESULT(0));
+            }
+            WM_TIMER if wp.0 == 2 => {
+                unsafe { let _ = KillTimer(hwnd, 2); }
+                if !self.locked && !self.display_off && !self.st.power.saver { d.show_preview(); }
+                return Some(LRESULT(0));
+            }
+            WM_TIMER if wp.0 == 3 => {
+                unsafe { let _ = KillTimer(hwnd, 3); }
+                d.close_preview_if_outside();
+                self.request_frame();
+                return Some(LRESULT(0));
+            }
+            WM_TIMER if wp.0 == 1 => {
+                unsafe { let _ = KillTimer(hwnd, 1); }
+                d.shell_refresh_pending = false;
+                if !self.locked && !self.display_off && !self.st.power.saver { d.refresh(); }
+                if let Some(tray) = &self.dock_tray { if tray.remove_dead() { self.dock_tray_dirty = true; } }
+                self.dock_policy_dirty = true;
+                self.request_frame();
+                return Some(LRESULT(0));
+            }
+            WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_MOUSEMOVE => {
                 let (x, y) = xy(lp);
                 if !d.tracking {
@@ -1684,49 +1777,217 @@ impl App {
                         let _ = TrackMouseEvent(&mut tme);
                     }
                 }
+                if d.reveal() { self.request_frame(); return Some(LRESULT(0)); }
                 let at = d.item_at(x, y);
                 if at != d.hover {
-                    d.hover = at;
-                    d.paint();
+                    d.preview = None;
+                    let animate = d.hover_changed(at, !self.locked && !self.display_off && !self.st.power.saver);
+                    // A short hover animation at roughly screen refresh rate, only until it settles.
+                    unsafe { let _ = KillTimer(hwnd, 4); if animate { SetTimer(hwnd, 4, 16, None); } }
+                    // Hover dwell opens live previews only when intentionally watched.
+                    unsafe { let _ = KillTimer(hwnd, 2); if at.is_some() { SetTimer(hwnd, 2, 450, None); } }
                 }
-                Some(LRESULT(0))
+                return Some(LRESULT(0));
             }
             WM_MOUSELEAVE => {
                 d.tracking = false;
-                if d.hover.take().is_some() {
-                    d.paint();
-                }
-                Some(LRESULT(0))
+                if d.hover.take().is_some() { d.paint(); }
+                unsafe { let _ = KillTimer(hwnd, 2); let _ = KillTimer(hwnd, 4); }
+                if d.preview.is_some() { unsafe { SetTimer(hwnd, 3, 350, None); } } else { d.pointer_left(); }
+                self.request_frame();
+                return Some(LRESULT(0));
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = xy(lp);
+                d.preview = None;
+                d.pressed = d.item_at(x, y);
+                if d.pressed.is_some() { unsafe { SetCapture(hwnd); } }
+                return Some(LRESULT(0));
             }
             WM_LBUTTONUP => {
                 let (x, y) = xy(lp);
-                if let Some(i) = d.item_at(x, y) {
-                    d.open(i);
+                let from = d.pressed.take();
+                unsafe { let _ = ReleaseCapture(); }
+                match (from, d.item_at(x, y)) {
+                    (Some(from), Some(to)) if from != to => d.reorder(from, to),
+                    (_, Some(i)) => d.open(i),
+                    _ => dock_host::Action::None,
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            WM_CAPTURECHANGED => { d.pressed = None; return Some(LRESULT(0)); }
+            WM_MOUSEWHEEL => {
+                let (x, y) = xy(lp);
+                let mut point = POINT { x, y };
+                unsafe { let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point); }
+                d.wheel(point.x, point.y, ((wp.0 >> 16) as u16 as i16) as i32)
+            }
+            WM_DROPFILES => d.drop_files(windows::Win32::UI::Shell::HDROP(wp.0 as *mut _)),
+            WM_RBUTTONUP => { let (x, y) = xy(lp); d.menu(d.item_at(x, y)) }
+            _ => return None,
+        };
+        match action {
+            dock_host::Action::Search => self.open_dock_page(PageKind::Search),
+            dock_host::Action::Control => self.open_dock_page(PageKind::Control),
+            dock_host::Action::Today => self.open_dock_page(PageKind::Today),
+            dock_host::Action::Settings => self.open_settings_window(Some(Section::Taskbar), deferred),
+            dock_host::Action::Quit => self.quit(0),
+            dock_host::Action::Disable => { self.st.settings.dock = false; self.save_settings(); self.request_frame(); }
+            dock_host::Action::Pins(pins) => { self.st.settings.dock_options.pins = Some(pins); self.save_settings(); self.request_frame(); }
+            dock_host::Action::TrayOrder(order) => { self.st.settings.dock_options.tray_order = order; self.save_settings(); self.request_frame(); }
+            dock_host::Action::StatusOrder(order) => { self.st.settings.dock_options.status_order = order; self.save_settings(); self.request_frame(); }
+            dock_host::Action::VolumeWheel(delta) => {
+                services::control::start(self.sink.clone());
+                services::control::send(services::control::Cmd::SetVolume((self.st.volume.level + delta as f32 * 0.04).clamp(0.0, 1.0)));
+            }
+            dock_host::Action::None => {}
         }
+        Some(LRESULT(0))
     }
 
-    /// The dock follows its switch in Settings: made when it goes on, dropped
-    /// (window, renderer and all) when it goes off.
+    fn open_dock_page(&mut self, page: PageKind) {
+        self.st.now = clock::mono();
+        self.expand();
+        self.st.page = page;
+        if page == PageKind::Control {
+            services::control::start(self.sink.clone());
+            services::control::send(services::control::Cmd::Refresh);
+        }
+        if page == PageKind::Search {
+            services::search::start(self.sink.clone());
+            self.st.ui.search_focus = true;
+            self.focus_text();
+        }
+        self.request_frame();
+    }
+
+    /// Only create the dock when enabled. Recreate on display or settings
+    /// changes; its shell event registration is removed with the window.
     fn sync_dock(&mut self) {
-        if self.st.settings.dock {
-            if self.dock_win.is_none() && !self.dock_tried {
-                self.dock_tried = true;
-                match dock_host::DockWindow::new(self.monitor.work, self.gfx.dpi.round() as u32) {
-                    Ok(Some(mut d)) => {
-                        d.paint();
-                        self.dock_win = Some(d);
-                    }
-                    Ok(None) => pwarn!("dock: nothing is pinned to the taskbar"),
+        if !self.st.settings.dock {
+            self.dock_tried = false;
+            self.dock_windows.clear();
+            self.dock_keys = None;
+            self.dock_tray = None;
+            self.dock_guard = None;
+            self.sync_dock_net();
+            return;
+        }
+        let options = &self.st.settings.dock_options;
+        if !options.replace_windows && self.dock_guard.is_some() {
+            self.dock_tray = None;
+            self.dock_guard = None;
+            self.dock_tried = false;
+        }
+        if options.tray == poni_core::settings::DockTray::None { self.dock_tray = None; }
+        if self.dock_windows.iter().any(|d| !d.matches(options)) {
+            self.dock_tried = false;
+        }
+        if !self.dock_tried {
+            self.dock_tried = true;
+            self.dock_windows.clear();
+            for monitor in dock_host::monitors(options.monitors, self.monitor) {
+                match dock_host::DockWindow::new(monitor, self.dock_guard.is_some(), options) {
+                    Ok(d) => self.dock_windows.push(d),
                     Err(e) => pwarn!("dock: not made ({e})"),
                 }
             }
-        } else {
-            self.dock_tried = false;
-            self.dock_win = None;
+            if self.dock_windows.is_empty() && self.dock_guard.is_some() {
+                // If the replacement cannot be drawn (e.g. a display or DPI
+                // change), give Explorer back immediately.
+                self.dock_keys = None;
+                self.dock_tray = None;
+                self.dock_guard = None;
+                self.st.settings.dock_options.replace_windows = false;
+                self.save_settings();
+                return;
+            }
+            self.dock_policy_dirty = true;
+            self.dock_tray_dirty = self.dock_tray.is_some();
+            for dock in &mut self.dock_windows { dock.update_badges(&self.dock_badge_counts); }
+        }
+        if !self.dock_windows.is_empty() && self.dock_guard.is_none() && options.replace_windows && self.selftest.is_none() {
+            match crate::dock_taskbar::Guard::start() {
+                Ok(guard) => {
+                    self.dock_guard = Some(guard);
+                    self.dock_tried = false;
+                    self.request_frame();
+                }
+                Err(e) => {
+                    pwarn!("dock: could not replace Windows taskbar ({e})");
+                    self.st.settings.dock_options.replace_windows = false;
+                    self.save_settings();
+                }
+            }
+        }
+        if self.dock_guard.is_some() && self.dock_tray.is_none() && self.st.settings.dock_options.tray != poni_core::settings::DockTray::None {
+            match crate::dock_tray::host::TrayHost::start(self.sink.clone()) {
+                Ok(tray) => {
+                    tray.adopt_missing_later();
+                    self.dock_tray = Some(tray);
+                    self.dock_tray_dirty = true;
+                    // Ask running desktop apps to re-register their tray icons.
+                    let msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+                    unsafe { let _ = PostMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0)); }
+                }
+                Err(e) => {
+                    pwarn!("dock tray: {e}");
+                    self.st.settings.dock_options.tray = poni_core::settings::DockTray::None;
+                    self.save_settings();
+                }
+            }
+        }
+        if self.dock_tray_dirty && !self.locked && !self.display_off && !self.st.power.saver {
+            self.dock_tray_dirty = false;
+            if let Some(tray) = &self.dock_tray {
+                let icons = tray.snapshot();
+                let settings = crate::dock_tray::settings::read_settings();
+                for d in &mut self.dock_windows { d.update_tray(&icons, &settings); }
+                tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
+            }
+        }
+        let keys = self.dock_guard.is_some() && self.st.settings.dock_options.number_keys && !self.locked && !self.display_off;
+        if keys && self.dock_keys.is_none() {
+            match crate::dock_keys::NumberKeys::start(self.helper) {
+                Ok(keys) => self.dock_keys = Some(keys),
+                Err(e) => { pwarn!("dock number keys: {e}"); self.st.settings.dock_options.number_keys = false; self.save_settings(); }
+            }
+        } else if !keys { self.dock_keys = None; }
+        for d in &mut self.dock_windows { d.update_status(self.st.volume, self.st.power); d.update_accent(self.st.accent); }
+        let environment = (self.locked, self.display_off, self.fullscreen_on, self.st.power.saver);
+        if environment != self.dock_environment || self.dock_policy_dirty {
+            let was_away = self.dock_environment.0 || self.dock_environment.1 || self.dock_environment.3;
+            let away = self.locked || self.display_off;
+            self.dock_environment = environment;
+            self.dock_policy_dirty = false;
+            for d in &mut self.dock_windows {
+                if was_away && !away && !self.st.power.saver { d.refresh(); }
+                d.update_policy(away, d.monitor().handle == self.monitor.handle && self.fullscreen_on);
+            }
+        }
+        self.sync_dock_net();
+    }
+
+    fn sync_dock_net(&mut self) {
+        let on = !self.locked && !self.display_off && !self.st.power.saver && self.dock_windows.iter().any(|d| d.visible_for_net());
+        if on == self.dock_net { return; }
+        self.dock_net = on;
+        self.dock_net_last = None;
+        unsafe {
+            // A second between samples gives the visible speed in bytes/sec.
+            // No counter reads when the dial is off, hidden, or on battery saver.
+            if on { SetTimer(self.hwnd, TIMER_DOCK_NET, 1000, None); }
+            else { let _ = KillTimer(self.hwnd, TIMER_DOCK_NET); }
+        }
+    }
+
+    fn sample_dock_net(&mut self) {
+        if !self.dock_net { return; }
+        let now = clock::mono();
+        let Some((rx, tx)) = services::sysmon::dock_net_totals() else { self.dock_net_last = None; return; };
+        if let Some((at, before_rx, before_tx)) = self.dock_net_last.replace((now, rx, tx)) {
+            let total = rx.saturating_sub(before_rx).saturating_add(tx.saturating_sub(before_tx)) as f64 / (now - at).max(0.1);
+            let rate = if total >= 1_000_000.0 { format!("{:.1}M/s", total / 1_000_000.0) } else { format!("{:.0}K/s", total / 1000.0) };
+            for d in &mut self.dock_windows { d.update_net(&rate); }
         }
     }
 
@@ -1935,7 +2196,11 @@ impl App {
             TIMER_STATS => {
                 self.st.stats = services::sysstats::sample();
             }
+            TIMER_DOCK_NET => self.sample_dock_net(),
             TIMER_MINUTE => {
+                if !self.locked && !self.display_off && !self.st.power.saver {
+                    for d in &mut self.dock_windows { d.update_clock(); }
+                }
                 self.schedule_minute_timer();
                 self.close_idle_phone();
             }
@@ -2457,10 +2722,7 @@ impl App {
             }
             self.tell_oyenza_activity();
         }
-        if before.game_stats != self.st.settings.game_stats {
-            if self.st.settings.game_stats && self.st.game.access == FpsAccess::Unknown {
-                self.check_fps();
-            }
+        if before.game_stats != self.st.settings.game_stats || before.game_detect != self.st.settings.game_detect {
             self.sync_game();
         }
         if before.game_peek != self.st.settings.game_peek && self.st.game.active {
@@ -2713,7 +2975,16 @@ impl App {
                 // The readout and its peeks first, then whether the island shows.
                 self.sync_game();
             }
-            AppEvent::Foreground => self.start_raises(),
+            AppEvent::SearchReady => { if self.expanded && self.st.page == PageKind::Search { self.request_frame(); } }
+            AppEvent::DockTrayChanged => { self.dock_tray_dirty = true; self.request_frame(); },
+            AppEvent::Foreground => {
+                self.dock_policy_dirty = true;
+                self.request_frame();
+                if self.st.settings.game_stats {
+                    self.sync_game();
+                }
+                self.start_raises();
+            }
             AppEvent::TopWindows(places) => {
                 // The self-test puts its own window under the island.
                 if self.selftest.is_none() {
@@ -2843,27 +3114,6 @@ impl App {
                 self.request_frame();
             }
             AppEvent::Located(found) => self.on_located(found),
-            AppEvent::Discord(ev) => match ev {
-                services::discord::DiscordEvent::View(v) => {
-                    self.st.discord = v;
-                    self.request_frame();
-                }
-                services::discord::DiscordEvent::Joined { who, room } => {
-                    let notice = Notice {
-                        icon: Icon::Headphones,
-                        color: poni_core::geom::palette::GREEN,
-                        title: who,
-                        title_dim: "joined".to_owned(),
-                        subtitle: room,
-                        until: self.st.now + 4.0,
-                        action: Some(NoticeAction::OpenPage(PageKind::Discord)),
-                        inline: None,
-                        reveal: None,
-                    };
-                    self.st.show_or_hold(notice, self.fullscreen_hidden);
-                    self.request_frame();
-                }
-            },
             AppEvent::Control(c) => {
                 self.st.control = c;
                 self.request_frame();
@@ -3386,28 +3636,21 @@ impl App {
     /// It follows the full-screen app; the readings and the frame count run
     /// only meanwhile.
     fn sync_game(&mut self) {
-        // Only a game gets the readout: a browser's full-screen video, a media
-        // player or a slideshow keeps the ordinary full-screen behaviour.
-        // Fork: proof that it is a game (Direct3D exclusive full screen, or a
-        // game library's folder), held for a moment so a window that only
-        // passes through full screen never flashes the readout.
-        let in_front = services::fullscreen::fullscreen_pid();
+        // Check on foreground changes, including windowed games. Normal accepts game libraries, Windows' game list and
+        // game engines, with explicit exclusions for ordinary fullscreen apps.
+        let in_front = services::fullscreen::fullscreen_pid().or_else(services::fullscreen::foreground_pid);
         use poni_core::settings::GameDetect;
-        let known = |pid: u32| services::sysmon::is_known_game(pid);
-        let is_game = self.fullscreen_on
-            && (services::fullscreen::d3d_exclusive()
-                || in_front.is_some_and(|pid| match self.st.settings.game_detect {
-                    GameDetect::Strict => known(pid),
-                    GameDetect::Normal => known(pid) || services::sysmon::windows_knows_game(pid),
-                    GameDetect::Any => known(pid) || services::sysmon::windows_knows_game(pid) || !services::sysmon::is_not_a_game(pid),
-                }));
-        let now = self.st.now;
-        self.game_since = if is_game { self.game_since.or(Some(now)) } else { None };
-        let steady = self.game_since.is_some_and(|since| now - since >= 1.2);
         let want = self.st.settings.game_stats
-            && steady
             && !self.st.settings.hide_in_fullscreen
-            && self.selftest.is_none();
+            && self.selftest.is_none()
+            && in_front.is_some_and(|pid| {
+                !services::sysmon::is_not_a_game(pid)
+                    && ((self.fullscreen_on && services::fullscreen::d3d_exclusive())
+                        || services::sysmon::is_known_game(pid)
+                        || (self.st.settings.game_detect != GameDetect::Strict
+                            && (services::sysmon::windows_knows_game(pid) || services::sysmon::has_game_engine(pid)))
+                        || (self.fullscreen_on && self.st.settings.game_detect == GameDetect::Any))
+            });
         if want != self.st.game.active {
             self.st.game.active = want;
             self.set_peek_hotkey(want);
@@ -3577,6 +3820,7 @@ impl App {
             c => window::pick_monitor(c),
         };
         if m != self.monitor {
+            if self.dock_guard.is_none() || m.rect != self.monitor.rect || m.dpi != self.monitor.dpi || m.handle != self.monitor.handle { self.dock_tried = false; }
             pinfo!("monitor: {:?} dpi {}", m.rect, m.dpi);
             self.monitor = m;
             self.set_dpi(m.dpi);
@@ -3726,24 +3970,22 @@ impl App {
     }
 
     fn tick(&mut self) {
-        oyen::set_everywhere(self.st.settings.mascot);
         self.sync_dock();
-        if self.game_since.is_some() && !self.st.game.active {
-            self.sync_game();
-        }
-        if !self.weather_started && self.selftest.is_none() {
-            self.weather_started = true;
-            services::weather::start(self.sink.clone());
-            services::control::start(self.sink.clone());
-            services::search::start();
+        if !self.fork_started && self.selftest.is_none() {
+            self.fork_started = true;
             // SAFETY: Registers one shortcut on the helper window.
             unsafe {
                 if let Err(e) = RegisterHotKey(self.helper, HOTKEY_SEARCH, MOD_ALT | MOD_NOREPEAT, 0x20) {
                     pwarn!("search: Alt+Space is taken ({e})");
                 }
             }
-            services::discord::set_user(&self.st.settings.discord_user);
-            services::discord::start(self.sink.clone());
+        }
+        if self.selftest.is_none() && !self.locked && !self.display_off && !self.st.power.saver && !self.fullscreen_hidden
+            && ((!self.expanded && !self.st.media.as_ref().is_some_and(|m| m.is_playing())) || (self.expanded && self.st.page == PageKind::Oyenza)) {
+            services::weather::refresh_if_due(self.sink.clone());
+        }
+        if self.expanded && self.st.page == PageKind::Control {
+            services::control::start(self.sink.clone());
         }
         self.check_recorder_alive();
         let now = self.st.now;
@@ -5144,6 +5386,10 @@ impl App {
     /// Off: stop listening (dropping the listener stops it).
     fn stop_notify(&mut self) {
         self.notify = None;
+        self.dock_badges.clear();
+        self.dock_badges_waiting = false;
+        self.dock_badges_touched.clear();
+        self.update_dock_badges();
         self.st.notify_access = NotifyAccess::Unknown;
     }
 
@@ -5169,10 +5415,35 @@ impl App {
         }
         match ev {
             NotifyEvent::Access(a) => {
+                if a == NotifyAccess::Allowed && self.st.notify_access != NotifyAccess::Allowed {
+                    self.dock_badges_waiting = true;
+                    self.dock_badges_touched.clear();
+                } else if a != NotifyAccess::Allowed && a != NotifyAccess::Asking {
+                    self.dock_badges.clear();
+                    self.dock_badges_waiting = false;
+                    self.dock_badges_touched.clear();
+                    self.update_dock_badges();
+                }
                 self.st.notify_access = a;
                 if let Some(l) = self.notify.as_mut() {
                     l.follow(a);
                 }
+            }
+            NotifyEvent::BadgeSnapshot(notes) => {
+                if self.dock_badges_waiting {
+                    for (id, app_id, name) in notes {
+                        if !self.dock_badges_touched.contains(&id) { self.dock_badges.insert(id, (app_id, name)); }
+                    }
+                    self.dock_badges_waiting = false;
+                    self.dock_badges_touched.clear();
+                    self.update_dock_badges();
+                }
+            }
+            NotifyEvent::Badge { id, app } => {
+                if self.dock_badges_waiting { self.dock_badges_touched.insert(id); }
+                if let Some(app) = app { self.dock_badges.insert(id, app); }
+                else { self.dock_badges.remove(&id); }
+                self.update_dock_badges();
             }
             NotifyEvent::Apps(apps) => {
                 let mut changed = false;
@@ -5200,6 +5471,18 @@ impl App {
                 }
             }
         }
+    }
+
+    fn update_dock_badges(&mut self) {
+        let mut counts = std::collections::HashMap::<String, u32>::new();
+        for (id, name) in self.dock_badges.values() {
+            let id = id.to_ascii_lowercase();
+            let name = name.to_ascii_lowercase();
+            *counts.entry(id.clone()).or_default() += 1;
+            if name != id { *counts.entry(name).or_default() += 1; }
+        }
+        self.dock_badge_counts = counts;
+        for dock in &mut self.dock_windows { dock.update_badges(&self.dock_badge_counts); }
     }
 
     // ------------------------------------------------------------ phone drop

@@ -322,8 +322,6 @@ impl PhoneDrop {
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
     pub task_input: String,
-    pub discord_input: String,
-    pub discord_user_input: String,
     pub search_input: String,
     pub search_focus: bool,
     pub search_arm: Option<String>,
@@ -782,8 +780,6 @@ pub struct AppState {
     pub weather: Option<crate::services::weather::Weather>,
     /// The Control tab: output devices and radios (`services::control`).
     pub control: crate::services::control::ControlState,
-    /// The Discord tab (`services::discord`).
-    pub discord: crate::services::discord::DiscordView,
     pub lyrics: LyricsState,
     pub pomodoro: Pomodoro,
     pub volume: VolumeState,
@@ -907,7 +903,6 @@ impl AppState {
             media: None,
             weather: None,
             control: Default::default(),
-            discord: Default::default(),
             lyrics: LyricsState::default(),
             pomodoro,
             volume: VolumeState::default(),

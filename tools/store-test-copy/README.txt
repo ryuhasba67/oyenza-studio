@@ -10,6 +10,11 @@ It's a test build, not the Store's: never upload it anywhere.
 
 Install
 -------
+For a one-click install, download the separate CI artifact
+oyenza-studio-notifications-setup and run Oyenza-Studio-Notifications-Setup.exe.
+It installs the same signed package and prompts for certificate trust.
+Alternatively, install manually from this folder:
+
 1. Unzip this folder.
 2. Right-click Install-Test-Copy.ps1 > Run with PowerShell.
    (Or in PowerShell, in this folder:

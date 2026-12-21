@@ -41,13 +41,13 @@ if ($running) {
 
 "Installing $($msix.Name)"
 try {
-    Add-AppxPackage -Path $msix.FullName -ForceApplicationShutdown
+    Add-AppxPackage -Path $msix.FullName -ForceApplicationShutdown -ForceUpdateFromAnyVersion
 } catch {
     # The Visual C++ runtime the package depends on isn't on every PC yet.
     "It needs Microsoft's Visual C++ runtime package first; fetching it."
     $vclibs = Join-Path $env:TEMP "Microsoft.VCLibs.x64.14.00.Desktop.appx"
     Invoke-WebRequest -Uri "https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx" -OutFile $vclibs -UseBasicParsing
-    Add-AppxPackage -Path $msix.FullName -DependencyPath $vclibs -ForceApplicationShutdown
+    Add-AppxPackage -Path $msix.FullName -DependencyPath $vclibs -ForceApplicationShutdown -ForceUpdateFromAnyVersion
 }
 $pkg = Get-AppxPackage -Name "JatevoLabs.OyenzaStudio"
 if (-not $pkg) { throw "The test copy didn't install." }

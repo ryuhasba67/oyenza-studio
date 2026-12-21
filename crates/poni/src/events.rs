@@ -19,6 +19,7 @@ pub const WM_APP_EVENT: u32 = WM_APP + 1;
 pub const WM_APP_FRAME: u32 = WM_APP + 2;
 pub const WM_APP_TRAY: u32 = WM_APP + 3;
 pub const WM_APP_APPBAR: u32 = WM_APP + 4;
+pub const WM_APP_DOCK_NUMBER: u32 = WM_APP + 38;
 
 /// An HWND that can cross threads (only used for PostMessage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +128,8 @@ pub enum OyenzaEvent {
 }
 
 pub enum AppEvent {
+    DockTrayChanged,
+    SearchReady,
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),
     /// Only the timeline/playback state of the current track changed.
@@ -177,7 +180,6 @@ pub enum AppEvent {
     Located(crate::services::location::Located),
     Weather(crate::services::weather::Weather),
     Control(crate::services::control::ControlState),
-    Discord(crate::services::discord::DiscordEvent),
     /// One of prayer times' online city files (`services::cities`).
     Cities { file: String, got: Result<poni_core::prayer::World, String> },
     /// The Stocks page's prices, names and years (`services::stocks`).

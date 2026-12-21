@@ -885,7 +885,7 @@ pub fn is_known_game(pid: u32) -> bool {
 }
 
 /// Programs Windows itself has recognised as games (Game Bar and Game Mode
-/// keep them under `GameConfigStore`). Read through `reg` at most once a
+/// keep them under `GameConfigStore`). Read the registry at most once a
 /// minute, since this runs while a full-screen window is up.
 pub fn windows_knows_game(pid: u32) -> bool {
     use std::sync::Mutex;
@@ -894,20 +894,24 @@ pub fn windows_knows_game(pid: u32) -> bool {
     let Some(path) = exe_path(pid).map(|p| p.to_lowercase()) else { return false };
     let Ok(mut cache) = CACHE.lock() else { return false };
     if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(60)) {
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{RegOpenKeyExW, RegEnumKeyExW, RegGetValueW, RegCloseKey, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ};
         let mut found = Vec::new();
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            if let Ok(out) = std::process::Command::new("reg")
-                .args(["query", "HKCU\\System\\GameConfigStore\\Children", "/s", "/v", "MatchedExeFullPath"])
-                .creation_flags(0x0800_0000)
-                .output()
-            {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    if let Some(i) = line.find("REG_SZ") {
-                        found.push(line[i + 6..].trim().to_lowercase());
+        let mut root = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"System\GameConfigStore\Children"), 0, KEY_READ, &mut root) == ERROR_SUCCESS {
+                for i in 0.. {
+                    let mut name = [0u16; 256];
+                    let mut len = name.len() as u32;
+                    if RegEnumKeyExW(root, i, PWSTR(name.as_mut_ptr()), &mut len, None, PWSTR::null(), None, None) != ERROR_SUCCESS { break; }
+                    let mut path = [0u16; 1024];
+                    let mut bytes = (path.len() * 2) as u32;
+                    if RegGetValueW(root, PCWSTR(name.as_ptr()), w!("MatchedExeFullPath"), RRF_RT_REG_SZ, None, Some(path.as_mut_ptr().cast()), Some(&mut bytes)) == ERROR_SUCCESS {
+                        let end = path.iter().position(|c| *c == 0).unwrap_or(path.len());
+                        found.push(String::from_utf16_lossy(&path[..end]).to_lowercase());
                     }
                 }
+                let _ = RegCloseKey(root);
             }
         }
         *cache = Some((Instant::now(), found));
@@ -915,16 +919,39 @@ pub fn windows_knows_game(pid: u32) -> bool {
     cache.as_ref().is_some_and(|(_, list)| list.iter().any(|p| *p == path))
 }
 
+/// Evidence from game engines and game-specific libraries, useful for games
+/// installed outside launcher libraries. A generic D3D DLL is also loaded by
+/// browsers and video players, so it is not enough by itself.
+pub fn has_game_engine(pid: u32) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32};
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) }) else { return false };
+    let mut module = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+    let mut next = unsafe { Module32FirstW(snapshot, &mut module) }.is_ok();
+    let mut found = false;
+    while next {
+        let end = module.szModule.iter().position(|c| *c == 0).unwrap_or(module.szModule.len());
+        let name = String::from_utf16_lossy(&module.szModule[..end]).to_ascii_lowercase();
+        if ["unityplayer.dll", "gameassembly.dll", "steam_api.dll", "steam_api64.dll", "easyanticheat", "fmodstudio", "wwise", "unrealengine", "sdl2.dll", "sdl3.dll", "godot", "cryengine", "bink2w64.dll", "binkw64.dll"].iter().any(|engine| name.starts_with(engine)) {
+            found = true;
+            break;
+        }
+        next = unsafe { Module32NextW(snapshot, &mut module) }.is_ok();
+    }
+    unsafe { let _ = CloseHandle(snapshot); }
+    found
+}
+
 /// Programs that go full screen without being games: browsers, video and
 /// music players, slideshows, chat and screen recorders.
 pub fn is_not_a_game(pid: u32) -> bool {
-    const NOT: [&str; 22] = [
-        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "coccoc", "vlc", "mpv", "potplayer", "wmplayer",
-        "spotify", "powerpnt", "zoom", "teams", "discord", "claude", "code", "obs", "slack", "plex",
+    const NOT: &[&str] = &[
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "coccoc", "vlc", "mpv", "potplayer", "potplayermini64", "wmplayer",
+        "spotify", "powerpnt", "zoom", "teams", "ms-teams", "discord", "claude", "code", "obs64", "slack", "plex", "explorer", "photos", "microsoftedge", "notepad", "winword", "excel", "acrord32", "acrobat", "applicationframehost", "steam", "steamwebhelper", "epicgameslauncher", "riotclientservices", "battle.net", "eadesktop", "ubisoftconnect", "galaxyclient", "xboxpcapp", "windowsterminal", "taskmgr",
     ];
     exe_path(pid).is_some_and(|p| {
-        let name = p.rsplit('\\').next().unwrap_or(&p).to_lowercase();
-        NOT.iter().any(|n| name.contains(n))
+        let name = p.rsplit('\\').next().unwrap_or(&p).to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        NOT.contains(&name)
     })
 }
 
@@ -1524,6 +1551,14 @@ fn drive(root: &str, label: &str) -> Option<Drive> {
 fn route_index() -> Option<u32> {
     let mut index = 0u32;
     (unsafe { GetBestInterface(u32::from_ne_bytes(ROUTE_PROBE), &mut index) } == 0).then_some(index)
+}
+
+/// Lightweight counters for the active network route, used only while the
+/// optional dock speed readout is visible.
+pub fn dock_net_totals() -> Option<(u64, u64)> {
+    let mut row = MIB_IF_ROW2 { InterfaceIndex: route_index()?, ..Default::default() };
+    unsafe { GetIfEntry2(&mut row) }.ok().ok()?;
+    Some((row.InOctets, row.OutOctets))
 }
 
 /// Every interface Windows has: adapters, and dozens of filters and tunnels.

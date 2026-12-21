@@ -203,25 +203,37 @@ fn fetch() -> Result<Weather, String> {
     Err(said.join("; "))
 }
 
-pub fn start(sink: EventSink) {
-    let _ = std::thread::Builder::new().name("poni-weather".into()).spawn(move || {
+/// A single fetch when weather is visible and due. The app's existing minute
+/// wake drives this, so there is no sleeping weather thread or network timer.
+pub fn refresh_if_due(sink: EventSink) {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    struct State { next: Option<Instant>, fetching: bool, failures: u32 }
+    static STATE: Mutex<State> = Mutex::new(State { next: None, fetching: false, failures: 0 });
+    let Ok(mut state) = STATE.lock() else { return };
+    if state.fetching || state.next.is_some_and(|next| Instant::now() < next) { return; }
+    state.fetching = true;
+    drop(state);
+    if std::thread::Builder::new().name("poni-weather".into()).spawn(move || {
         let _com = http::MtaGuard::new();
-        let mut failures = 0u32;
-        loop {
-            let wait = match fetch() {
-                Ok(w) => {
-                    set_problem("");
-                    sink.send(AppEvent::Weather(w));
-                    failures = 0;
-                    EVERY
-                }
-                Err(why) => {
-                    set_problem(&why);
-                    crate::pwarn!("weather: {why}");
-                    retry(&mut failures)
-                }
-            };
-            std::thread::sleep(wait);
-        }
-    });
+        let result = fetch();
+        let Ok(mut state) = STATE.lock() else { return };
+        let wait = match result {
+            Ok(w) => {
+                set_problem("");
+                sink.send(AppEvent::Weather(w));
+                state.failures = 0;
+                EVERY
+            }
+            Err(why) => {
+                set_problem(&why);
+                crate::pwarn!("weather: {why}");
+                retry(&mut state.failures)
+            }
+        };
+        state.next = Some(Instant::now() + wait);
+        state.fetching = false;
+    }).is_err() {
+        if let Ok(mut state) = STATE.lock() { state.fetching = false; state.next = Some(Instant::now() + Duration::from_secs(60)); }
+    }
 }

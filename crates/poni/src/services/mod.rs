@@ -39,7 +39,6 @@ pub mod notifications;
 pub mod stocks;
 pub mod control;
 pub mod search;
-pub mod discord;
 pub mod weather;
 pub mod sysmon;
 pub mod sysstats;

@@ -169,10 +169,122 @@ pub enum MonitorChoice {
 }
 
 /// Bumped when defaults change in a way existing files should pick up.
-pub const SETTINGS_VERSION: u32 = 5;
+pub const SETTINGS_VERSION: u32 = 6;
 
 fn version_zero() -> u32 {
     0
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockEdge {
+    Auto,
+    #[default]
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockApps {
+    #[default]
+    All,
+    Pinned,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockMonitors { #[default] All, Primary, Island }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockHide { #[default] Never, Maximized, Always }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockTray { None, #[default] Primary, All }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockQuick { Off, #[default] Auto, Always }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockBattery { #[default] Control, Today, Windows }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockStartLogo { #[default] Accent, White, Windows }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockSpeed { Slow, #[default] Normal, Fast }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockAlign { Start, #[default] Centre }
+
+/// The dock has its own settings, independent of the island's display and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockOptions {
+    pub edge: DockEdge,
+    pub monitors: DockMonitors,
+    pub hide: DockHide,
+    pub monitor_apps: bool,
+    pub apps: DockApps,
+    pub floating: bool,
+    pub full_width: bool,
+    pub zoom: bool,
+    pub speed: DockSpeed,
+    pub vertical_align: DockAlign,
+    pub hide_fullscreen: bool,
+    pub replace_windows: bool,
+    pub tray: DockTray,
+    pub tray_order: Vec<String>,
+    pub status_order: Vec<String>,
+    pub badges: bool,
+    pub desktop: bool,
+    pub desktop_line: bool,
+    pub mic: bool,
+    pub network: bool,
+    pub net_speed: bool,
+    pub quick: DockQuick,
+    pub battery: DockBattery,
+    pub language: bool,
+    pub start_logo: DockStartLogo,
+    pub wheel_volume: bool,
+    pub icon_scale: u32,
+    pub opacity: u32,
+    pub follow_theme: bool,
+    pub reserve_space: bool,
+    pub previews: bool,
+    pub number_keys: bool,
+    pub start: bool,
+    pub search: bool,
+    pub sound: bool,
+    pub clock: bool,
+    pub size: u32,
+    pub gap: u32,
+    pub pins: Option<Vec<String>>,
+}
+
+impl Default for DockOptions {
+    fn default() -> Self {
+        Self {
+            edge: DockEdge::Bottom, monitors: DockMonitors::All, hide: DockHide::Never, monitor_apps: false, apps: DockApps::All, floating: true,
+            full_width: false, zoom: true, speed: DockSpeed::Normal, vertical_align: DockAlign::Centre, hide_fullscreen: true, replace_windows: false, tray: DockTray::Primary, tray_order: Vec::new(), status_order: Vec::new(),
+            badges: true, desktop: false, desktop_line: true, mic: true,
+            network: true, net_speed: false, quick: DockQuick::Auto, battery: DockBattery::Control,
+            language: true, start_logo: DockStartLogo::Accent, wheel_volume: false,
+            icon_scale: 100, opacity: 86, follow_theme: true, reserve_space: false, previews: true, number_keys: true,
+            start: true, search: true, sound: true, clock: false,
+            size: 48, gap: 8, pins: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,19 +302,14 @@ pub struct Settings {
     pub glow_color: GlowColor,
     #[serde(default)]
     pub game_detect: GameDetect,
-    /// Oyen lives in every theme, not only his own (fork).
-    #[serde(default)]
-    pub mascot: bool,
     /// The dock of pinned apps at the bottom of the screen (fork, beta).
     #[serde(default)]
     pub dock: bool,
+    pub dock_options: DockOptions,
     #[serde(default)]
     pub glow_width: GlowWidth,
     #[serde(default)]
     pub glow_speed: GlowSpeed,
-    /// Your Discord user id, so the Discord tab can show the room you are in.
-    #[serde(default)]
-    pub discord_user: String,
     pub use_24h: bool,
     /// Delay before hover expands the island.
     pub hover_delay_ms: u32,
@@ -406,16 +513,15 @@ impl Default for Settings {
             glow: GlowStyle::Off,
             glow_color: GlowColor::Theme,
             game_detect: GameDetect::Normal,
-            mascot: false,
             dock: false,
+            dock_options: DockOptions::default(),
             glow_width: GlowWidth::Normal,
             glow_speed: GlowSpeed::Normal,
-            discord_user: String::new(),
             use_24h: true,
             hover_delay_ms: 220,
             collapse_delay_ms: 0,
             expanded_width: 620.0,
-            hide_in_fullscreen: true,
+            hide_in_fullscreen: false,
             step_aside: false,
             monitor: MonitorChoice::Primary,
             island_x: None,
@@ -436,7 +542,7 @@ impl Default for Settings {
             addons: BTreeMap::new(),
             prayer: PrayerSettings::default(),
             caffeine: crate::caffeine::Prefs::default(),
-            game_stats: false,
+            game_stats: true,
             game_peek: false,
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
@@ -531,7 +637,23 @@ impl Settings {
         if self.settings_version < 5 && self.addons.get("notifications") == Some(&false) && !self.hidden_tabs.iter().any(|k| k == "notifications") {
             self.hidden_tabs.push("notifications".into());
         }
+        // v6: the fork's common idle layout and automatic game readout.
+        // Preserve Hidden and previously chosen non-default fullscreen modes;
+        // migrate the old default (hide fullscreen, readout off) once.
+        if self.settings_version < 6 {
+            if self.idle_style != IdleStyle::Hidden { self.idle_style = IdleStyle::Clock; }
+            if !self.game_stats && self.hide_in_fullscreen {
+                self.game_stats = true;
+                self.hide_in_fullscreen = false;
+            }
+            if self.game_detect == GameDetect::Strict { self.game_detect = GameDetect::Normal; }
+        }
         self.settings_version = self.settings_version.max(SETTINGS_VERSION);
+        self.dock_options.size = self.dock_options.size.clamp(32, 72);
+        self.dock_options.gap = self.dock_options.gap.min(24);
+        self.dock_options.icon_scale = self.dock_options.icon_scale.clamp(100, 150);
+        self.dock_options.opacity = self.dock_options.opacity.clamp(30, 100);
+        self.hidden_tabs.retain(|tab| tab != "discord");
         // Step aside is no longer offered: the island stays over maximized windows.
         self.step_aside = false;
         // Show over games needs the island on top of full-screen apps.
@@ -559,6 +681,21 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_dock_switch_loads_new_defaults_and_clamps_user_sizes() {
+        let old: Settings = serde_json::from_str(r#"{"dock":true,"hidden_tabs":["discord","media"]}"#).unwrap();
+        let mut settings = old.sanitized();
+        assert!(settings.dock);
+        assert!(settings.game_stats && !settings.hide_in_fullscreen);
+        assert!(!settings.dock_options.replace_windows);
+        assert_eq!(settings.hidden_tabs, vec!["media"]);
+        settings.dock_options.size = 1000;
+        settings.dock_options.gap = 100;
+        settings.dock_options.icon_scale = 0;
+        let settings = settings.sanitized();
+        assert_eq!((settings.dock_options.size, settings.dock_options.gap, settings.dock_options.icon_scale), (72, 24, 100));
+    }
 
     #[test]
     fn partial_json_fills_defaults() {
@@ -721,9 +858,8 @@ mod tests {
 
     #[test]
     fn game_stats_and_full_screen_choice_follow_each_other() {
-        // The default hides the island over full-screen apps; turning the
-        // readout on keeps it on top instead.
-        let before = Settings::default();
+        // Turning on game readout keeps the island on top of fullscreen apps.
+        let before = Settings { game_stats: false, hide_in_fullscreen: true, ..Settings::default() };
         let mut s = Settings { game_stats: true, ..before.clone() };
         s.pair_game_stats(&before);
         assert!(s.game_stats && !s.hide_in_fullscreen);
@@ -733,7 +869,7 @@ mod tests {
         s.pair_game_stats(&before);
         assert!(!s.game_stats && s.hide_in_fullscreen);
         // Stay on top alone, and the readout off, change nothing.
-        let before = Settings { hide_in_fullscreen: false, ..Settings::default() };
+        let before = Settings { game_stats: false, hide_in_fullscreen: false, ..Settings::default() };
         let mut s = before.clone();
         s.pair_game_stats(&before);
         assert_eq!(s, before);

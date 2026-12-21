@@ -601,6 +601,17 @@ pub fn d3d_exclusive() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// Foreground application, including windowed games. Ignore our own island
+/// and tool windows; the fullscreen watcher remains authoritative for games
+/// behind a temporary island overlay.
+pub fn foreground_pid() -> Option<u32> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() { return None; }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
+    (pid != 0 && pid != std::process::id()).then_some(pid)
+}
+
 pub fn fullscreen_pid() -> Option<u32> {
     let w = current()?;
     if !w.fullscreen.get() {

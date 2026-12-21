@@ -187,10 +187,10 @@ pub fn settle() {
     LEFT.with(|l| l.set(None));
 }
 
-/// The resting pill is the picture: in the Diorama theme, whatever the
-/// idle look, unless it is Hidden.
+/// The fork uses its common Oyen clock for Clock. Status, Minimal and Eyes
+/// retain the Diorama artwork as selectable idle looks.
 pub fn shows(st: &AppState) -> bool {
-    st.settings.theme == Theme::Diorama && st.settings.idle_style != IdleStyle::Hidden
+    st.settings.theme == Theme::Diorama && matches!(st.settings.idle_style, IdleStyle::Status | IdleStyle::Minimal | IdleStyle::Eyes)
 }
 
 /// The theme shows its night: the glass ball rests on the tree, where the

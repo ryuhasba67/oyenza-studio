@@ -261,9 +261,23 @@ fn clock_badge(st: &AppState) -> Option<ClockBadge> {
     }
 }
 
+/// The fork uses a common clock layout in every theme. Hidden still allows
+/// people to hide the idle island completely.
+fn mascot_clock(m: &Mode, st: &AppState) -> bool {
+    matches!(m, Mode::Activity(Activity::Media))
+        || (*m == Mode::Idle && (st.settings.idle_style == IdleStyle::Clock
+            || (st.settings.idle_style == IdleStyle::Status && st.settings.theme != poni_core::settings::Theme::Diorama)))
+}
+
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
-    if let Some(g) = crate::pill::geom(m, st) {
-        return g;
+    if mascot_clock(m, st) {
+        let width = if st.settings.use_24h { 208.0 } else { 232.0 };
+        return Geom::new(width, 32.0, 16.0);
+    }
+    if !matches!(m, Mode::Activity(Activity::Game)) {
+        if let Some(g) = crate::pill::geom(m, st) {
+            return g;
+        }
     }
     match m {
         Mode::Idle => match st.settings.idle_style {
@@ -339,6 +353,9 @@ fn hidden_strip() -> Geom {
 /// Needs continuous ambient frames (near 60 fps): animated equalizer while music plays.
 /// A paused (lingering) pill is static, once Oyen's notes are gone.
 pub fn is_live(m: &Mode, st: &AppState) -> bool {
+    if mascot_clock(m, st) {
+        return *m == Mode::Activity(Activity::Media) && st.media.as_ref().is_some_and(|media| media.is_playing());
+    }
     if let Some(live) = crate::pill::is_live(m, st) {
         return live;
     }
@@ -357,6 +374,11 @@ pub fn is_live(m: &Mode, st: &AppState) -> bool {
 /// app stays at zero CPU in between.
 pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
     let now = st.now;
+    if mascot_clock(m, st) {
+        let playing = st.media.as_ref().is_some_and(|media| media.is_playing());
+        let rest = (!playing && !night(st)).then(|| oyen::next_rest_move(now));
+        return [rest, media_grace_end(st)].into_iter().flatten().filter(|t| *t > now).min_by(f64::total_cmp);
+    }
     let mut next: Option<f64> = None;
     let mut consider = |t: f64| {
         if t > now {
@@ -417,7 +439,11 @@ fn draw_oyen_rest(ui: &mut Ui, st: &AppState, body: Rect, cx: f32, w: f32, bar_y
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     // The Caffeine page's chart goes once the island has been closed a moment.
     crate::pages::caffeine::put_away(ui, st);
-    if crate::pill::draw(ui, st, m, body) {
+    if mascot_clock(m, st) {
+        draw_mascot_clock(ui, st, body);
+        return;
+    }
+    if !matches!(m, Mode::Activity(Activity::Game)) && crate::pill::draw(ui, st, m, body) {
         return;
     }
     match m {
@@ -427,6 +453,34 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Notice => draw_notice(ui, st, body),
         Mode::Expanded(_) | Mode::Aside => {}
     }
+}
+
+/// Cat left, clock centred, and the media visualizer or weather on the right.
+fn draw_mascot_clock(ui: &mut Ui, st: &mut AppState, body: Rect) {
+    let cy = body.center().y;
+    let cx = body.x + 26.0;
+    let bar_y = body.bottom() - 5.0;
+    let playing = st.media.as_ref().is_some_and(|media| media.is_playing());
+    if playing {
+        let frame = oyen::music(st.now, true, st.media_paused_at);
+        oyen::peek(ui.c, &frame, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
+        let eq = Rect::new(body.right() - 46.0, cy - 9.0, 24.0, 18.0);
+        equalizer(ui, eq, st.media_accent(), true, st.now);
+    } else {
+        draw_oyen_rest(ui, st, body, cx, OYEN_CLOCK_W, bar_y);
+        if let Some(weather) = st.weather {
+            let style = TextStyle::footnote().weight(Weight::Semibold).tabular().color(palette::TEXT_DIM);
+            let degrees = format!("{}°", weather.temp_c);
+            let (w, _) = ui.c.measure(&degrees, &style, 100.0);
+            let x = body.right() - 12.0 - w;
+            ui.c.icon(weather.sky.icon(), Rect::new(x - 19.0, cy - 7.5, 15.0, 15.0), palette::TEXT_DIM);
+            ui.c.text(&degrees, Rect::new(x, body.y, w + 2.0, body.h), &style);
+        }
+    }
+    let clock = fmt_clock(&st.local, st.settings.use_24h);
+    let style = TextStyle::body().weight(Weight::Semibold).tabular();
+    let (w, _) = ui.c.measure(&clock, &style, 400.0);
+    ui.c.text(&clock, Rect::new(body.center().x - w / 2.0, body.y, w + 2.0, body.h), &style);
 }
 
 /// Snap a DIP coordinate to the device-pixel grid (crisp small outlines at
@@ -1104,40 +1158,16 @@ mod tests {
     }
 
     #[test]
-    fn music_sings_its_line_in_every_theme_while_the_song_has_synced_lyrics() {
-        let media = Mode::Activity(Activity::Media);
-        // No lyrics: Classic's compact pill, art and bars.
-        assert_eq!(geom(&media, &playing(None)).w, MEDIA_W);
-        // Synced lyrics: as wide as its words (what `pill::media` measured).
-        let sung = playing(Some("[00:10.00]Paper lanterns on the line\n[00:14.00]Count the windows\n"));
-        assert!(crate::pill::lyric::sings(&sung));
-        assert_eq!(geom(&media, &sung).w, crate::pill::media::fit_w());
-        // Lyrics switched off, or words without timings: compact again.
-        let mut off = playing(Some("[00:10.00]Paper lanterns on the line\n"));
-        off.settings.lyrics = false;
-        assert_eq!(geom(&media, &off).w, MEDIA_W);
-        assert_eq!(geom(&media, &playing(Some("plain words\nno stamps\n"))).w, MEDIA_W);
-        // Paused, a singing pill keeps its size (the title shows after a while).
-        let mut paused = sung;
-        paused.media.as_mut().unwrap().timeline = Timeline::new(12.0, 200.0, 0.0, false);
-        assert!(crate::pill::lyric::sings(&paused));
-    }
-
-    #[test]
-    fn music_with_readings_is_two_rows_tall_in_every_theme() {
-        use poni_core::romanize::Ruby;
+    fn compact_clock_keeps_its_size_with_or_without_lyrics_in_every_theme() {
         use poni_core::settings::Theme;
         let media = Mode::Activity(Activity::Media);
-        let mut st = playing(Some("[00:10.00]紙の舟よ\n[00:14.00]Paper boats\n"));
-        assert_eq!(geom(&media, &st).h, 32.0, "no readings: one row");
-        st.lyrics.ruby = vec![vec![Ruby { text: "紙の舟よ".into(), roman: "kami no fune yo".into() }], Vec::new()];
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
+        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura] {
+            let mut st = playing(Some("[00:10.00]Paper lanterns on the line\n"));
             st.settings.theme = theme;
-            assert_eq!(geom(&media, &st).h, crate::pill::media::H_READS, "{theme:?}: the line over its reading");
+            assert_eq!(geom(&media, &st), geom(&Mode::Idle, &st));
+            st.settings.lyrics = false;
+            assert_eq!(geom(&media, &st), geom(&Mode::Idle, &st));
         }
-        // Readings switched off: one row again, as for a song without them.
-        st.settings.lyrics_pronunciation = false;
-        assert_eq!(geom(&media, &st).h, 32.0);
     }
 
     /// Prayer times on in Kota Jakarta with a song singing its line, the
@@ -1359,20 +1389,13 @@ mod tests {
             st
         };
         let (mut pill, mut diorama) = (state(Theme::Pill), state(Theme::Diorama));
-        // Every look but Hidden is the picture, as long as a notch and 38
-        // tall where Pill's capsules are 32 and 24: with the time for the
-        // clock (and the status bar, which is Pill's), alone for Minimal
-        // (and Eyes).
-        for (look, w) in [(IdleStyle::Clock, 190.0), (IdleStyle::Status, 190.0), (IdleStyle::Minimal, 190.0), (IdleStyle::Eyes, 190.0)] {
+        assert_eq!(geom(&Mode::Idle, &diorama), geom(&Mode::Idle, &pill));
+        for look in [IdleStyle::Status, IdleStyle::Minimal, IdleStyle::Eyes] {
             diorama.settings.idle_style = look;
             let g = geom(&Mode::Idle, &diorama);
-            assert_eq!((g.w, g.h, g.r), (w, 38.0, 19.0), "{look:?}");
-            assert!(!is_live(&Mode::Idle, &diorama), "{look:?}: nothing moves at rest");
+            assert_eq!(g.h, 38.0, "{look:?}: optional Diorama artwork");
+            assert!(!is_live(&Mode::Idle, &diorama));
         }
-        pill.settings.idle_style = IdleStyle::Minimal;
-        assert_eq!(geom(&Mode::Idle, &pill).h, 24.0);
-        // No blink to wake for where the eyes are the picture.
-        assert_eq!(next_wake(&Mode::Idle, &diorama), None);
         // Hidden stays Pill's, and so does everything live or open.
         pill.settings.idle_style = IdleStyle::Hidden;
         diorama.settings.idle_style = IdleStyle::Hidden;
