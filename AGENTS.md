@@ -2,6 +2,16 @@
 
 Codex, Claude Code, Kimi or any other agent working in this repo: read this before you change the app, cut a release or change the website.
 
+## Personal fork workflow
+
+Use `latest` as the long-lived integration branch for `ryuhasba67/oyenza-studio` on `origin`. Reserve `main` for syncing with the original repository. Leave `main`, `store-fork` and `upstream` untouched during personal updates unless the maintainer explicitly requests otherwise.
+
+1. Check the working tree and remotes. Fetch `origin` when available, switch to `latest` and fast-forward it from `origin/latest` if that branch exists. Preserve unpublished local commits. If the branches diverge, inspect both histories and reconcile them without resetting or force-pushing.
+2. Start each change on a short-lived branch from `latest`, for example `git switch -c fix/window-picker latest`. Edit, test and commit there. Use `latest` as the base for any pull request.
+3. When the update is ready, merge the tested branch back into `latest`. For an app update, increment the fork's Windows build number once per integrated version. For example, R26 (`0.2.33.26`) becomes R27 (`0.2.33.27`). Read the current version from `FORK-PROGRESS.md` and the latest build before choosing the next number. Documentation-only changes keep the existing version.
+4. For each new build, keep the version consistent across the MSIX manifest, Setup metadata, installer checks, package names and `FORK-PROGRESS.md`. Verify the Setup and Portable packages contain the same executable. Commit them and `SHA256SUMS.txt` under `builds/R<number>/` on `latest`. Keep signing keys, credentials and temporary build files out of Git.
+5. When asked to push, push `latest` to `origin/latest` and verify the remote commit. Report any unpublished work clearly. The upstream website, release tag and publishing steps below apply only when explicitly cutting an upstream-style release.
+
 ## Icons and tooltips
 
 Prefer a familiar icon wherever it can convey an action or control clearly. Show a short tooltip naming the action on hover, including for icon-only buttons. Keep the whole hit area clickable and use explicit wording for confirmations.
@@ -50,7 +60,7 @@ Put the website change in the release PR, or merge it to main just before you pu
 
 ## Cutting a release
 
-Merges, tags and releases happen only when the maintainer says so.
+The personal fork follows the integration workflow above. Upstream merges, tags and published releases happen only when the maintainer requests them.
 
 The version lives in several files: copy the last "Release x.y.z" commit (`git log --grep '^Release '`). `Cargo.lock` holds it once for each of the workspace's crates (poni, poni-core, studio-usage and studio-diorama), and CI's `cargo fetch --locked` fails if one is left behind. Add `docs/release-notes/vX.md`, which becomes the release text, and the website change above. Then push an annotated tag `vX`. The `ci` workflow builds, tests and publishes the release from the tag. The `mac` workflow builds the Mac app from the same tag and, once the release is up, adds `Oyenza-Studio-X-mac.dmg` and `Oyenza-Studio-Mac.dmg` (the name the Mac download buttons use) to it.
 
