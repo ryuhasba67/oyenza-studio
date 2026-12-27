@@ -82,6 +82,33 @@ struct Item {
 
 
 impl Item {
+    fn tray(icon: &crate::dock_tray::host::Icon, old: &[Item]) -> Self {
+        let previous = old.iter().find(|item| item.tray.as_ref().is_some_and(|t| t.id == icon.id));
+        let last_image = previous.and_then(|item| item.icon.clone());
+        let last_handle = previous.and_then(|item| item.tray.as_ref()?.icon.as_ref()).map(|i| i.handle());
+        let handle = icon.icon.as_ref().map(|i| i.handle());
+        let image = handle.filter(|h| Some(*h) != last_handle || last_image.is_none())
+            .and_then(image_from_icon)
+            .or(last_image)
+            .or_else(|| (!icon.exe.is_empty()).then(|| app_icon(&icon.exe)).flatten());
+        Self {
+            button: Button::Tray,
+            name: if icon.tip.is_empty() {
+                name_of(&icon.exe)
+            } else {
+                icon.tip.clone()
+            },
+            path: String::new(),
+            exe: icon.exe.clone(),
+            app_id: String::new(),
+            icon: image,
+            motion: Motion::default(),
+            windows: Vec::new(),
+            pinned: false,
+            tray: Some(icon.clone()),
+        }
+    }
+
     fn width(&self, side: f32) -> f32 {
         if self.support() && self.button != Button::Trash { side.min(30.0) } else { side }
     }
@@ -141,6 +168,7 @@ pub enum Action {
     Pins(Vec<String>),
     TrayOrder(Vec<String>, Vec<String>),
     CheckTray,
+    ToggleTray,
     LoadStart,
     RestoreStartPins,
     WindowsMenu(dock_context::Request),
@@ -201,7 +229,9 @@ pub struct DockWindow {
     tray_shown: Vec<crate::dock_tray::host::Icon>,
     tray_more: Vec<crate::dock_tray::host::Icon>,
     tray_expanded: bool,
-    tray_reveal: poni_core::spring::Spring,
+    tray_reveal: Slide,
+    tray_cache: Vec<Item>,
+    pub tray_update_pending: bool,
     tray_available: bool,
     bin_full: Option<bool>,
     bin_icon: Option<Image>,
@@ -713,7 +743,9 @@ impl DockWindow {
             tray_shown: Vec::new(),
             tray_more: Vec::new(),
             tray_expanded: false,
-            tray_reveal: poni_core::spring::Spring::new(0.0, 900.0, 60.0),
+            tray_reveal: Slide::default(),
+            tray_cache: Vec::new(),
+            tray_update_pending: false,
             tray_available: false,
             bin_full: None,
             bin_icon: None,
@@ -819,7 +851,7 @@ impl DockWindow {
 
     pub fn pointer_left(&mut self) {
         if self.pressed.is_some() || self.menu.is_some() { return; }
-        if self.tray_expanded { self.tray_reveal.set_target(0.0); }
+        self.tray_reveal.set_target(0.0);
         if self.auto_hide && !self.tucked {
             self.slide_to(true);
         }
@@ -838,6 +870,7 @@ impl DockWindow {
         // those arrays, even if the close animation finishes before mouse-up.
         if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); }
         self.tray_expanded = self.tray_reveal.target > 0.0 || !self.tray_reveal.is_settled();
+        if self.tray_expanded { self.tray_cache.clear(); }
         let hovered = self.hover.and_then(|i| self.items.get(i))
             .map(|item| (item.button, item.path.clone(), item.tray.as_ref().map(|t| t.id), item.windows.clone()));
         let animate = self.initialized && !self.tucked && !self.hidden;
@@ -967,30 +1000,7 @@ impl DockWindow {
             .iter()
             .chain(if self.tray_expanded { self.tray_more.iter() } else { [].iter() })
         {
-            let previous = old.iter().find(|item| item.tray.as_ref().is_some_and(|t| t.id == icon.id));
-            let last_image = previous.and_then(|item| item.icon.clone());
-            let last_handle = previous.and_then(|item| item.tray.as_ref()?.icon.as_ref()).map(|i| i.handle());
-            let handle = icon.icon.as_ref().map(|i| i.handle());
-            let image = handle.filter(|h| Some(*h) != last_handle || last_image.is_none())
-                .and_then(image_from_icon)
-                .or(last_image)
-                .or_else(|| (!icon.exe.is_empty()).then(|| app_icon(&icon.exe)).flatten());
-            items.push(Item {
-                button: Button::Tray,
-                name: if icon.tip.is_empty() {
-                    name_of(&icon.exe)
-                } else {
-                    icon.tip.clone()
-                },
-                path: String::new(),
-                exe: icon.exe.clone(),
-                app_id: String::new(),
-                icon: image,
-                motion: Motion::default(),
-                windows: Vec::new(),
-                pinned: false,
-                tray: Some(icon.clone()),
-            });
+            items.push(Item::tray(icon, &old));
         }
         let insert_at = tray_start + self.tray_shown.len();
         items.insert(insert_at, Item::button(Button::Desktop, "Show desktop"));
@@ -1291,7 +1301,8 @@ impl DockWindow {
 
     pub fn item_at(&self, x: i32, y: i32) -> Option<usize> {
         let p = poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale());
-        (0..self.items.len()).find(|&i| !self.items[i].motion.closing && self.tile(i).contains(p))
+        let count = if self.tray_open() { self.items.len() } else { self.bar_count() };
+        (0..count).find(|&i| !self.items[i].motion.closing && self.tile(i).contains(p))
     }
 
     fn start_index(&self) -> Option<usize> {
@@ -1302,6 +1313,10 @@ impl DockWindow {
         self.item_at(x,y).is_some_and(|i| self.items[i].button == Button::Start)
     }
 
+    pub fn pressing_overflow(&self) -> bool {
+        self.pressed.is_some_and(|i| self.items[i].button == Button::TrayOverflow)
+    }
+
     pub fn begin_press(&mut self, x: i32, y: i32) {
         self.pressed = self.item_at(x, y);
         if self.pressed != self.hover || !self.pressed.is_some_and(|i| self.items[i].windows.len() > 1) {
@@ -1310,7 +1325,9 @@ impl DockWindow {
         unsafe { let _ = KillTimer(self.hwnd, 2); }
         self.press_origin = (x, y);
         self.drag_target = None;
-        if self.pressed.is_some() { self.paint(); }
+        // The chevron has a fixed size. Draw it once with the new direction
+        // on the presentation clock instead of repainting twice per click.
+        if self.pressed.is_some() && !self.pressing_overflow() { self.paint(); }
     }
 
     pub fn drag(&mut self, x: i32, y: i32) {
@@ -1349,6 +1366,9 @@ impl DockWindow {
         self.drag(x, y);
         let Some(from) = self.pressed.take() else { return Action::None };
         let target = self.drag_target.take();
+        if self.items[from].button == Button::TrayOverflow && self.item_at(x,y) == Some(from) {
+            return self.open(from);
+        }
         if target.is_none() && self.items[from].button == Button::Desktop && self.item_at(x,y) == Some(from) {
             let action = self.open(from);
             self.paint();
@@ -1445,11 +1465,56 @@ impl DockWindow {
     }
 
     pub fn moving(&self) -> bool {
-        !self.tray_reveal.is_settled() || self.cat.wiggle > 0.0 || !self.rim_x.is_settled() || !self.rim_height.is_settled() || !self.slide.is_settled() || self.items.iter().any(|i| i.motion.moving() || (i.motion.closing && self.pressed.is_none()))
+        (!self.tray_reveal.is_settled() && (self.tray_expanded || self.pressed.is_none()))
+            || self.cat.wiggle > 0.0 || !self.rim_x.is_settled() || !self.rim_height.is_settled() || !self.slide.is_settled() || self.items.iter().any(|i| i.motion.moving() || (i.motion.closing && self.pressed.is_none()))
     }
 
     pub fn animate_hover(&mut self, watched: bool) -> bool {
         self.animate_at(watched, crate::clock::mono(), 1.0 / 60.0)
+    }
+
+    pub fn tray_expanded(&self) -> bool { self.tray_expanded }
+
+    fn tray_open(&self) -> bool {
+        self.tray_reveal.target > 0.0
+    }
+
+    // The arrow follows the requested state, even while the grid is fading out.
+    fn tray_arrow_tip(&self) -> (f32, f32) {
+        let d = if self.tray_open() { 3.0 } else { -3.0 };
+        match self.edge {
+            DockEdge::Left => (-d, 0.0),
+            DockEdge::Right => (d, 0.0),
+            DockEdge::Top => (0.0, -d),
+            _ => (0.0, d),
+        }
+    }
+
+    // The grid is always the tail of the item list. A toggle doesn't need
+    // to enumerate windows, resolve shortcuts, or rebuild the task buttons.
+    fn set_tray_layout(&mut self, expanded: bool) {
+        debug_assert!(self.pressed.is_none() && expanded != self.tray_expanded);
+        if expanded {
+            if self.tray_cache.is_empty() {
+                self.items.extend(self.tray_more.iter().map(|icon| Item::tray(icon, &[])));
+            } else {
+                self.items.append(&mut self.tray_cache);
+            }
+        } else {
+            let bar = self.bar_count();
+            self.hover = self.hover.filter(|&i| i < bar);
+            self.tray_cache.extend(self.items.drain(bar..));
+            for item in &mut self.tray_cache { item.motion = Motion::default(); }
+        }
+        self.tray_expanded = expanded;
+        self.layout();
+        if self.tracking && !self.tucked && self.menu.is_none() {
+            let mut p = POINT::default();
+            if unsafe { GetCursorPos(&mut p) }.is_ok() {
+                let (x, y) = (p.x - self.at.0, p.y - self.at.1);
+                self.aim(x, y, self.item_at(x, y));
+            }
+        }
     }
 
     fn tray_close_ready(&self) -> bool {
@@ -1457,7 +1522,13 @@ impl DockWindow {
     }
 
     pub fn animate_at(&mut self, watched: bool, now: f64, period: f64) -> bool {
-        if self.tray_close_ready() { self.refresh(); }
+        // Multiple releases between frames produce just one destination.
+        if self.tray_open() && !self.tray_expanded && self.pressed.is_none() {
+            self.set_tray_layout(true);
+        } else if self.tray_close_ready() {
+            self.set_tray_layout(false);
+            self.paint();
+        }
         if !self.moving() { self.last_tick = None; return false; }
         let speed = match self.options.speed {
             DockSpeed::Slow => 0.76,
@@ -1486,7 +1557,11 @@ impl DockWindow {
             (hi > lo).then_some((lo,hi))
         } else { None };
         let animate = watched && !self.hidden;
-        for spring in [&mut self.rim_x, &mut self.rim_height, &mut self.tray_reveal] {
+        if self.tray_expanded {
+            if animate { self.tray_reveal.step_tray(dt); }
+            else { self.tray_reveal.snap(self.tray_reveal.target); }
+        }
+        for spring in [&mut self.rim_x, &mut self.rim_height] {
             if animate { spring.step(dt); } else { spring.snap(spring.target); }
         }
         if self.cat.wiggle > 0.0 {
@@ -1512,8 +1587,7 @@ impl DockWindow {
             self.arrange();
         }
         if self.tray_close_ready() {
-            self.refresh();
-            return self.moving();
+            self.set_tray_layout(false);
         }
         self.render(false, if remove || rearrange { None } else { span });
         let again = self.moving();
@@ -1754,7 +1828,9 @@ impl DockWindow {
     }
 
     pub fn update_tray(&mut self, icons: &[crate::dock_tray::host::Icon]) {
-        if self.pressed.is_some() { return; }
+        self.tray_update_pending = self.pressed.is_some();
+        if self.tray_update_pending { return; }
+        self.tray_cache.clear();
         self.tray_available = self.tray_enabled();
         if self.tray_available {
             let (shown, more): (Vec<_>, Vec<_>) = icons.iter()
@@ -1811,7 +1887,7 @@ impl DockWindow {
             Button::TrayOverflow => {
                 if !self.tray_more.is_empty() {
                     self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
-                    if !self.tray_expanded { self.refresh(); }
+                    return Action::ToggleTray;
                 }
                 return Action::CheckTray;
             }
@@ -1970,10 +2046,8 @@ impl DockWindow {
         self.preview = None;
         self.hover = None;
         self.reset_lens();
-        if self.tray_expanded {
-            self.tray_reveal.snap(0.0);
-            self.refresh();
-        }
+        self.tray_reveal.snap(0.0);
+        if self.tray_close_ready() { self.set_tray_layout(false); }
         self.slide.snap(0.0);
         unsafe { let _ = KillTimer(self.hwnd, 2); }
         self.paint();
@@ -2141,6 +2215,7 @@ impl DockWindow {
             else { RECT { left: a, right: b.min(w), ..full } }
         } else { full };
         let panel = self.tray_expanded.then(|| self.panel());
+        let (tip_x, tip_y) = self.tray_arrow_tip();
         let bar_count = self.bar_count();
         if let Ok(mut c) = self.gfx.begin(dirty) {
             if dirty != full { c.clip(Rect::new(dirty.left as f32/s, dirty.top as f32/s, (dirty.right-dirty.left) as f32/s, (dirty.bottom-dirty.top) as f32/s)); }
@@ -2325,9 +2400,9 @@ impl DockWindow {
                 if item.button == Button::TrayOverflow {
                     use poni_core::geom::Point;
                     let p = r.center();
-                    let dy = if self.tray_expanded { -3.0 } else { 3.0 };
-                    for dx in [-5.0, 5.0] {
-                        c.line(Point::new(p.x + dx, p.y + dy), Point::new(p.x, p.y - dy), Color::white(0.9), 1.8);
+                    for side in [-5.0, 5.0] {
+                        let (x, y) = if vertical { (-tip_x, side) } else { (side, -tip_y) };
+                        c.line(Point::new(p.x + x, p.y + y), Point::new(p.x + tip_x, p.y + tip_y), Color::white(0.9), 1.8);
                     }
                 } else if item.button == Button::Start && self.options.start_cat {
                     self.cat.draw(&mut c, t, self.accent, self.season);

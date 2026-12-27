@@ -271,22 +271,75 @@ fn hidden_items_rapid_toggle_during_close() {
         xy
     };
     let click = |d: &mut DockWindow| {
+        let tip = d.tray_arrow_tip();
         let (x, y) = press(d);
-        assert!(matches!(d.finish_press(x, y), Action::CheckTray));
+        assert!(d.pressing_overflow());
+        assert!(matches!(d.finish_press(x, y), Action::ToggleTray));
+        assert_eq!(d.tray_arrow_tip(), (-tip.0, -tip.1));
     };
     click(&mut d);
     d.animate_hover(false);
+    // A second click during the fade must reverse on the very next frame.
+    let mut tick = crate::clock::mono();
+    for hz in [60, 144, 240] {
+        let dt = 1.0 / hz as f64;
+        for n in 0..16 {
+            let prev = d.tray_reveal.value;
+            click(&mut d);
+            tick += dt;
+            d.animate_at(true, tick, dt);
+            let next = d.tray_reveal.value;
+            if n % 2 == 0 {
+                assert!(next < prev, "closing at {hz} Hz: {prev} -> {next}");
+            } else {
+                assert!(next > prev, "opening at {hz} Hz: {prev} -> {next}");
+            }
+        }
+        // Nothing may play back after the last release.
+        for _ in 0..hz / 4 {
+            let prev = d.tray_reveal.value;
+            tick += dt;
+            d.animate_at(true, tick, dt);
+            assert!(d.tray_reveal.value >= prev);
+        }
+        assert_eq!(d.tray_reveal.value, 100.0);
+        // An odd burst should finish closed, without reopening on idle frames.
+        for _ in 0..19 { click(&mut d); }
+        for frame in 1..=hz / 3 {
+            let prev = d.tray_reveal.value;
+            tick += dt;
+            d.animate_at(true, tick, dt);
+            assert!(d.tray_reveal.value <= prev);
+            if frame as f64 * dt >= 0.120 {
+                assert_eq!(d.tray_reveal.value, 0.0);
+                assert!(!d.tray_expanded);
+            }
+        }
+        assert_eq!(d.tray_cache.len(), tray.len());
+        assert!(d.tray_rects().is_empty());
+        click(&mut d);
+        d.animate_hover(false);
+        assert_eq!(d.tray_rects().len(), tray.len());
+        assert!(d.tray_cache.is_empty());
+    }
     for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Top, DockEdge::Right] {
         d.edge = edge;
         d.layout();
+        let open_tip = match edge {
+            DockEdge::Left => (-3.0, 0.0), DockEdge::Right => (3.0, 0.0),
+            DockEdge::Top => (0.0, -3.0), _ => (0.0, 3.0),
+        };
+        assert_eq!(d.tray_arrow_tip(), open_tip);
         click(&mut d);
+        let cell = d.tile(bar).center();
+        assert_eq!(d.item_at(cell.x as i32, cell.y as i32), None);
         let (x, y) = press(&mut d);
         // The last frame of the close runs between mouse down and mouse up.
         d.animate_hover(false);
         d.paint();
         assert_eq!(d.bar_count(), bar);
         assert_eq!(d.positions.len(), bar);
-        assert!(matches!(d.finish_press(x, y), Action::CheckTray));
+        assert!(matches!(d.finish_press(x, y), Action::ToggleTray));
         d.animate_hover(false);
         assert_eq!(d.tray_reveal.value, 100.0);
         assert_eq!(d.items.len(), bar + tray.len());
@@ -316,14 +369,22 @@ fn hidden_items_rapid_toggle_during_close() {
     assert_eq!(d.items.len(), bar);
     // Two clicks before the next frame and a tray that empties on reopen.
     click(&mut d);
+    assert!(!d.tray_expanded);
     click(&mut d);
     d.animate_hover(false);
     assert_eq!(d.items.len(), bar);
-    click(&mut d);
+    let (x, y) = press(&mut d);
     d.update_tray(&[]);
+    assert!(d.tray_update_pending);
+    assert!(matches!(d.finish_press(x, y), Action::ToggleTray));
+    d.update_tray(&[]);
+    assert!(!d.tray_update_pending);
+    assert!(d.tray_cache.is_empty());
     assert!(!d.tray_expanded);
     assert_eq!(d.tray_reveal.target, 0.0);
     assert_eq!(d.items.len(), d.positions.len());
+    let (x, y) = press(&mut d);
+    assert!(matches!(d.finish_press(x, y), Action::CheckTray));
 }
 
 #[test]

@@ -1157,9 +1157,12 @@ impl App {
                 let watched = !self.locked && !self.display_off && !self.st.power.saver;
                 let mut again = self.switcher.as_mut().is_some_and(|p| p.advance_switch(tick.period as f32, watched));
                 let mut music = false;
+                let mut tray_layout_changed = false;
                 for dock in &mut self.dock_windows {
                     if watched { music |= dock.music_tick(tick.vblank); }
+                    let expanded = dock.tray_expanded();
                     again |= dock.animate_at(watched, tick.vblank, tick.period);
+                    tray_layout_changed |= expanded != dock.tray_expanded();
                     if let Some(menu) = &mut dock.menu {
                         again |= menu.advance(watched, tick.vblank, tick.period);
                         if menu.closed() {
@@ -1169,6 +1172,11 @@ impl App {
                             dock.update_policy(self.locked || self.display_off, dock.monitor().handle == self.monitor.handle && self.fullscreen_on);
                             unsafe { SetTimer(dock.hwnd, 3, 250, None); }
                         }
+                    }
+                }
+                if tray_layout_changed {
+                    if let Some(tray) = &self.dock_tray {
+                        tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
                     }
                 }
                 if again {
@@ -2019,9 +2027,15 @@ impl App {
                 let (x, y) = xy(lp);
                 // The callback can synchronously replace the tray image (input methods).
                 // Be first before posting the click, not after processing its reply.
-                if let Some(tray) = &self.dock_tray { tray.ensure_first(); }
+                if !d.pressing_overflow() {
+                    if let Some(tray) = &self.dock_tray { tray.ensure_first(); }
+                }
                 let result = d.finish_press(x, y);
-                self.dock_tray_dirty = self.dock_tray.is_some();
+                // The arrow has no shell callback. Replay a real icon update
+                // deferred by capture, but don't request one on every toggle.
+                if !matches!(result, dock_host::Action::ToggleTray) || d.tray_update_pending {
+                    self.dock_tray_dirty = self.dock_tray.is_some();
+                }
                 self.dock_policy_dirty = true;
                 unsafe { let _ = ReleaseCapture(); }
                 unsafe { SetTimer(hwnd, 3, 350, None); }
@@ -2060,6 +2074,10 @@ impl App {
             dock_host::Action::EmptyBin => dock_host::dock_bin::empty(SendHwnd::new(self.helper)),
             dock_host::Action::LoadStart => {
                 dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options.removed_recommendations);
+                self.request_dock_frame();
+            }
+            dock_host::Action::ToggleTray => {
+                if self.dock_tray_dirty { self.request_frame(); }
                 self.request_dock_frame();
             }
             dock_host::Action::CheckTray => {

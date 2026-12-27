@@ -164,6 +164,18 @@ pub(super) struct Slide {
 }
 
 impl Slide {
+    // A tray click replaces the previous destination. Ease out from the
+    // displayed opacity without carrying velocity across a reversal.
+    pub fn step_tray(&mut self, dt: f32) {
+        if self.is_settled() { return; }
+        self.elapsed += dt;
+        let distance = (self.target - self.from).abs() * 0.01;
+        let duration = 0.110 * distance.sqrt();
+        if self.elapsed >= duration { self.snap(self.target); return; }
+        let remaining = 1.0 - self.elapsed / duration;
+        self.value = self.target + (self.from - self.target) * remaining * remaining;
+    }
+
     pub fn is_settled(&self) -> bool { self.value == self.target }
     pub fn snap(&mut self, target: f32) { self.value = target; self.target = target; }
     pub fn set_target(&mut self, target: f32) {
