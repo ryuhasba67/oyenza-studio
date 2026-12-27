@@ -239,6 +239,94 @@ fn start_and_win_x_anchors() {
 }
 
 #[test]
+#[ignore = "requires a Windows desktop, exercises the hidden tray on a hidden dock"]
+fn hidden_items_rapid_toggle_during_close() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+    register(proc).unwrap();
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    monitor.dpi = 96;
+    let opts = DockOptions {
+        edge: DockEdge::Bottom, tray: DockTray::All, glass_blur: false,
+        reserve_space: false, pins: Some(vec![]), ..Default::default()
+    };
+    let mut d = DockWindow::new(monitor, false, &opts).unwrap();
+    d.apply_visibility(false, true, false, false);
+    let tray: Vec<_> = (1..=9).map(|uid| host::Icon {
+        id: TrayId::Window(7, uid), hwnd: 7, uid, callback: 0, icon: None,
+        tip: "Test".into(), hidden: false, version: 0, exe: format!("Test{uid}.exe"),
+    }).collect();
+    d.update_tray(&tray);
+    d.animate_hover(false);
+    let arrow = d.items.iter().position(|it| it.button == Button::TrayOverflow).unwrap();
+    let bar = d.items.len();
+    let press = |d: &mut DockWindow| {
+        let p = d.tile(arrow).center();
+        let xy = (p.x as i32, p.y as i32);
+        d.begin_press(xy.0, xy.1);
+        assert_eq!(d.pressed, Some(arrow));
+        xy
+    };
+    let click = |d: &mut DockWindow| {
+        let (x, y) = press(d);
+        assert!(matches!(d.finish_press(x, y), Action::CheckTray));
+    };
+    click(&mut d);
+    d.animate_hover(false);
+    for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Top, DockEdge::Right] {
+        d.edge = edge;
+        d.layout();
+        click(&mut d);
+        let (x, y) = press(&mut d);
+        // The last frame of the close runs between mouse down and mouse up.
+        d.animate_hover(false);
+        d.paint();
+        assert_eq!(d.bar_count(), bar);
+        assert_eq!(d.positions.len(), bar);
+        assert!(matches!(d.finish_press(x, y), Action::CheckTray));
+        d.animate_hover(false);
+        assert_eq!(d.tray_reveal.value, 100.0);
+        assert_eq!(d.items.len(), bar + tray.len());
+
+        // Reverse direction repeatedly without waiting for a full animation.
+        let dt = if d.vertical() { 1.0 / 144.0 } else { 1.0 / 60.0 };
+        let mut now = crate::clock::mono();
+        for _ in 0..20 {
+            click(&mut d);
+            now += dt;
+            d.animate_at(true, now, dt);
+            assert_eq!(d.bar_count(), d.positions.len());
+        }
+        d.animate_hover(false);
+        assert_eq!(d.tray_reveal.value, 100.0);
+    }
+    click(&mut d);
+    press(&mut d);
+    let start = crate::clock::mono() + 1.0;
+    for frame in 0..60 {
+        if !d.animate_at(true, start + frame as f64 / 60.0, 1.0 / 60.0) { break; }
+    }
+    assert!(d.tray_reveal.is_settled());
+    d.cancel_press();
+    d.animate_hover(false);
+    assert!(!d.tray_expanded);
+    assert_eq!(d.items.len(), bar);
+    // Two clicks before the next frame and a tray that empties on reopen.
+    click(&mut d);
+    click(&mut d);
+    d.animate_hover(false);
+    assert_eq!(d.items.len(), bar);
+    click(&mut d);
+    d.update_tray(&[]);
+    assert!(!d.tray_expanded);
+    assert_eq!(d.tray_reveal.target, 0.0);
+    assert_eq!(d.items.len(), d.positions.len());
+}
+
+#[test]
 #[ignore = "requires a Windows desktop, renders into hidden layered windows"]
 fn dock_interaction_and_rendering() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};

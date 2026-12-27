@@ -834,6 +834,10 @@ impl DockWindow {
 
     pub fn refresh(&mut self) {
         if self.pressed.is_some() { return; }
+        // This flag describes the layout in items/positions. A press freezes
+        // those arrays, even if the close animation finishes before mouse-up.
+        if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); }
+        self.tray_expanded = self.tray_reveal.target > 0.0 || !self.tray_reveal.is_settled();
         let hovered = self.hover.and_then(|i| self.items.get(i))
             .map(|item| (item.button, item.path.clone(), item.tray.as_ref().map(|t| t.id), item.windows.clone()));
         let animate = self.initialized && !self.tucked && !self.hidden;
@@ -1448,11 +1452,12 @@ impl DockWindow {
         self.animate_at(watched, crate::clock::mono(), 1.0 / 60.0)
     }
 
+    fn tray_close_ready(&self) -> bool {
+        self.tray_expanded && self.pressed.is_none() && self.tray_reveal.target == 0.0 && self.tray_reveal.is_settled()
+    }
+
     pub fn animate_at(&mut self, watched: bool, now: f64, period: f64) -> bool {
-        if self.tray_expanded && self.tray_reveal.target == 0.0 && self.tray_reveal.is_settled() {
-            self.tray_expanded = false;
-            self.refresh();
-        }
+        if self.tray_close_ready() { self.refresh(); }
         if !self.moving() { self.last_tick = None; return false; }
         let speed = match self.options.speed {
             DockSpeed::Slow => 0.76,
@@ -1506,8 +1511,7 @@ impl DockWindow {
         } else if rearrange {
             self.arrange();
         }
-        if self.tray_expanded && self.tray_reveal.target == 0.0 && self.tray_reveal.is_settled() {
-            self.tray_expanded = false;
+        if self.tray_close_ready() {
             self.refresh();
             return self.moving();
         }
@@ -1759,7 +1763,6 @@ impl DockWindow {
                 .partition(|icon| self.options.tray_pins.contains(&crate::dock_tray::order_key(icon)));
             self.tray_shown = crate::dock_tray::in_order(shown, &self.options.tray_order);
             self.tray_more = crate::dock_tray::in_order(more, &self.options.tray_order);
-            if self.tray_more.is_empty() { self.tray_expanded = false; }
         } else {
             self.tray_shown.clear();
             self.tray_more.clear();
@@ -1807,16 +1810,10 @@ impl DockWindow {
             Button::Tray => self.tray_click(i, crate::dock_tray::click::TrayClick::Left),
             Button::TrayOverflow => {
                 if !self.tray_more.is_empty() {
-                    if !self.tray_expanded {
-                        self.tray_expanded = true;
-                        self.tray_reveal.snap(0.0);
-                        self.tray_reveal.set_target(100.0);
-                        self.refresh();
-                    } else {
-                        self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
-                    }
+                    self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
+                    if !self.tray_expanded { self.refresh(); }
                 }
-                if self.tray_expanded || self.tray_more.is_empty() { return Action::CheckTray; }
+                return Action::CheckTray;
             }
             Button::Search => return Action::Search,
             Button::Volume | Button::Network | Button::Quick => return Action::Control,
@@ -1974,7 +1971,7 @@ impl DockWindow {
         self.hover = None;
         self.reset_lens();
         if self.tray_expanded {
-            self.tray_expanded = false;
+            self.tray_reveal.snap(0.0);
             self.refresh();
         }
         self.slide.snap(0.0);
