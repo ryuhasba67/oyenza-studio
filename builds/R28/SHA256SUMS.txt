@@ -1,0 +1,2 @@
+639904563df7fcbbde9c3ae92625b5829b0019e6d8dbc76fab377312246c8474  Oyenza-Studio-R28-Setup.exe
+f40287a3e61ee17fb5eb0266d7568480b83d98389a983f7dc321e1d14da41ae0  Oyenza-Studio-R28-Portable.zip

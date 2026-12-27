@@ -1,5 +1,13 @@
 # Tiến độ fork Oyenza Studio
 
+## Round 28 · 27/12/2026 · Phản hồi của Hidden items
+
+- Mũi tên đổi hướng theo lần nhả chuột hợp lệ cuối cùng, kể cả khi khay còn đang thu lại. Hướng mũi tên theo cạnh đặt taskbar. Các lần bấm giữa hai khung hình chỉ tạo một đích đến. Hoạt ảnh đổi chiều từ độ hiển thị hiện tại và mất tối đa 110 ms ở tốc độ Normal theo đồng hồ hoạt ảnh.
+- Khi đã có icon, bấm mũi tên chỉ thay đổi lưới Hidden items. Dock dùng lại icon đến khi nhận cập nhật khay, không quét lại danh sách cửa sổ hay yêu cầu tìm icon thiếu sau mỗi lần bấm. Cập nhật đến lúc đang giữ chuột được xử lý sau khi nhả. Không thêm luồng hoặc bộ hẹn giờ.
+- Tái hiện trên R27 ở 60 Hz khi vừa bấm mở lại nhưng độ hiển thị vẫn giảm từ 88,11% xuống 81,51%. Bài `hidden_items_rapid_toggle_during_close` mở rộng đạt 10/10 lượt với cửa sổ ẩn trên Windows. Đã thử bốn cạnh, mô phỏng 60/144/240 Hz, 19 lần bấm giữa hai khung hình, kiểm tra không đảo chiều sau khi nhả và khay trống trong lúc nhấn. Xem `target/r28-before.log`, `target/r28-final.log` và `target/r28-tray-*.log`.
+
+- Bản Windows x64 0.2.33.28 lưu tại `builds/R28/` kèm `SHA256SUMS.txt`. Setup 3.587.330 byte (tăng 250 byte so với R27), Portable 3.341.472 byte (tăng 664 byte). Đã kiểm tra phiên bản, chữ ký MSIX tự ký và SHA-256 của `poni.exe` trong hai gói trùng nhau. Chưa cài đè, đo RAM nghỉ hay thử bằng chuột thật trên desktop chính.
+
 ## Round 27 · 27/12/2026 · Sửa lỗi đóng mở Hidden items
 
 - Khi người dùng giữ chuột để bấm tiếp, hoạt ảnh đóng có thể kết thúc trước khi nhả chuột. Trước đây taskbar đánh dấu khay đã đóng trong khi danh sách icon và vị trí vẫn thuộc khay mở, gây truy cập vượt mảng. Giờ trạng thái khay chỉ đổi cùng lúc với bố cục. Không thêm bộ hẹn giờ hoặc luồng nền.
