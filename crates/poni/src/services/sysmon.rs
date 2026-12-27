@@ -137,7 +137,7 @@ enum Msg {
     /// Keep the history while the page is closed.
     Background(bool),
     /// A game is in front under Show over games: readings for the island.
-    Game(bool),
+    Game(bool, bool),
     /// Nobody at the PC, or battery saver: see [`reads`].
     Rest(Rest),
     Quit,
@@ -158,8 +158,8 @@ impl SysMon {
         let _ = self.tx.send(Msg::Background(on));
     }
 
-    pub fn game(&self, on: bool) {
-        let _ = self.tx.send(Msg::Game(on));
+    pub fn game(&self, on: bool, temperature: bool) {
+        let _ = self.tx.send(Msg::Game(on, temperature));
     }
 
     pub fn rest(&self, rest: Rest) {
@@ -180,6 +180,7 @@ impl Drop for SysMon {
 fn worker(sink: EventSink, rx: Receiver<Msg>, mut background: bool, mut rest: Rest) {
     let mut open = false;
     let mut game = false;
+    let mut temperature = false;
     let mut sampler: Option<Sampler> = reads(open, game, background, rest).then(Sampler::new);
     let mut monitor = Monitor::default();
     let mut due = Instant::now() + FIRST;
@@ -199,7 +200,7 @@ fn worker(sink: EventSink, rx: Receiver<Msg>, mut background: bool, mut rest: Re
         let Some(first) = first else {
             // A reading: light while closed, full while open.
             if let Some(s) = sampler.as_mut() {
-                monitor.push(s.sample(open, game));
+                monitor.push(s.sample(open, game, game && temperature));
                 if open || game {
                     sink.send(AppEvent::System(Box::new(monitor.clone())));
                 }
@@ -219,7 +220,7 @@ fn worker(sink: EventSink, rx: Receiver<Msg>, mut background: bool, mut rest: Re
                 Msg::Quit => quit = true,
                 Msg::Open(on) => want_open = Some(on),
                 Msg::Background(on) => want_bg = Some(on),
-                Msg::Game(on) => want_game = Some(on),
+                Msg::Game(on, temp) => { want_game = Some(on); temperature = temp; }
                 Msg::Rest(r) => want_rest = Some(r),
             }
         }
@@ -298,7 +299,7 @@ pub fn probe() -> Probe {
     let mut timed = |full: bool| {
         std::thread::sleep(FIRST);
         let t = Instant::now();
-        let r = s.sample(full, false);
+        let r = s.sample(full, false, false);
         (r, t.elapsed())
     };
     let (_, light) = timed(false);
@@ -337,7 +338,7 @@ pub fn probe() -> Probe {
     for _ in 0..RUNS {
         std::thread::sleep(Duration::from_millis(200));
         let c0 = cycles();
-        let _ = s.sample(false, false);
+        let _ = s.sample(false, false, false);
         spent = spent.zip(c0.zip(cycles())).map(|(sum, (a, b))| sum + b.saturating_sub(a));
     }
     Probe { reading, light, first_full, full, parts, light_cycles: spent.map(|c| c / RUNS) }
@@ -450,7 +451,7 @@ impl Sampler {
 
     /// A reading: `full` while the page is open, else light; `sensors` adds
     /// the driver's GPU readings to a light one (the island over a game).
-    fn sample(&mut self, full: bool, sensors: bool) -> Reading {
+    fn sample(&mut self, full: bool, sensors: bool, temperature: bool) -> Reading {
         // Under the readout over a game, a graphics card that stopped
         // answering (a driver reset) is looked for again too.
         if sensors && !full && self.gpu.is_none() && self.slow_at.is_none_or(|t| t.elapsed() >= SLOW) {
@@ -475,8 +476,8 @@ impl Sampler {
             self.psu = None;
             self.psu_looked = false;
         }
-        let pdh = self.pdh.as_ref().filter(|p| p.collect(full));
-        let counters = pdh.map(|p| p.read(full)).unwrap_or_default();
+        let pdh = self.pdh.as_ref().filter(|p| p.collect(full || temperature));
+        let counters = pdh.map(|p| p.read(full || temperature)).unwrap_or_default();
 
         let mut cpu = self.cpu_reading(&counters);
         if let Some(c) = cpu.as_mut() {

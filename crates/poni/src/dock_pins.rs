@@ -102,6 +102,29 @@ pub fn display_name(entry: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn installed_apps() -> Vec<crate::services::search::Entry> {
+    use crate::services::search::{Entry, Kind};
+    use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems};
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None) else { return out };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        loop {
+            let mut batch = [None];
+            let mut fetched = 0;
+            if items.Next(&mut batch, Some(&mut fetched)).is_err() || fetched == 0 { break; }
+            let Some(item) = batch[0].take() else { break };
+            let Some(name) = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(take_string) else { continue };
+            let Some(path) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok().and_then(take_string) else { continue };
+            let id = path.strip_prefix(APPS_PARSING).unwrap_or(&path);
+            if crate::shell::app_id_ok(id) {
+                out.push(Entry { name, target: format!("{APPS_FOLDER}{id}"), kind: Kind::App });
+            }
+        }
+    }
+    out
+}
+
 fn entry(list: &[u8]) -> Option<String> {
     let mut buf = vec![0u16; list.len() / 2 + 2];
     unsafe {

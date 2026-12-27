@@ -20,8 +20,8 @@ fn set_problem(why: &str) {
 }
 
 const EVERY: Duration = Duration::from_secs(30 * 60);
-/// Ha Dong, Ha Noi.
-const PLACE: (f64, f64) = (20.96, 105.77);
+/// Dương Nội, Hà Nội.
+const PLACE: (f64, f64) = (20.972, 105.745);
 /// 20 s, then a minute, then every five.
 fn retry(failures: &mut u32) -> Duration {
     *failures += 1;
@@ -184,10 +184,10 @@ fn fetch() -> Result<Weather, String> {
     let sources: [(&str, String, fn(&str) -> Option<Weather>); 2] = [
         (
             "open-meteo",
-            format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"),
+            format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto"),
             parse,
         ),
-        ("wttr.in", "https://wttr.in/Ha+Dong?format=j1".to_owned(), parse_wttr),
+        ("wttr.in", format!("https://wttr.in/{lat},{lon}?format=j1"), parse_wttr),
     ];
     let mut said = Vec::new();
     for (name, url, read) in sources {

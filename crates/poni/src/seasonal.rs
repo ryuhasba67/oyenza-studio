@@ -1,0 +1,260 @@
+//! Seasonal details use the island's animation clock. The dock only decorates
+//! its existing rim, so a stationary taskbar doesn't need an animation timer.
+use crate::gfx::Canvas;
+use poni_core::geom::{Color, Point, Rect};
+use poni_core::settings::Theme;
+use poni_core::svgpath::Seg;
+use poni_core::svgpath::Seg::{Close, CubicTo, MoveTo};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Season {
+    None,
+    Snow,
+    Blossom,
+}
+
+impl Season {
+    pub fn menu_warning(self, light: bool) -> Color {
+        Color::hex(match self {
+            Self::Snow => 0xFF797D,
+            Self::Blossom => 0xFFD18A,
+            Self::None if light => 0xA52539,
+            Self::None => 0xFF9097,
+        })
+    }
+
+    pub fn of(theme: Theme) -> Self {
+        match theme {
+            Theme::Noel => Self::Snow,
+            Theme::Sakura => Self::Blossom,
+            _ => Self::None,
+        }
+    }
+
+    pub fn fall(self, c: &mut Canvas, body: Rect, radius: f32, now: f64) {
+        match self {
+            Self::None => {}
+            Self::Snow => flakes(body, radius, now, |p, r, a| c.fill_circle(p, r, Color::white(a))),
+            Self::Blossom => petals(body, radius, now, |p, r, angle, color| {
+                c.path(&petal(p, r, angle), Some(color), None);
+            }),
+        }
+    }
+
+    pub fn cap(self, c: &mut Canvas, rail: Rect, radius: f32, edge: impl Fn(f32) -> f32) {
+        match self {
+            Self::None => {}
+            Self::Snow => snow_cap(c, rail, radius, edge),
+            Self::Blossom => blossom_cap(c, rail, radius, edge),
+        }
+    }
+}
+
+fn flakes(body: Rect, radius: f32, now: f64, mut paint: impl FnMut(Point, f32, f32)) {
+    if body.h < 10.0 || body.w < 24.0 {
+        return;
+    }
+    let n = (body.w / 12.0).round().clamp(8.0, 32.0) as usize;
+    for i in 0..n {
+        // Stagger depth and entry time independently of the horizontal lanes.
+        let depth = ((i * 7 + 3) % 11) as f32 / 10.0;
+        let phase = i as f64 * 2.4;
+        let t = (now * (0.15 + 0.13 * depth as f64) + i as f64 * 0.618).fract() as f32;
+        let size = 0.68 + 0.78 * depth;
+        let sway = (now * 0.93 + phase).sin() as f32 * 0.42;
+        let u = (i as f32 + 0.5 + sway) / n as f32;
+        // Fade before the rounded corners and keep even the largest flake inside.
+        let inset = 2.0 + radius * t * t;
+        let x = body.x + inset + (body.w - 2.0 * inset) * u;
+        let y = body.y + 2.0 + (body.h - 4.0) * t;
+        let fade = (t.min(1.0 - t) * 6.0).min(1.0);
+        paint(Point::new(x, y), size, fade * (0.32 + 0.46 * depth));
+    }
+}
+
+const ROSE: Color = poni_core::look::SAKURA_ACCENT;
+const BLUSH: Color = Color::hex(0xFFC0CE);
+const PEARL: Color = Color::hex(0xFFE4E6);
+
+// The pointed base and cleft at the wide end remain distinct at small sizes.
+fn petal(p: Point, r: f32, angle: f32) -> [Seg; 4] {
+    let (s, c) = angle.sin_cos();
+    let xy = |x: f32, y: f32| (p.x + r * (x * c - y * s), p.y + r * (x * s + y * c));
+    let curve = |(a,b), (d,e), (x,y)| CubicTo(a,b,d,e,x,y);
+    let (x, y) = xy(0.0, 1.0);
+    [
+        MoveTo(x, y),
+        curve(xy(-0.96, 0.18), xy(-0.75, -1.52), xy(0.0, -0.66)),
+        curve(xy(0.75, -1.52), xy(0.96, 0.18), xy(0.0, 1.0)),
+        Close,
+    ]
+}
+
+fn petals(body: Rect, radius: f32, now: f64, mut paint: impl FnMut(Point, f32, f32, Color)) {
+    if body.h < 10.0 || body.w < 24.0 {
+        return;
+    }
+    let count = (body.w / 16.0).round().clamp(4.0, 24.0) as usize;
+    for i in 0..count {
+        let depth = ((i * 7 + 4) % 11) as f32 / 10.0;
+        let t = (now * (0.22 + 0.12 * depth as f64) + i as f64 * 0.618 + 0.15).rem_euclid(1.0) as f32;
+        let phase = (now * 1.75 + i as f64 * 2.4).rem_euclid(std::f64::consts::TAU) as f32;
+        let (sway, roll) = phase.sin_cos();
+        let r = (2.2 + depth * 1.45) * (body.h / 26.0).min(1.0);
+        let pad = r + 0.8;
+        let inset = (pad + radius * t * t).min(body.w * 0.5);
+        let u = (i as f32 + 0.5 + 0.43 * sway) / count as f32;
+        let p = Point::new(body.x + inset + (body.w - 2.0 * inset) * u, body.y + pad + (body.h - 2.0 * pad) * t);
+        let fade = (t.min(1.0 - t) * 7.0).min(1.0);
+        let color = [ROSE, PEARL, BLUSH][i % 3].with_alpha((0.62 + 0.32 * depth) * fade);
+        paint(p, r, 1.2 * roll + i as f32 * 1.8, color);
+    }
+}
+
+fn blossom(c: &mut Canvas, center: Point, size: f32, angle: f32, color: Color) {
+    let mut path = [Close; 20];
+    for j in 0..5 {
+        let a = j as f32 * std::f32::consts::TAU / 5.0 + angle;
+        let (s, co) = a.sin_cos();
+        let p = Point::new(center.x + s * 3.5 * size, center.y - co * 3.5 * size);
+        path[j*4..j*4+4].copy_from_slice(&petal(p, 3.6 * size, a));
+    }
+    c.path(&path, Some(color), None);
+    c.fill_circle(center, size * 2.1, Color::hex(0xF35976));
+    c.fill_circle(center, size, Color::hex(0xFFE1A9));
+}
+
+pub fn sprig(c: &mut Canvas, map: impl Fn(f64, f64) -> Point, k: f32) {
+    let a = map(-37.0, -29.0);
+    let b = map(-22.0, -54.0);
+    let d = map(-8.0, -57.0);
+    c.path(&[MoveTo(a.x, a.y), Seg::QuadTo(b.x, b.y, d.x, d.y)], None, Some((Color::hex(0xB55450), 4.0 * k)));
+    c.path(&petal(map(-25.0, -57.0), 14.0 * k, -0.36), Some(Color::hex(0x95D5A4)), None);
+    c.fill_circle(d, k * 9.5, ROSE);
+    c.fill_circle(map(-10.0, -60.0), k * 4.5, PEARL);
+    blossom(c, map(-35.0, -37.0), k * 3.45, 0.24, PEARL);
+}
+
+fn blossom_cap(c: &mut Canvas, rail: Rect, radius: f32, edge: impl Fn(f32) -> f32) {
+    let k = (rail.h / 32.0).clamp(0.45, 1.0);
+    let left = rail.x + radius;
+    let right = rail.right() - radius;
+    let inset = rail.y < 9.0 * k;
+    let y = |x| edge(x) + if inset { 3.0 * k } else { -0.4 * k };
+    // A scattering of fallen petals, with a five-petal flower every few groups.
+    let mut x = left + 2.0 * k;
+    let mut i = 0;
+    while x < right - 2.0 * k {
+        let size = if inset { 0.62 * k } else { k };
+        if i % 6 == 1 {
+            let center = Point::new(x, y(x) - size * 1.5);
+            blossom(c, center, size, 0.13 * i as f32, if i % 12 == 1 { PEARL } else { BLUSH });
+        } else {
+            let angle = [1.15, 0.0, -1.02, 1.83, -1.4, 0.91][i % 6];
+            let color = [BLUSH, ROSE, ROSE, PEARL, BLUSH, ROSE][i % 6];
+            c.path(&petal(Point::new(x, y(x)), size * 4.1, angle), Some(color), None);
+        }
+        x += [10.0, 10.0, 19.0, 8.0, 22.0, 14.0, 16.0][i % 7] * k;
+        i += 1;
+    }
+}
+
+/// Follow the same moving edge as the dock, including its hover magnification.
+/// A rail flush against the top of the display gets a thinner, inset cap.
+fn snow_cap(c: &mut Canvas, rail: Rect, radius: f32, edge: impl Fn(f32) -> f32) {
+    let scale = (rail.h / 32.0).clamp(0.45, 1.0);
+    let left = rail.x + radius;
+    let right = rail.right() - radius;
+    if right <= left {
+        return;
+    }
+    let inset = rail.y < 6.0 * scale;
+    let base = |x| edge(x) + if inset { 3.0 * scale } else { 1.0 * scale };
+    let steps = ((right - left) / 12.0).ceil().clamp(1.0, 256.0) as usize;
+    let dx = (right - left) / steps as f32;
+    let snow = Color::hex(0xEFF8FF);
+    let mut path = [Close; 518];
+    let tip = radius * 0.82;
+    let lip = 3.0 * scale;
+    path[0] = MoveTo(left - tip, base(left) + lip);
+    let top = |x: f32| {
+        let d = (x - left) / scale;
+        let depth = 5.0 + 1.65 * (d * 0.035).sin() + 0.7 * (d * 0.081).sin();
+        base(x) - if inset { depth * 0.40 } else { depth } * scale
+    };
+    path[1] = CubicTo(left - tip * 0.8, top(left), left - tip * 0.5, top(left), left, top(left));
+    for i in 0..steps {
+        let a = left + i as f32 * dx;
+        let b = a + dx;
+        let third = dx / 3.0;
+        path[2 + i] = CubicTo(a + third, top(a + third), b - third, top(b - third), b, top(b));
+        path[4 + 2 * steps - i] = CubicTo(b - third, base(b - third), a + third, base(a + third), a, base(a));
+    }
+    path[2 + steps] = CubicTo(right + tip * 0.55, top(right), right + tip * 0.88, top(right), right + tip, base(right) + lip);
+    path[3 + steps] = CubicTo(right + tip * 0.75, base(right) + lip * 0.4, right + tip * 0.4, base(right), right, base(right));
+    path[4 + 2 * steps] = CubicTo(left - tip * 0.4, base(left), left - tip * 0.75, base(left) + lip * 0.4, left - tip, base(left) + lip);
+    c.path(&path[..=5 + 2 * steps], Some(snow), None);
+    if !inset {
+        // Small heaps at irregular intervals, merging into the long drifts.
+        let mut x = left + 29.0 * scale;
+        let mut i = 0;
+        while x < right - 8.0 * scale {
+            let r = [3.6, 5.8, 3.1, 7.2, 4.6][i % 5] * scale;
+            // Leave only the dome above the drift, as if a flake settled there.
+            c.clip(Rect::new(x - r, top(x) - r, r * 2.0, r + scale));
+            c.fill_circle(Point::new(x, top(x) - 0.12 * r), r, snow);
+            c.unclip();
+            x += [124.0, 183.0, 73.0, 228.0][i % 4] * scale;
+            i += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn petals_are_visible_and_fall_inside_the_notch() {
+        for (w, h, radius) in [(68.0, 20.0, 9.0), (118.0, 30.0, 14.0), (208.0, 32.0, 16.0)] {
+            let body = Rect::new(40.0, 0.0, w, h);
+            for i in 0..120 {
+                let mut visible = 0;
+                let mut first = None;
+                let now = i as f64 * 0.1;
+                petals(body, radius, now, |p, r, _, color| {
+                    assert!(p.x - r >= body.x && p.x + r <= body.right());
+                    assert!(p.y - r >= body.y && p.y + r <= body.bottom());
+                    assert!((0.0..=1.0).contains(&color.a));
+                    if color.a > 0.5 { visible += 1; }
+                    first.get_or_insert(p.y);
+                });
+                assert!(visible >= 1);
+                if i == 0 {
+                    let mut next = None;
+                    petals(body, radius, now + 1.0, |p, _, _, _| { next.get_or_insert(p.y); });
+                    assert!(next.unwrap() - first.unwrap() > h * 0.15);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn snowfall_moves_and_stays_inside_the_notch() {
+        for (w, h, radius) in [(68.0, 20.0, 9.0), (118.0, 30.0, 14.0), (208.0, 32.0, 16.0)] {
+            let body = Rect::new(40.0, 0.0, w, h);
+            let sample = |time| {
+                let mut points = Vec::new();
+                flakes(body, radius, time, |p, r, alpha| {
+                    assert!(p.x - r >= body.x && p.x + r <= body.right());
+                    assert!(p.y - r >= body.y && p.y + r <= body.bottom());
+                    assert!((0.0..=1.0).contains(&alpha));
+                    points.push(p.y);
+                });
+                points
+            };
+            assert_ne!(sample(0.0), sample(0.25));
+            assert!(sample(12000.1).len() >= 8);
+        }
+    }
+}

@@ -9,23 +9,22 @@
 //! [`crate::commands::Command`]s for side effects (media control, opening
 //! files, saving, …).
 
-pub mod addons;
 pub mod caffeine;
 pub mod control;
 pub mod search;
+#[cfg(windows)]
+pub mod clips;
 pub mod card;
 pub mod downloads;
 pub mod downloads_offer;
 pub mod focus;
 pub mod health;
-pub mod ielts;
 pub mod media;
-pub mod notes;
 pub mod notifications;
 pub mod home;
 pub mod oyenza;
 pub mod prayer;
-pub mod record;
+#[cfg(target_os = "macos")]
 pub mod script;
 pub mod settings;
 pub mod shelf;
@@ -42,6 +41,23 @@ use crate::state::AppState;
 use crate::ui::{wid, wid_n, Input, Ui};
 use poni_core::datetime::{fmt_clock, fmt_date_short};
 use poni_core::geom::{lerp, palette, Color, Point, Rect};
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScrollMotion {
+    shown: f32,
+    last: f64,
+}
+
+impl ScrollMotion {
+    fn offset(&mut self, ui: &mut Ui, target: f32, max: f32, jump: bool) -> f32 {
+        let dt = (ui.now - self.last).clamp(0.0, 1.0 / 30.0) as f32;
+        self.last = ui.now;
+        let (shown, moving) = if jump { (target, false) } else { tasks::glide(self.shown.clamp(0.0, max), target, dt) };
+        if moving { ui.request_anim(); }
+        self.shown = shown;
+        shown
+    }
+}
 
 /// Height of the header band (tabs + clock) above the page content. The
 /// header row itself is a fixed 36 DIPs ([`header_rect`]); the rest is the
@@ -73,8 +89,9 @@ pub enum PageKind {
     Oyenza,
     /// Volume, output device, Wi-Fi and Bluetooth (fork).
     Control,
-    /// Search apps and settings; opened by Alt+Space, not a tab (fork).
+    /// Search apps and settings; also opened by Alt+Space (fork).
     Search,
+    Clipboard,
     /// The Health add-on's page, while it is on ([`tabs`]): the steps
     /// Oyenza sends, so its tab sits beside Oyenza's.
     Health,
@@ -86,7 +103,7 @@ pub enum PageKind {
     /// Oyen listens to a meeting and the Oyenza account writes its notes, so
     /// its tab follows IELTS'.
     Notes,
-    /// The System add-on's page, while it is on ([`tabs`]).
+    /// System monitor, controlled by the Tabs switch.
     System,
     /// The teleprompter: a script read under the webcam.
     Script,
@@ -104,38 +121,26 @@ pub enum PageKind {
     /// Which apps' notifications show on the island, while Notifications is
     /// on ([`tabs`]; Windows' Store copy only).
     Notifications,
-    /// The "+" at the end of the tab row: features to switch on, each of
-    /// which downloads only then (`poni_core::addons`).
+    /// Legacy render fixtures only. This key is excluded from ALL.
     Addons,
     /// Behind the gear on the right of the header, never in the tab row.
     Settings,
 }
 
 impl PageKind {
-    /// The tab row's order: the island's own pages, Oyenza, then the
-    /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 22] = [
+    /// Only these pages can be restored from disk or reached through the header.
+    pub const ALL: [PageKind; 12] = [
         PageKind::Oyenza,
         PageKind::Control,
         PageKind::Search,
+        PageKind::Clipboard,
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
         PageKind::Tasks,
         PageKind::Focus,
-        PageKind::Ai,
-        PageKind::Health,
-        PageKind::Ielts,
-        PageKind::Notes,
         PageKind::System,
-        PageKind::Script,
-        PageKind::Record,
-        PageKind::Prayer,
-        PageKind::Stocks,
-        PageKind::Caffeine,
-        PageKind::Downloads,
         PageKind::Notifications,
-        PageKind::Addons,
         PageKind::Settings,
     ];
 
@@ -156,6 +161,7 @@ impl PageKind {
             PageKind::Oyenza => "oyenza",
             PageKind::Control => "control",
             PageKind::Search => "search",
+            PageKind::Clipboard => "clipboard",
             PageKind::Prayer => "prayer",
             PageKind::Stocks => "stocks",
             PageKind::Caffeine => "caffeine",
@@ -167,8 +173,7 @@ impl PageKind {
     }
 
     pub fn from_key(s: &str) -> PageKind {
-        // Health took the Water page's place in the tab row.
-        let s = if s.trim().eq_ignore_ascii_case("water") { "health" } else { s.trim() };
+        let s = s.trim();
         Self::ALL.into_iter().find(|p| p.key().eq_ignore_ascii_case(s)).unwrap_or(PageKind::Media)
     }
 
@@ -189,6 +194,7 @@ impl PageKind {
             PageKind::Oyenza => "Home",
             PageKind::Control => "Control",
             PageKind::Search => "Search",
+            PageKind::Clipboard => "Clipboard",
             PageKind::Prayer => "Prayer",
             PageKind::Stocks => "Stocks",
             PageKind::Caffeine => "Caffeine",
@@ -216,6 +222,7 @@ impl PageKind {
             PageKind::Oyenza => Icon::Wallet,
             PageKind::Control => Icon::Sliders,
             PageKind::Search => Icon::Search,
+            PageKind::Clipboard => Icon::Clipboard,
             PageKind::Prayer => Icon::Moon,
             PageKind::Stocks => Icon::Stocks,
             PageKind::Caffeine => Icon::Coffee,
@@ -226,26 +233,24 @@ impl PageKind {
         }
     }
 
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
-
-    /// Position in the tab row (for slide direction). Settings comes last:
-    /// its gear sits right of the tabs.
-    pub fn tab_index(self) -> usize {
-        self.index()
+    pub fn tab_index(self, st: &AppState) -> usize {
+        if !self.tabbed() { return usize::MAX; }
+        let order = &st.settings.tab_order;
+        order.iter().position(|key| key == self.key()).unwrap_or_else(|| {
+            order.len() + Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+        })
     }
 
     /// Has a tab in the header's row (Settings has the gear instead).
     pub fn tabbed(self) -> bool {
-        self != PageKind::Settings && self != PageKind::Search
+        self != PageKind::Settings
     }
 
-    /// The island's own pages, which Settings can take off the row, and
-    /// Notifications, which goes off with its tab (it's offered only where
-    /// the copy can read notifications). Oyenza stays; the add-ons' pages come
-    /// and go with their switches, AI's with Studio Pro.
-    pub const HIDEABLE: [PageKind; 8] = [
+    /// Both settings views use the same list of tab switches.
+    pub const HIDEABLE: [PageKind; 9 + cfg!(windows) as usize] = [
+        PageKind::Search,
+        #[cfg(windows)]
+        PageKind::Clipboard,
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
@@ -253,7 +258,7 @@ impl PageKind {
         PageKind::Focus,
         // Fork: these can be switched off too. Notifications stays last.
         PageKind::Control,
-        PageKind::Addons,
+        PageKind::System,
         PageKind::Notifications,
     ];
 
@@ -262,59 +267,46 @@ impl PageKind {
     }
 }
 
-/// The tabs in the header: every page but Settings, AI only with Studio Pro,
-/// and Health, IELTS, Notes,
-/// System, Script, Record, Prayer and Stocks only while their add-ons are on.
-/// Music, Today, Shelf, Tasks and Focus unless Settings took them off the
-/// row; one of those still shows while its page is open (a file dropped on
-/// the island opens the Shelf). Notifications wherever the copy can read
-/// them, unless Settings switched it off. AI and Oyenza are always there
-/// (signed out, Oyenza is where to sign in). Add-ons is last, in both apps.
+/// Visible tabs in header order.
 pub fn tabs(st: &AppState) -> Vec<PageKind> {
     row(st, Some(st.page))
 }
 
-/// The tabs Settings can switch off in this copy (its tabs row, and Tabs in
-/// the Settings window): the island's own pages, and Notifications, the
-/// last of [`PageKind::HIDEABLE`], only where the copy can read them
-/// (`AppState::notify_can`).
-pub fn hideable_tabs(st: &AppState) -> &'static [PageKind] {
-    let all = &PageKind::HIDEABLE;
-    if st.notify_can {
-        all
-    } else {
-        &all[..all.len() - 1]
-    }
+/// The bell also explains package requirements on standard Windows builds.
+pub fn hideable_tabs(_st: &AppState) -> &'static [PageKind] {
+    &PageKind::HIDEABLE
 }
 
-/// Where the island goes when its page leaves the row (an add-on switched
-/// off, a tab hidden): the first tab, Music unless it's hidden.
+/// Where the island goes when its current tab is switched off.
 pub fn first_tab(st: &AppState) -> PageKind {
-    // Never empty: Oyenza and Add-ons always have tabs.
+    // Home is always available.
     row(st, None)[0]
 }
 
 fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
-    PageKind::ALL
+    let mut pages: Vec<_> = PageKind::ALL
         .into_iter()
         .filter(|&p| match p {
-            PageKind::Search => false,
-            PageKind::Health => st.health_on(),
-            PageKind::Ielts => st.ielts_on(),
-            PageKind::Notes => st.notes_on(),
-            PageKind::Ai => st.ai_usage_on(),
-            PageKind::System => st.system_on(),
-            PageKind::Prayer => st.prayer_on(),
-            PageKind::Script => st.script_on(),
-            PageKind::Stocks => st.stocks_on(),
-            PageKind::Caffeine => st.caffeine_on(),
-            PageKind::Downloads => st.downloader_on(),
-            PageKind::Record => st.record_on(),
-            PageKind::Notifications => st.notifications_on(),
+            PageKind::Clipboard => cfg!(windows) && !st.tab_hidden(p),
+            PageKind::System | PageKind::Notifications => !st.tab_hidden(p),
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
             p => p.tabbed(),
         })
-        .collect()
+        .collect();
+    if !st.settings.tab_order.is_empty() { pages.sort_by_cached_key(|p| p.tab_index(st)); }
+    pages
+}
+
+fn move_tab(st: &mut AppState, source: PageKind, dest: PageKind) {
+    if source == dest { return; }
+    let mut pages: Vec<_> = PageKind::ALL.into_iter().filter(|p| p.tabbed()).collect();
+    pages.sort_by_key(|p| p.tab_index(st));
+    let Some(i) = pages.iter().position(|p| *p == source) else { return };
+    let Some(j) = pages.iter().position(|p| *p == dest) else { return };
+    pages.remove(i);
+    pages.insert(j, source);
+    st.settings.tab_order = pages.into_iter().map(|p| p.key().to_owned()).collect();
+    st.cmd(Command::SaveSettings);
 }
 
 /// The tab after (or before) `p` among [`tabs`], wrapping around.
@@ -329,26 +321,17 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
     match p {
         PageKind::Media => media::height(st),
         PageKind::Focus => focus::height(st),
-        PageKind::Ai => usage::height(st),
-        PageKind::Health => health::height(st),
-        PageKind::Ielts => ielts::height(st),
-        PageKind::Notes => notes::height(st),
         PageKind::Shelf => shelf::height(st),
         PageKind::Tasks => tasks::height(st),
         PageKind::Today => today::height(st),
         PageKind::System => system::height(st),
-        PageKind::Script => script::height(st),
-        PageKind::Record => record::height(st),
         PageKind::Oyenza => home::height(st),
         PageKind::Control => control::height(st),
         PageKind::Search => search::height(st),
-        PageKind::Prayer => prayer::height(st),
-        PageKind::Stocks => stocks::height(st),
-        PageKind::Caffeine => caffeine::height(st),
-        PageKind::Downloads => downloads::height(st),
+        PageKind::Clipboard => 246.0,
         PageKind::Notifications => notifications::height(st),
-        PageKind::Addons => addons::height(st),
         PageKind::Settings => settings::height(st),
+        _ => 0.0,
     }
 }
 
@@ -364,13 +347,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Control => control::next_wake(st),
         PageKind::Search => search::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
-        PageKind::Script => script::next_wake(st),
-        PageKind::Record => record::next_wake(st),
-        PageKind::Prayer => prayer::next_wake(st),
         PageKind::Today => today::next_wake(st),
-        PageKind::Downloads => downloads::next_wake(st),
-        PageKind::Ielts => ielts::next_wake(st),
-        PageKind::Notes => notes::next_wake(st),
         _ => None,
     };
     // Oyen in the Oyenza tab (and beside the pin in his theme) blinks and
@@ -431,7 +408,6 @@ pub(crate) fn content_area(body: Rect) -> Rect {
 /// the new one fades in. Every theme's frame draws its pages with this, so
 /// a switch moves the same in all of them.
 pub(crate) fn draw_pages(ui: &mut Ui, st: &mut AppState, body: Rect, header: Rect, page: PageKind, tr: Option<PageTransition>) {
-    caffeine::put_away(ui, st);
     let area = content_area(body);
     // Content may reach a little above `area` (text boxes whose cap height,
     // not their line box, sits on the content top) but never into the tabs.
@@ -476,26 +452,18 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
     match page {
         PageKind::Media => media::draw(ui, st, area),
         PageKind::Focus => focus::draw(ui, st, area),
-        PageKind::Ai => usage::draw(ui, st, area),
-        PageKind::Health => health::draw(ui, st, area),
-        PageKind::Ielts => ielts::draw(ui, st, area),
-        PageKind::Notes => notes::draw(ui, st, area),
         PageKind::Shelf => shelf::draw(ui, st, area),
         PageKind::Tasks => tasks::draw(ui, st, area),
         PageKind::Today => today::draw(ui, st, area),
         PageKind::System => system::draw(ui, st, area),
-        PageKind::Script => script::draw(ui, st, area),
-        PageKind::Record => record::draw(ui, st, area),
         PageKind::Oyenza => home::draw(ui, st, area),
         PageKind::Control => control::draw(ui, st, area),
         PageKind::Search => search::draw(ui, st, area),
-        PageKind::Prayer => prayer::draw(ui, st, area),
-        PageKind::Stocks => stocks::draw(ui, st, area),
-        PageKind::Caffeine => caffeine::draw(ui, st, area),
-        PageKind::Downloads => downloads::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Clipboard => clips::draw(ui, st, area),
         PageKind::Notifications => notifications::draw(ui, st, area),
-        PageKind::Addons => addons::draw(ui, st, area),
         PageKind::Settings => settings::draw(ui, st, area),
+        _ => {}
     }
 }
 
@@ -572,6 +540,23 @@ fn tab_layout(ui: &mut Ui, x0: f32, tabs: &[PageKind], active: PageKind, label_s
         .collect()
 }
 
+fn tab_drag(input: &Input, tabs: &[Rect]) -> Option<(usize, usize, f32)> {
+    let (id, point) = match input.released {
+        Some(up) => up,
+        None if input.down => (input.pressed_id?, input.mouse?),
+        _ => return None,
+    };
+    let offset = point.x - input.press_pos?.x;
+    if offset.abs() < 5.0 { return None; }
+    let src = (0..tabs.len()).find(|&i| wid_n("tab", i as u64) == id)?;
+    let first = tabs.first()?;
+    if (point.y - first.center().y).abs() > TAB_H || point.x < first.x - 10.0 || point.x > tabs.last()?.right() + 10.0 {
+        return None;
+    }
+    let dst = tabs.iter().position(|r| point.x < r.right() + TAB_GAP * 0.5).unwrap_or(tabs.len() - 1);
+    Some((src, dst, offset))
+}
+
 /// Tabs on the left; pin, date and clock on the right. During a page switch
 /// the tabs re-flow, the selection pill slides and the labels cross-fade.
 /// Returns the hover label to paint once the page is drawn.
@@ -584,12 +569,26 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let row = self::tabs(st);
     let lay_from = tab_layout(ui, r.x, &row, from, &label_st, scale);
     let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, r.x, &row, page, &label_st, scale) };
-    let tabs: Vec<Rect> =
+    let mut tabs: Vec<Rect> =
         (0..row.len()).map(|i| Rect::new(lerp(lay_from[i].0, lay_to[i].0, e), cy - TAB_H / 2.0, lerp(lay_from[i].1, lay_to[i].1, e), TAB_H)).collect();
     // A page that isn't in the row (Oyenza right after signing out) counts as the first tab.
     let place = |p: PageKind| row.iter().position(|t| *t == p).unwrap_or(0);
     let (fi, pi) = (place(from), place(page));
     let tabs_end = tabs[tabs.len() - 1].right();
+    let drag = tab_drag(ui.input, &tabs);
+    if let Some((src, dst, dx)) = drag {
+        if ui.input.released.is_some() {
+            move_tab(st, row[src], row[dst]);
+            ui.request_repaint();
+        }
+        let stride = tabs[src].w + TAB_GAP;
+        if src < dst {
+            for rect in &mut tabs[src + 1..=dst] { rect.x -= stride; }
+        } else {
+            for rect in &mut tabs[dst..src] { rect.x += stride; }
+        }
+        tabs[src].x = (tabs[src].x + dx).clamp(r.x, (tabs_end - tabs[src].w).max(r.x));
+    }
     // How much the selection sits on the gear (Settings) rather than on a tab.
     let on_gear = |p: PageKind| if p.tabbed() { 0.0 } else { 1.0 };
     let gear_k = lerp(on_gear(from), on_gear(page), e);
@@ -597,7 +596,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     // Selection pill, gliding from the old tab to the new one. To or from
     // Settings it stays on its tab and fades while the gear takes it.
     let (a, b) = (if from.tabbed() { fi } else { pi }, if page.tabbed() { pi } else { fi });
-    let pill = Rect::new(lerp(lay_from[a].0, lay_to[b].0, e), cy - TAB_H / 2.0, lerp(lay_from[a].1, lay_to[b].1, e), TAB_H);
+    let pill = if drag.is_some() { tabs[pi] } else {
+        Rect::new(lerp(lay_from[a].0, lay_to[b].0, e), cy - TAB_H / 2.0, lerp(lay_from[a].1, lay_to[b].1, e), TAB_H)
+    };
     if gear_k < 1.0 {
         ui.c.with_alpha(1.0 - gear_k, |c| c.fill_rrect(pill, TAB_H / 2.0, Color::white(0.14)));
     }
@@ -610,8 +611,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     for (i, &p) in row.iter().enumerate() {
         let tr = tabs[i];
         let resp = ui.button(wid_n("tab", i as u64), tr);
+        if drag.is_some_and(|(src, _, _)| src == i) { continue; }
         let active = p == page;
-        if resp.hovered && !active {
+        if resp.hovered && !active && drag.is_none() {
             ui.c.fill_rrect(tr, TAB_H / 2.0, palette::SURFACE);
             hover = Some((i, tr));
         }
@@ -623,7 +625,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
             let ix = snap(tr.x + (TAB_W - TAB_ICON) / 2.0, scale);
             ui.c.icon(p.icon(), Rect::new(ix, snap(cy - TAB_ICON / 2.0, scale), TAB_ICON, TAB_ICON), ic);
         }
-        if resp.clicked && !active {
+        if resp.clicked && !active && drag.is_none() {
             st.cmd(Command::SetPage(p));
             if p == PageKind::Oyenza {
                 st.ui.oyen_tab = Some((crate::oyen::TabMove::Picked, ui.now));
@@ -633,8 +635,21 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     if from.tabbed() && (fi != pi || !page.tabbed()) {
         draw_tab_label(ui, from, tabs[fi], &label_st, 1.0 - e);
     }
-    if page.tabbed() {
+    if page.tabbed() && !drag.is_some_and(|(src, _, _)| src == pi) {
         draw_tab_label(ui, page, tabs[pi], &label_st, e);
+    }
+
+    if let Some((src, _, _)) = drag {
+        let tab = tabs[src];
+        let p = row[src];
+        ui.c.fill_rrect(tab, TAB_H * 0.5, Color::lerp(ui.c.look().ground, st.accent, 0.24));
+        ui.c.stroke_rrect(tab.inset(0.5, 0.5), TAB_H * 0.5, st.accent.with_alpha(0.85), 1.0);
+        if p == PageKind::Oyenza {
+            draw_oyen_tab(ui, st, r, tab);
+        } else {
+            ui.c.icon(p.icon(), Rect::from_center(Point::new(tab.x + TAB_W * 0.5, cy), TAB_ICON, TAB_ICON), palette::TEXT);
+        }
+        if p == page { draw_tab_label(ui, p, tab, &label_st, 1.0); }
     }
 
     // Right side: the clock ends on the content column's right edge (where
@@ -669,7 +684,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         if moving {
             ui.request_anim();
         }
-        crate::oyen::peek(ui.c, &frame, oyen_cx, cy + 9.0, OYEN_W, r.y);
+        crate::oyen::peek(ui.c, &frame, oyen_cx, cy + 9.0, OYEN_W, r.y, crate::seasonal::Season::of(st.settings.theme));
     }
     if pin_r.x > tabs_end + 8.0 {
         let pinned = st.pinned;
@@ -780,6 +795,15 @@ fn draw_tip(ui: &mut Ui, header: Rect, tip: &Tip) {
     });
 }
 
+/// Label a trailing action without covering the icon or adjacent rows.
+fn action_tip(ui: &mut Ui, anchor: Rect, text: &str) {
+    let style = TextStyle::caption().center();
+    let w = ui.c.measure(text, &style, 220.0).0.ceil() + 2.0 * TIP_PAD;
+    let r = Rect::new(anchor.x - w - 4.0, anchor.center().y - TIP_H / 2.0, w, TIP_H);
+    ui.c.fill_rrect(r, TIP_RADIUS, TIP_FILL);
+    ui.c.text(text, r, &style);
+}
+
 /// Shared helper: a centred, dim placeholder message with an icon.
 pub fn empty_state(ui: &mut Ui, area: Rect, icon: Icon, title: &str, hint: &str) {
     let c = area.center();
@@ -800,38 +824,120 @@ mod tests {
     }
 
     #[test]
-    fn the_row_is_the_island_s_own_pages_then_oyenza_then_the_plus() {
-        // Music, then Today beside it; Focus where Today was; AI after it,
-        // with Studio Pro; Oyenza last, signed in or not.
+    fn drag_reorders_header_and_navigation_without_changing_page() {
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Addons]);
-        st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Addons]);
-        st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Tasks, Focus, Ai, Addons]);
-        // The add-ons' pages come after Oyenza (Health, Oyenza's steps, first), before the "+".
-        for id in ["system", "script", "health"] {
-            st.addons.insert(id, poni_core::addons::Status::Ready);
+        let slots = [0.0, 32.0, 64.0].map(|x| Rect::new(x, 0.0, TAB_W, TAB_H));
+        let mut input = Input { press_pos: Some(Point::new(78.0, 10.0)), ..Default::default() };
+        input.released = Some((wid_n("tab", 2), Point::new(76.0, 10.0)));
+        assert_eq!(tab_drag(&input, &slots), None);
+        input.released = Some((wid_n("tab", 2), Point::new(13.0, 10.0)));
+        let (i, j, _) = tab_drag(&input, &slots).unwrap();
+        let row = tabs(&st);
+        let old = st.page;
+        move_tab(&mut st, row[i], row[j]);
+        assert_eq!(st.page, old);
+        assert!(st.cmds.iter().any(|c| matches!(c, Command::SaveSettings)));
+        let json = serde_json::to_string(&st.settings).unwrap();
+        let mut st = AppState::new(serde_json::from_str(&json).unwrap(), Store::default());
+        assert_eq!(&tabs(&st)[..3], &[Search, Oyenza, Control]);
+        assert_eq!(step_tab(Search, &st, true), Oyenza);
+        assert!(Search.tab_index(&st) < Oyenza.tab_index(&st));
+        st.settings.hidden_tabs.clear();
+        assert!(tabs(&st).contains(&System));
+        move_tab(&mut st, Search, Control);
+        assert_eq!(&tabs(&st)[..3], &[Oyenza, Control, Search]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the Windows software renderer"]
+    fn header_drag_renders_and_commits_on_release_only() {
+        use windows::Win32::Foundation::{HWND, RECT};
+        let mut gfx = crate::gfx::Gfx::new(96.0, HWND::default()).unwrap().software_only();
+        gfx.set_surface(620, 52).unwrap();
+        let area = RECT { left: 0, top: 0, right: 620, bottom: 52 };
+        let mut st = state();
+        st.page = PageKind::Media;
+        let mut input = Input::default();
+        let mut hits = Vec::new();
+        let id = wid_n("tab", 4);
+        for frame in 0..4 {
+            if frame == 1 {
+                input.press_pos = Some(hits.iter().find(|h: &&crate::ui::Hit| h.id == id).unwrap().rect.center());
+                input.down = true;
+                input.pressed_id = Some(id);
+                input.mouse = Some(Point::new(25.0, 24.0));
+            }
+            if frame == 2 {
+                input.down = false;
+                input.pressed_id = None;
+                input.released = Some((id, input.mouse.unwrap()));
+            }
+            hits.clear();
+            gfx.request_capture(area);
+            let mut canvas = gfx.begin(area).unwrap();
+            let body = Rect::new(0.0, 0.0, 620.0, 52.0);
+            canvas.fill_rect(body, Color::hex(0x221D26));
+            let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, frame as f64);
+            draw_header(&mut ui, &mut st, header_rect(body), PageKind::Media, None);
+            gfx.end().unwrap();
+            let mut pixels = gfx.take_capture();
+            assert_eq!(tabs(&st)[0] == PageKind::Media, frame >= 2);
+            assert_eq!(st.page, PageKind::Media);
+            if let Some(dir) = std::env::var_os("PONI_DOCK_SHOTS") {
+                for p in pixels.chunks_exact_mut(4) { p.swap(0, 2); }
+                crate::png::save_rgba(std::path::Path::new(&dir).join(format!("tabs-{frame}.png")), 620, 52, &pixels).unwrap();
+            }
+            input.end_frame();
         }
-        assert_eq!(&tabs(&st)[8..], [Health, System, Script, Addons]);
-        // Clipboard left the app: an island last open there opens on Music.
-        assert_eq!(PageKind::from_key("clipboard"), Media);
+        assert_eq!(st.cmds.iter().filter(|c| matches!(c, Command::SaveSettings)).count(), 1);
+    }
+
+    #[test]
+    fn legacy_addons_cannot_restore_tabs_or_replace_system() {
+        use PageKind::*;
+        let mut settings = poni_core::settings::Settings::default();
+        for addon in poni_core::addons::ALL {
+            settings.set_addon(addon.id, true);
+        }
+        let mut st = AppState::new(settings, Store::default());
+        st.oyenza.pro = Some(true);
+        st.recorder = true;
+        st.store.recorder_island = true;
+        assert_eq!(tabs(&st), [Oyenza, Control, Search, Clipboard, Media, Today, Shelf, Tasks, Focus, Notifications]);
+        assert!(st.addons.is_empty());
+        for key in ["script", "health", "addons", "ai", "record", "prayer", "stocks", "downloads", "notes", "ielts", "caffeine"] {
+            assert_eq!(PageKind::from_key(key), Media);
+        }
+    }
+
+    #[test]
+    fn system_uses_the_tab_switch_even_when_restoring_the_last_page() {
+        let store = Store { last_page: "system".into(), ..Store::default() };
+        let mut settings = Settings { remember_page: true, ..Settings::default() };
+        assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::Oyenza);
+        settings.hidden_tabs.clear();
+        let mut st = AppState::new(settings, store);
+        assert_eq!(st.page, PageKind::System);
+        assert!(tabs(&st).contains(&PageKind::System));
+        st.settings.hidden_tabs.push("system".into());
+        assert!(!tabs(&st).contains(&PageKind::System));
     }
 
     #[test]
     fn hidden_tabs_leave_the_row_but_not_while_their_page_is_open() {
         use PageKind::*;
         let mut st = state();
-        st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
+        st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "system".into()];
         st.page = Focus;
-        // Home can't be hidden; the "+" can in this fork.
-        assert_eq!(tabs(&st), [Oyenza, Control, Media, Shelf, Focus]);
+        // Home can't be hidden.
+        assert_eq!(tabs(&st), [Oyenza, Control, Search, Clipboard, Media, Shelf, Focus, Notifications]);
         assert_eq!(first_tab(&st), Oyenza);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Oyenza, Control, Media, Today, Shelf, Focus]);
+        assert_eq!(tabs(&st), [Oyenza, Control, Search, Clipboard, Media, Today, Shelf, Focus, Notifications]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
@@ -867,21 +973,13 @@ mod tests {
     #[test]
     fn settings_keeps_its_key_and_slides_in_from_the_right() {
         assert_eq!(PageKind::from_key("settings"), PageKind::Settings);
-        assert!(PageKind::ALL.iter().all(|p| p.tab_index() <= PageKind::Settings.tab_index()));
+        let st = state();
+        assert!(PageKind::ALL.iter().all(|p| p.tab_index(&st) <= PageKind::Settings.tab_index(&st)));
     }
 
     #[test]
-    fn addons_is_the_last_tab_and_never_makes_the_window_taller() {
+    fn notifications_and_home_fit_the_window() {
         let mut st = state();
-        assert_eq!(tabs(&st).last(), Some(&PageKind::Addons));
-        st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st).last(), Some(&PageKind::Addons));
-        assert_eq!(PageKind::from_key("addons"), PageKind::Addons);
-        // The window is as tall as the tallest page (System, laid out for
-        // whether it shows or not); the add-ons' rows and Stocks stay under it.
-        assert!(content_height(PageKind::Addons, &st) <= content_height(PageKind::System, &st));
-        assert!(content_height(PageKind::Stocks, &st) <= content_height(PageKind::System, &st));
-        assert!(content_height(PageKind::Caffeine, &st) <= content_height(PageKind::System, &st));
         // Notifications with as many apps as it lists.
         for i in 0..poni_core::notifications::MAX_APPS {
             st.settings.notifications.remember(&format!("App.{i}"), &format!("App {i}"));
@@ -896,52 +994,11 @@ mod tests {
     }
 
     #[test]
-    fn ai_has_a_tab_only_with_studio_pro_and_never_makes_the_window_taller() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Ai), "signed out");
-        st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-        assert!(!tabs(&st).contains(&PageKind::Ai), "before the server's answer");
-        st.oyenza.pro = Some(false);
-        assert!(!tabs(&st).contains(&PageKind::Ai), "an account without Pro");
-        st.oyenza.pro = Some(true);
-        assert!(tabs(&st).contains(&PageKind::Ai), "on with Pro, nothing to switch on");
-        st.settings.set_addon(poni_core::addons::AI_USAGE.id, false);
-        assert!(!tabs(&st).contains(&PageKind::Ai), "switched off under Add-ons");
-        assert_eq!(PageKind::from_key("ai"), PageKind::Ai);
-        // Pro isn't known yet at start: an island last open on the AI tab opens on the first tab.
-        let store = Store { last_page: "ai".into(), ..Store::default() };
-        assert_eq!(AppState::new(Settings { remember_page: true, ..Settings::default() }, store).page, PageKind::ALL[0]);
-        assert!(content_height(PageKind::Ai, &st) <= content_height(PageKind::System, &st));
-    }
-
-    #[test]
-    fn system_health_and_stocks_have_a_tab_only_while_their_add_ons_are_on() {
-        for (page, addon) in [
-            (PageKind::System, poni_core::addons::SYSTEM),
-            (PageKind::Health, poni_core::addons::HEALTH),
-            (PageKind::Stocks, poni_core::addons::STOCKS),
-            (PageKind::Caffeine, poni_core::addons::CAFFEINE),
-        ] {
-            let mut st = state();
-            assert!(!tabs(&st).contains(&page), "{} is off for everyone until switched on", addon.id);
-            st.settings.set_addon(addon.id, true);
-            st.addons.insert(addon.id, poni_core::addons::Status::Ready);
-            assert!(tabs(&st).contains(&page));
-            // An island last open on its page opens on the first tab while it's off.
-            let store = Store { last_page: page.key().into(), ..Store::default() };
-            let mut settings = Settings { remember_page: true, ..Settings::default() };
-            assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::ALL[0]);
-            settings.set_addon(addon.id, true);
-            assert_eq!(AppState::new(settings, store).page, page);
-        }
-    }
-
-    #[test]
     fn notifications_is_on_wherever_the_copy_can_read_them_until_switched_off() {
-        // The download can't read other apps' notifications: no tab, nothing listens.
+        // The download can't read other apps' notifications: the tab explains how to enable listening.
         let mut st = state();
-        assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..PageKind::HIDEABLE.len() - 1], "Settings doesn't offer it");
+        assert!(!st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
+        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE);
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
@@ -955,36 +1012,11 @@ mod tests {
     }
 
     #[test]
-    fn downloads_has_a_tab_only_with_studio_pro() {
-        for (page, addon) in [(PageKind::Downloads, poni_core::addons::DOWNLOADER)] {
-            let mut st = state();
-            st.downloader_offered = true;
-            st.settings.set_addon(addon.id, true);
-            st.addons.insert(addon.id, poni_core::addons::Status::Ready);
-            assert!(!tabs(&st).contains(&page), "{}: signed out", addon.id);
-            st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-            assert!(!tabs(&st).contains(&page), "{}: before the server's answer", addon.id);
-            st.oyenza.pro = Some(false);
-            assert!(!tabs(&st).contains(&page), "{}: an account without Pro", addon.id);
-            st.oyenza.pro = Some(true);
-            assert!(tabs(&st).contains(&page), "{}", addon.id);
-            // Signed out again: gone, whatever the server said before.
-            st.oyenza.link = OyenzaLink::Off;
-            assert!(!tabs(&st).contains(&page), "{}", addon.id);
-            // Pro isn't known yet at start: an island last open on its page opens on the first tab.
-            let store = Store { last_page: page.key().into(), ..Store::default() };
-            let mut settings = Settings { remember_page: true, ..Settings::default() };
-            settings.set_addon(addon.id, true);
-            assert_eq!(AppState::new(settings, store).page, PageKind::ALL[0], "{}", addon.id);
-        }
-    }
-
-    #[test]
-    fn today_keeps_its_tiles_only_for_a_server_without_the_day() {
+    fn today_shows_local_tiles_when_offline_or_agenda_is_unavailable() {
         use crate::state::AgendaState;
         let mut st = state();
-        // Signed out: the sign-in card, so no stats are read for tiles.
-        assert!(!today::shows_tiles(&st));
+        // With no account, Today shows local system statistics.
+        assert!(today::shows_tiles(&st));
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
         assert!(!today::shows_tiles(&st), "getting the day");
         st.oyenza.agenda_state = AgendaState::Unavailable;
@@ -995,106 +1027,6 @@ mod tests {
         st.oyenza.agenda_state = AgendaState::Ready;
         assert!(!today::shows_tiles(&st));
         assert!(today::next_wake(&st).is_some_and(|t| t > st.now && t <= st.now + 60.0));
-    }
-
-    #[test]
-    fn prayer_has_a_tab_only_while_its_add_on_is_on_and_ready() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
-        st.addons.insert("sholat", poni_core::addons::Status::Ready);
-        assert!(!tabs(&st).contains(&PageKind::Prayer), "no places read yet");
-        let list = poni_core::prayer::PlaceList::parse(r#"{"places":[]}"#).unwrap();
-        st.prayer.places = Some(std::sync::Arc::new(list));
-        let row = tabs(&st);
-        assert_eq!(&row[row.len() - 2..], &[PageKind::Prayer, PageKind::Addons]);
-        assert!(content_height(PageKind::Prayer, &st) <= content_height(PageKind::Tasks, &st));
-        st.addons.insert("sholat", poni_core::addons::Status::Downloading { done: 1, total: 2 });
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
-    }
-
-    #[test]
-    fn ielts_has_a_tab_only_while_its_add_on_is_on_after_health() {
-        use PageKind::{Addons, Health, Ielts};
-        let mut st = state();
-        assert!(!tabs(&st).contains(&Ielts), "off for everyone until switched on");
-        st.addons.insert("ielts", poni_core::addons::Status::Ready);
-        st.addons.insert("health", poni_core::addons::Status::Ready);
-        assert_eq!(&tabs(&st)[7..], [Health, Ielts, Addons]);
-        // Signed out it shows the sign-in card; signed in, every state is as
-        // tall, and never taller than System: the window keeps its size.
-        let signed_out = content_height(Ielts, &st);
-        st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        let h = content_height(Ielts, &st);
-        assert!(signed_out < h && h <= content_height(PageKind::System, &st), "{signed_out} {h}");
-        for s in [poni_core::ielts::Sample::Talking, poni_core::ielts::Sample::Result, poni_core::ielts::Sample::MicDenied] {
-            st.ielts = poni_core::ielts::Coach::sample(s, 10.0);
-            assert_eq!(content_height(Ielts, &st), h);
-        }
-        // An island last open on it opens on the first tab once it's off.
-        let store = Store { last_page: "ielts".into(), ..Store::default() };
-        let mut settings = Settings { remember_page: true, ..Settings::default() };
-        assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::Oyenza);
-        // IELTS is taken down for now (`addons::TAKEN_DOWN`): someone who had
-        // it switched on, and left the island on it, opens on the first tab
-        // with no IELTS tab, signed in with Pro or not.
-        settings.set_addon("ielts", true);
-        let mut st = AppState::new(settings, store);
-        assert_eq!(st.page, PageKind::Oyenza);
-        assert_eq!(st.addon("ielts"), poni_core::addons::Status::Off);
-        st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        st.oyenza.pro = Some(true);
-        assert!(!st.ielts_on() && !tabs(&st).contains(&Ielts));
-    }
-
-    #[test]
-    fn script_has_a_tab_only_while_its_add_on_is_on() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Script), "off for everyone until switched on");
-        st.addons.insert("script", poni_core::addons::Status::Ready);
-        assert!(tabs(&st).contains(&PageKind::Script));
-        assert_eq!(tabs(&st).last(), Some(&PageKind::Addons));
-    }
-
-    #[test]
-    fn record_has_a_tab_once_the_recorder_is_installed() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Record), "no recorder: no tab");
-        st.recorder = true;
-        assert!(!tabs(&st).contains(&PageKind::Record), "a recorder that never wrote (1.0.0) can't read Record's links");
-        st.store.recorder_island = true;
-        let row = tabs(&st);
-        if cfg!(target_os = "macos") {
-            assert!(!row.contains(&PageKind::Record), "Windows only for now");
-            return;
-        }
-        assert!(row.contains(&PageKind::Record), "installing the recorder is the switch");
-        assert_eq!(row.last(), Some(&PageKind::Addons));
-        st.settings.set_addon("recorder", false);
-        assert!(!tabs(&st).contains(&PageKind::Record), "switched off: gone");
-        st.settings.set_addon("recorder", true);
-        st.addons.insert("script", poni_core::addons::Status::Ready);
-        let row = tabs(&st);
-        let at = |p| row.iter().position(|t| *t == p).unwrap();
-        assert_eq!(at(PageKind::Record), at(PageKind::Script) + 1, "beside the Script page");
-    }
-
-    #[test]
-    fn neither_the_record_page_nor_six_add_ons_make_the_window_taller() {
-        let mut st = state();
-        st.recorder = true;
-        st.store.recorder_island = true;
-        let tallest = content_height(PageKind::System, &st);
-        assert!(content_height(PageKind::Record, &st) <= tallest);
-        assert!(content_height(PageKind::Addons, &st) <= tallest, "{} > {tallest}", content_height(PageKind::Addons, &st));
-    }
-
-    #[test]
-    fn an_island_last_on_the_script_page_opens_on_the_first_tab_once_it_is_off() {
-        let store = Store { last_page: "script".into(), ..Store::default() };
-        let mut settings = Settings { remember_page: true, ..Settings::default() };
-        assert_eq!(AppState::new(settings.clone(), store.clone()).page, PageKind::ALL[0]);
-        settings.set_addon("script", true);
-        assert_eq!(AppState::new(settings, store).page, PageKind::Script);
     }
 
     #[test]

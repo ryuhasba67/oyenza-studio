@@ -315,7 +315,7 @@ pub fn draw_ears(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect, n: Notch)
                 if moving {
                     ui.request_anim();
                 }
-                oyen::peek(ui.c, &frame, left.center().x + 4.0, body.bottom() - 5.0, 22.0, body.y + 1.0);
+                oyen::peek(ui.c, &frame, left.center().x + 4.0, body.bottom() - 5.0, 22.0, body.y + 1.0, crate::seasonal::Season::of(st.settings.theme));
             }
             let time = fmt_clock(&st.local, st.settings.use_24h);
             let ts = TextStyle::body().weight(Weight::Semibold).tabular().center();
@@ -408,7 +408,7 @@ fn draw_peek(ui: &mut Ui, st: &mut AppState, body: Rect, n: Notch) {
         if moving {
             ui.request_anim();
         }
-        oyen::peek(ui.c, &frame, x, body.bottom() - 5.0, PEEK_OYEN_W, body.y + 1.0);
+        oyen::peek(ui.c, &frame, x, body.bottom() - 5.0, PEEK_OYEN_W, body.y + 1.0, crate::seasonal::Season::of(st.settings.theme));
     } else {
         let (gx, gy) = look.unwrap_or((0.0, 0.0));
         activities::draw_eyes(ui, st, x, body.center().y + gy * LOOK.1, gx * LOOK.0);

@@ -53,8 +53,6 @@ const MIC_SETTINGS: &str =
 /// The button that opens the account's page, where a voucher is used, in
 /// this page's Indonesian (the words that page puts over its voucher box).
 const VOUCHER: &str = "Punya voucher?";
-const SIGN_IN_TITLE: &str = "Latihan IELTS Speaking bareng Oyen";
-const SIGN_IN_BODY: &str = "Oyen jadi examiner IELTS kamu: nanya Part 1 sampai 3, dengerin jawabanmu, kasih band score, terus nge-roast. Masuk ke Oyenza dulu buat mulai.";
 
 pub fn height(st: &AppState) -> f32 {
     if !signed_in(st) {
@@ -77,7 +75,7 @@ fn signed_in(st: &AppState) -> bool {
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if !signed_in(st) {
         let card = Rect::new(area.x, area.y, area.w, SIGNED_OUT_H);
-        super::oyenza::sign_in_card(ui, st, card, SIGN_IN_TITLE, SIGN_IN_BODY, "ielts.sign-in");
+        ui.c.text("Speaking practice is unavailable in this build.", card, &TextStyle::body().center());
         return;
     }
     // Fixed layout height: the island's spring may still be opening.

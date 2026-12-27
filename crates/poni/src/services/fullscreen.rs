@@ -118,6 +118,7 @@ struct Watch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Tracked {
     hwnd: HWND,
+    maximized: bool,
     /// A visible foreign app window whose rect contains the island's monitor.
     spans: bool,
     /// `spans`, and frameless and not maximized: full screen on its own.
@@ -127,7 +128,7 @@ struct Tracked {
 
 impl Tracked {
     const NONE: Tracked =
-        Tracked { hwnd: HWND(std::ptr::null_mut()), spans: false, covers: false, on_island_monitor: false };
+        Tracked { hwnd: HWND(std::ptr::null_mut()), maximized: false, spans: false, covers: false, on_island_monitor: false };
 }
 
 pub struct FullscreenWatcher {
@@ -190,6 +191,9 @@ impl FullscreenWatcher {
         // Poni may start while something already runs full screen.
         if let Some(on) = reevaluate(&watch, None) {
             watch.sink.send(AppEvent::Fullscreen(on));
+        } else if !watch.fg.get().hwnd.is_invalid() {
+            // An already focused windowed game may never send another focus event.
+            watch.sink.send(AppEvent::Foreground);
         }
         Ok(me)
     }
@@ -336,6 +340,7 @@ unsafe extern "system" fn on_win_event(
         // with it (one minimized or closed, another virtual desktop).
         rescan_top(&w);
     }
+    let before = w.fg.get();
     match reevaluate(&w, None) {
         Some(on) => w.sink.send(AppEvent::Fullscreen(on)),
         // Still full-screen, but the new foreground window (a game often makes
@@ -345,6 +350,9 @@ unsafe extern "system" fn on_win_event(
         // Any other new foreground window can do the same (a browser left
         // topmost after F11, a tool's "always on top").
         None if event == EVENT_SYSTEM_FOREGROUND => w.sink.send(AppEvent::Foreground),
+        // A maximize/restore need not change the foreground or fullscreen verdict.
+        // Filter out ordinary location changes, which arrive on every drag step.
+        None if before.maximized != w.fg.get().maximized => w.sink.send(AppEvent::Foreground),
         None => {}
     }
 }
@@ -535,7 +543,7 @@ fn track(w: &Watch, hwnd: HWND, mon: HMONITOR, rect: Option<&RECT>) -> Tracked {
     };
     let spans = rect.is_some_and(|r| spans(w, hwnd, r));
     let covers = spans && !is_ordinary_window(hwnd);
-    Tracked { hwnd, spans, covers, on_island_monitor }
+    Tracked { hwnd, maximized: unsafe { IsZoomed(hwnd).as_bool() }, spans, covers, on_island_monitor }
 }
 
 /// True when `hwnd` is a visible, foreign, non-shell window whose rect

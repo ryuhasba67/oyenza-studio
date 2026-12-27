@@ -1,6 +1,6 @@
 //! The Settings window's content: every setting Oyenza Studio has, in a
 //! sidebar of sections (General, Appearance, Island, Music and lyrics,
-//! Pop-ups, Tabs, Add-ons, Focus, Prayer, Caffeine, AI, Oyenza, About), called
+//! Pop-ups, Tabs, Focus, Notifications, About), called
 //! Advanced settings. The last row of the island's Settings page (behind
 //! the gear) and the menu's Advanced settings… open it, in a window of its
 //! own: on Windows a borderless one (`settings_host.rs`), on the Mac a real
@@ -153,30 +153,25 @@ pub enum Section {
     Music,
     Popups,
     Tabs,
-    Addons,
     Focus,
     Prayer,
     Caffeine,
     Ai,
-    Oyenza,
+    Notifications,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 14] = [
+    pub const ALL: [Section; 10] = [
         Section::General,
         Section::Appearance,
         Section::Island,
         Section::Taskbar,
         Section::Music,
         Section::Popups,
+        Section::Notifications,
         Section::Tabs,
-        Section::Addons,
         Section::Focus,
-        Section::Prayer,
-        Section::Caffeine,
-        Section::Ai,
-        Section::Oyenza,
         Section::About,
     ];
 
@@ -189,12 +184,11 @@ impl Section {
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
             Section::Tabs => "Tabs",
-            Section::Addons => "Add-ons",
             Section::Focus => "Focus",
             Section::Prayer => "Prayer times",
             Section::Caffeine => "Caffeine",
             Section::Ai => "AI usage",
-            Section::Oyenza => "Oyenza account",
+            Section::Notifications => "Notifications",
             Section::About => "About",
         }
     }
@@ -209,12 +203,11 @@ impl Section {
             Section::Music => "music",
             Section::Popups => "popups",
             Section::Tabs => "tabs",
-            Section::Addons => "addons",
             Section::Focus => "focus",
             Section::Prayer => "prayer",
             Section::Caffeine => "caffeine",
             Section::Ai => "ai",
-            Section::Oyenza => "oyenza",
+            Section::Notifications => "notifications",
             Section::About => "about",
         }
     }
@@ -228,12 +221,11 @@ impl Section {
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
             Section::Tabs => Icon::App,
-            Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
             Section::Prayer => Icon::Moon,
             Section::Caffeine => Icon::Coffee,
             Section::Ai => Icon::Ai,
-            Section::Oyenza => Icon::Oyenza,
+            Section::Notifications => Icon::Bell,
             Section::About => Icon::Gear,
         }
     }
@@ -248,12 +240,11 @@ impl Section {
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
             Section::Tabs => palette::GREEN,
-            Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
             Section::Prayer => Color::hex(0x30B0A0),
             Section::Caffeine => Color::hex(0xA2845E),
             Section::Ai => palette::PURPLE,
-            Section::Oyenza => palette::ORANGE,
+            Section::Notifications => palette::ORANGE,
             Section::About => Color::hex(0x8E8E93),
         }
     }
@@ -266,7 +257,7 @@ impl Section {
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
-            Section::Oyenza => false,
+            Section::Notifications => cfg!(windows),
             _ => true,
         }
     }
@@ -326,10 +317,13 @@ pub enum Key {
     DockReserve,
     DockPreviews,
     DockNumberKeys,
+    WinV,
+    AltTab,
     DockStart,
     DockSearch,
     DockSound,
     DockClock,
+    DockHeight,
     DockSize,
     DockGap,
     HoverDelay,
@@ -338,7 +332,7 @@ pub enum Key {
     Display,
     Fullscreen,
     GameStats,
-    GamePeek,
+    GameFps, GameGpu, GameTemp, GameCpu, GameCpuTemp, GameRam,
     Lyrics,
     Pronunciation,
     MediaActivity,
@@ -412,9 +406,7 @@ pub enum Block {
     /// The themes as cards with a small picture of each.
     Themes,
     /// The Oyenza account row (the island's Settings page has the same).
-    Account,
-    /// The Add-ons page itself.
-    Addons,
+    Notifications,
     /// A dim line of text.
     Note(&'static str),
 }
@@ -437,14 +429,15 @@ const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
-const THEMES: [(Theme, &str, &str); 7] = [
+pub(crate) const THEMES: [(Theme, &str, &str); 8] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
     (Theme::Oyen, "Oyen", "Oyen lives in the island"),
     (Theme::Glass, "Glass", "Frosted glass over your screen"),
     (Theme::Pill, "Pill", "Floats just below the top edge"),
     (Theme::Diorama, "Diorama", "A little place that keeps your day"),
     (Theme::Minimal, "Minimal", "Quiet graphite, easy on the eyes"),
-    (Theme::Sakura, "Sakura", "Dark plum with cherry-blossom pink"),
+    (Theme::Sakura, "Sakura", "Cherry petals falling over rosewood"),
+    (Theme::Noel, "Noel", "Snow falling over winter green"),
 ];
 /// Start with Windows, or at login on a Mac (its menu bar says so).
 const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
@@ -485,9 +478,9 @@ fn idle_name(s: IdleStyle, theme: Theme) -> &'static str {
     }
 }
 
-/// The pages the island may open on: its tabs, but not the Add-ons "+".
+/// The island can open on any visible tab.
 fn start_pages(st: &AppState) -> Vec<PageKind> {
-    crate::pages::tabs(st).into_iter().filter(|p| *p != PageKind::Addons).collect()
+    crate::pages::tabs(st)
 }
 
 fn minutes(m: u32) -> String {
@@ -602,7 +595,17 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             }
             shows.push(item(Key::Fullscreen, "In full-screen apps", Some("Games and videos that fill the screen"), Ctl::Choice(names(&FULLSCREEN), chosen(&FULLSCREEN, s.hide_in_fullscreen))));
             if cfg!(windows) {
-                shows.push(switch(Key::GameStats, "Show FPS, GPU and CPU over games", Some("Keeps the island on top of full-screen apps"), s.game_stats));
+                shows.push(switch(Key::GameStats, "Game overlay", Some("Choose the readings shown over games"), s.game_stats));
+                if s.game_stats {
+                    shows.extend([
+                        switch(Key::GameFps, "Frame rate", None, s.game_fps),
+                        switch(Key::GameGpu, "GPU usage", None, s.game_gpu),
+                        switch(Key::GameTemp, "GPU temperature", None, s.game_temp),
+                        switch(Key::GameCpu, "CPU usage", None, s.game_cpu),
+                        switch(Key::GameCpuTemp, "CPU temperature", Some("ACPI thermal zone estimate, when available"), s.game_cpu_temp),
+                        switch(Key::GameRam, "Memory usage", None, s.game_ram),
+                    ]);
+                }
                 shows.push(item(
                     Key::GameDetect,
                     "Game detection",
@@ -616,7 +619,6 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                         }),
                     ),
                 ));
-                shows.push(switch(Key::GamePeek, "Only for a few seconds", Some("Then the island hides and adds no delay to the game"), s.game_peek));
             }
             vec![
                 Block::Group(
@@ -631,50 +633,56 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             ]
         }
         Section::Taskbar => {
-            use poni_core::settings::{DockApps, DockEdge, DockHide, DockMonitors, DockTray, DockQuick, DockBattery, DockStartLogo, DockSpeed, DockAlign};
+            use poni_core::settings::{DockApps, DockEdge, DockHide, DockMonitors, DockTray, DockStartLogo, DockSpeed, DockAlign};
             let d = &s.dock_options;
             vec![
                 Block::Group(Some("Taskbar"), vec![
                     switch(Key::Dock, "Enable dock", Some("Pinned and running apps"), s.dock),
                     switch(Key::DockReplaceWindows, "Replace Windows taskbar", Some("Restores Windows taskbar when the dock closes"), d.replace_windows),
-                    item(Key::DockEdge, "Position", None, Ctl::Choice(vec!["Auto", "Bottom", "Top", "Left", "Right"], Some(match d.edge { DockEdge::Auto => 0, DockEdge::Bottom => 1, DockEdge::Top => 2, DockEdge::Left => 3, DockEdge::Right => 4 }))),
                     item(Key::DockMonitors, "Screens", None, Ctl::Choice(vec!["All", "Primary", "Island"], Some(match d.monitors { DockMonitors::All => 0, DockMonitors::Primary => 1, DockMonitors::Island => 2 }))),
                     switch(Key::DockMonitorApps, "Only apps on this screen", None, d.monitor_apps),
-                    item(Key::DockAutoHide, "Auto-hide", None, Ctl::Choice(vec!["Never", "Maximized", "Always"], Some(match d.hide { DockHide::Never => 0, DockHide::Maximized => 1, DockHide::Always => 2 }))),
-                    switch(Key::DockSyncPins, "Sync Windows pins", Some("Import and follow Explorer taskbar pins"), d.sync_windows_pins),
-                    item(Key::DockApps, "Apps", None, Ctl::Choice(vec!["All", "Pinned", "Running"], Some(match d.apps { DockApps::All => 0, DockApps::Pinned => 1, DockApps::Running => 2 }))),
+                ]),
+                Block::Group(Some("Position & visibility"), vec![
+                    item(Key::DockEdge, "Position", None, Ctl::Choice(vec!["Auto", "Bottom", "Top", "Left", "Right"], Some(match d.edge { DockEdge::Auto => 0, DockEdge::Bottom => 1, DockEdge::Top => 2, DockEdge::Left => 3, DockEdge::Right => 4 }))),
+                    item(Key::DockAlign, "Vertical alignment", None, Ctl::Choice(vec!["Start", "Centre"], Some(match d.vertical_align { DockAlign::Start => 0, DockAlign::Centre => 1 }))),
+                    item(Key::DockAutoHide, "Auto-hide", Some("Always visible on the desktop"), Ctl::Choice(vec!["Never", "Maximized"], Some(match d.hide { DockHide::Never => 0, DockHide::Maximized => 1 }))),
+                    switch(Key::DockHideFullscreen, "Hide in fullscreen", None, d.hide_fullscreen),
+                    switch(Key::DockReserve, "Reserve screen space", Some("When replacing Windows taskbar and auto-hide is off"), d.reserve_space),
+                ]),
+                Block::Group(Some("Layout & size"), vec![
                     switch(Key::DockFloating, "Floating", None, d.floating),
                     switch(Key::DockWidth, "Full width", None, d.full_width),
-                    switch(Key::DockZoom, "Magnify icons", None, d.zoom),
-                    item(Key::DockSpeed, "Animation speed", None, Ctl::Choice(vec!["Slow", "Normal", "Fast"], Some(match d.speed { DockSpeed::Slow => 0, DockSpeed::Normal => 1, DockSpeed::Fast => 2 }))),
-                    item(Key::DockAlign, "Vertical alignment", None, Ctl::Choice(vec!["Start", "Centre"], Some(match d.vertical_align { DockAlign::Start => 0, DockAlign::Centre => 1 }))),
-                    switch(Key::DockReserve, "Reserve screen space", Some("When replacing Windows taskbar and auto-hide is off"), d.reserve_space),
-                    switch(Key::DockPreviews, "Live window previews", None, d.previews),
-                    switch(Key::DockBadges, "Notification badges", None, d.badges),
-                    switch(Key::DockNumberKeys, "Win + 1 to 9", None, d.number_keys),
-                    switch(Key::DockHideFullscreen, "Hide in fullscreen", None, d.hide_fullscreen),
+                    item(Key::DockHeight, "Taskbar height", Some("Thickness on vertical edges"), Ctl::Stepper(if d.height == 0 { "Auto".into() } else { d.height.to_string() })),
                     item(Key::DockSize, "Icon size", None, Ctl::Stepper(format!("{}", d.size))),
                     item(Key::DockGap, "Screen gap", None, Ctl::Stepper(format!("{}", d.gap))),
                     item(Key::DockIconScale, "Icon scale", None, Ctl::Stepper(format!("{}%", d.icon_scale))),
+                ]),
+                Block::Group(Some("Appearance & motion"), vec![
                     switch(Key::DockGlass, "Glass blur", Some("Windows compositor backdrop"), d.glass_blur),
                     item(Key::DockOpacity, "Opacity", None, Ctl::Stepper(format!("{}%", d.opacity))),
-                    switch(Key::DockFollowTheme, "Follow island accent", None, d.follow_theme),
+                    switch(Key::DockFollowTheme, "Follow island theme", Some("Sync accent and Glass with Start and taskbar"), d.follow_theme),
+                    switch(Key::DockZoom, "Magnify icons", None, d.zoom),
+                    item(Key::DockSpeed, "Animation speed", None, Ctl::Choice(vec!["Slow", "Normal", "Fast"], Some(match d.speed { DockSpeed::Slow => 0, DockSpeed::Normal => 1, DockSpeed::Fast => 2 }))),
                 ]),
-                Block::Group(Some("Buttons"), vec![
-                    item(Key::DockTray, "Tray icons", None, Ctl::Choice(vec!["Off", "Primary", "All"], Some(match d.tray { DockTray::None => 0, DockTray::Primary => 1, DockTray::All => 2 }))),
+                Block::Group(Some("Apps & windows"), vec![
+                    switch(Key::DockSyncPins, "Sync Windows pins", Some("Import and follow Explorer taskbar pins"), d.sync_windows_pins),
+                    item(Key::DockApps, "Apps", None, Ctl::Choice(vec!["All", "Pinned", "Running"], Some(match d.apps { DockApps::All => 0, DockApps::Pinned => 1, DockApps::Running => 2 }))),
+                    switch(Key::DockPreviews, "Live window previews", None, d.previews),
+                    switch(Key::DockBadges, "Notification badges", None, d.badges),
+                ]),
+                Block::Group(Some("Shortcuts"), vec![
+                    switch(Key::WinV, "Win + V", Some("Open Windows clipboard history on the island"), d.win_v),
+                    switch(Key::AltTab, "Alt + Tab", Some("Live window switcher · type to filter · Del to close"), d.alt_tab),
+                    switch(Key::DockNumberKeys, "Win + 1 to 9", None, d.number_keys),
+                ]),
+                Block::Group(Some("Start & search"), vec![
                     switch(Key::DockStart, "Start", None, d.start),
+                    item(Key::DockStartLogo, "Start logo", None, Ctl::Choice(vec!["Oyen", "Accent", "White", "Windows"], Some(if d.start_cat { 0 } else { match d.start_logo { DockStartLogo::Accent => 1, DockStartLogo::White => 2, DockStartLogo::Windows => 3 } }))),
                     switch(Key::DockSearch, "Search", Some("Opens search on the island"), d.search),
+                ]),
+                Block::Group(Some("System tray & sound"), vec![
+                    item(Key::DockTray, "Tray icons", None, Ctl::Choice(vec!["Off", "Primary", "All"], Some(match d.tray { DockTray::None => 0, DockTray::Primary => 1, DockTray::All => 2 }))),
                     switch(Key::DockSound, "Volume", Some("Opens Control on the island"), d.sound),
-                    switch(Key::DockClock, "Clock", None, d.clock),
-                    item(Key::DockStartLogo, "Start logo", None, Ctl::Choice(vec!["Accent", "White", "Windows"], Some(match d.start_logo { DockStartLogo::Accent => 0, DockStartLogo::White => 1, DockStartLogo::Windows => 2 }))),
-                    switch(Key::DockMic, "Microphone", None, d.mic),
-                    switch(Key::DockNetwork, "Network", None, d.network),
-                    switch(Key::DockNetSpeed, "Network speed", None, d.net_speed),
-                    item(Key::DockQuick, "Quick settings", None, Ctl::Choice(vec!["Off", "Auto", "Always"], Some(match d.quick { DockQuick::Off => 0, DockQuick::Auto => 1, DockQuick::Always => 2 }))),
-                    item(Key::DockBattery, "Battery opens", None, Ctl::Choice(vec!["Control", "Today", "Windows"], Some(match d.battery { DockBattery::Control => 0, DockBattery::Today => 1, DockBattery::Windows => 2 }))),
-                    switch(Key::DockLanguage, "Keyboard language", None, d.language),
-                    switch(Key::DockDesktop, "Show desktop strip", None, d.desktop),
-                    switch(Key::DockDesktopLine, "Show desktop line", None, d.desktop_line),
                     switch(Key::DockWheelVolume, "Wheel changes volume", None, d.wheel_volume),
                 ]),
             ]
@@ -710,13 +718,16 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let tabs = crate::pages::hideable_tabs(st)
                 .iter()
                 .map(|&p| {
-                    let sub = (p == PageKind::Notifications).then_some("Messages from WhatsApp, Telegram and your phone");
+                    let sub = match p {
+                        PageKind::Notifications => Some("Notifications from Windows apps"),
+                        PageKind::System => Some("CPU, memory, drives, network and battery"),
+                        _ => None,
+                    };
                     item(Key::Tab(p), p.title(), sub, Ctl::Switch(Some(!st.tab_hidden(p))))
                 })
                 .collect();
-            vec![Block::Group(Some("When the island opens"), open), Block::Group(Some("Tabs in the island"), tabs), Block::Note("Oyenza and the add-ons' pages always have a tab.")]
+            vec![Block::Group(Some("When the island opens"), open), Block::Group(Some("Tabs in the island"), tabs), Block::Note("Drag tabs on the island to reorder them. Home always stays visible.")]
         }
-        Section::Addons => vec![Block::Addons],
         Section::Focus => {
             let p = &s.pomodoro;
             let every = match p.long_every {
@@ -792,7 +803,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 Block::Note("Add what you drink on the island's Caffeine page."),
             ]
         }
-        Section::Oyenza => vec![Block::Account],
+        Section::Notifications => vec![Block::Notifications],
         Section::About => vec![
             Block::Version,
             Block::Group(
@@ -944,6 +955,12 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
             Act::Pick(i) if i < FULLSCREEN.len() => s.hide_in_fullscreen = FULLSCREEN[i].0,
             _ => return,
         },
+        Key::GameFps => s.game_fps = !s.game_fps,
+        Key::GameGpu => s.game_gpu = !s.game_gpu,
+        Key::GameTemp => s.game_temp = !s.game_temp,
+        Key::GameCpu => s.game_cpu = !s.game_cpu,
+        Key::GameCpuTemp => s.game_cpu_temp = !s.game_cpu_temp,
+        Key::GameRam => s.game_ram = !s.game_ram,
         Key::GameStats => s.game_stats = !s.game_stats,
         Key::Dock => s.dock = !s.dock,
         Key::DockEdge => if let Act::Pick(i) = act {
@@ -956,7 +973,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         } else { return; },
         Key::DockAutoHide => if let Act::Pick(i) = act {
             use poni_core::settings::DockHide;
-            s.dock_options.hide = [DockHide::Never, DockHide::Maximized, DockHide::Always].get(i).copied().unwrap_or_default();
+            s.dock_options.hide = [DockHide::Never, DockHide::Maximized].get(i).copied().unwrap_or_default();
         } else { return; },
         Key::DockMonitorApps => s.dock_options.monitor_apps = !s.dock_options.monitor_apps,
         Key::DockSyncPins => s.dock_options.sync_windows_pins = !s.dock_options.sync_windows_pins,
@@ -989,6 +1006,8 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::DockWheelVolume => s.dock_options.wheel_volume = !s.dock_options.wheel_volume,
         Key::DockReserve => s.dock_options.reserve_space = !s.dock_options.reserve_space,
         Key::DockPreviews => s.dock_options.previews = !s.dock_options.previews,
+        Key::WinV => s.dock_options.win_v = !s.dock_options.win_v,
+        Key::AltTab => s.dock_options.alt_tab = !s.dock_options.alt_tab,
         Key::DockNumberKeys => s.dock_options.number_keys = !s.dock_options.number_keys,
         Key::DockGlass => s.dock_options.glass_blur = !s.dock_options.glass_blur,
         Key::DockOpacity => s.dock_options.opacity = (s.dock_options.opacity as i32 + step * 5).clamp(30, 100) as u32,
@@ -1004,7 +1023,8 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         } else { return; },
         Key::DockStartLogo => if let Act::Pick(i) = act {
             use poni_core::settings::DockStartLogo;
-            s.dock_options.start_logo = [DockStartLogo::Accent, DockStartLogo::White, DockStartLogo::Windows].get(i).copied().unwrap_or_default();
+            s.dock_options.start_cat = i == 0;
+            if i > 0 { s.dock_options.start_logo = [DockStartLogo::Accent, DockStartLogo::White, DockStartLogo::Windows].get(i - 1).copied().unwrap_or_default(); }
         } else { return; },
         Key::DockReplaceWindows => s.dock_options.replace_windows = !s.dock_options.replace_windows,
         Key::DockHideFullscreen => s.dock_options.hide_fullscreen = !s.dock_options.hide_fullscreen,
@@ -1012,6 +1032,12 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::DockSearch => s.dock_options.search = !s.dock_options.search,
         Key::DockSound => s.dock_options.sound = !s.dock_options.sound,
         Key::DockClock => s.dock_options.clock = !s.dock_options.clock,
+        Key::DockHeight => {
+            let d = &mut s.dock_options;
+            let base = if d.height == 0 { d.size + 16 } else { d.height };
+            let height = base as i32 + step * 4;
+            d.height = if height < 32 || height == d.size as i32 + 16 { 0 } else { height.min(104) as u32 };
+        }
         Key::DockSize => s.dock_options.size = (s.dock_options.size as i32 + step * 4).clamp(32, 72) as u32,
         Key::DockGap => s.dock_options.gap = (s.dock_options.gap as i32 + step * 2).clamp(0, 24) as u32,
         Key::GameDetect => {
@@ -1022,7 +1048,6 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
                 return;
             }
         }
-        Key::GamePeek => s.game_peek = !s.game_peek,
         Key::Lyrics => s.lyrics = !s.lyrics,
         Key::Pronunciation => s.lyrics_pronunciation = !s.lyrics_pronunciation,
         Key::MediaActivity => s.show_media_activity = !s.show_media_activity,
@@ -1600,8 +1625,7 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
             }
         }
         Block::Themes => GROUP_TITLE_H + theme_cards_h(),
-        Block::Account => 72.0,
-        Block::Addons => crate::pages::addons::height(st),
+        Block::Notifications => crate::pages::notifications::settings_height(st) + 28.0,
         Block::Note(_) => 18.0,
     }
 }
@@ -1630,6 +1654,31 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
             }
             let card = Rect::new(r.x, y, r.w, r.bottom() - y);
             fill_group(ui, card, sf.group);
+            // Use one highlight per card. Its position follows the pointer across adjoining options.
+            let key = wid_n("settingswin.hover", bi as u64);
+            let mut offset = 0.0;
+            let target = items.iter().find_map(|it| {
+                let row = Rect::new(card.x, card.y + offset, card.w, row_h(it));
+                offset += row.h;
+                (visible(row, view).is_some_and(|hit| ui.hovered(hit)) && !matches!(it.ctl, Ctl::Switch(None))).then_some(row)
+            });
+            let alpha = m.fade(mkey(key, K_WASH), if target.is_some() { 1.0 } else { 0.0 }, WASH);
+            let pos = mkey(key, K_Y);
+            let size = mkey(key, K_W);
+            if alpha > 0.0 {
+                let (dy, h) = match target {
+                    Some(row) => (row.y - card.y, row.h),
+                    None => (m.vals.get(&pos).map_or(0.0, |v| v.0), m.vals.get(&size).map_or(0.0, |v| v.0)),
+                };
+                let y = m.slide(pos, dy, WASH);
+                let height = m.slide(size, h, WASH);
+                if alpha < 1.0 || y != dy || height != h { m.cover(card); }
+                let wash = Rect::new(card.x, card.y + y, card.w, height).inset(3.0, 2.0);
+                ui.c.fill_rrect(wash, 9.0, Color::white(0.065 * alpha));
+            } else {
+                m.vals.remove(&pos);
+                m.vals.remove(&size);
+            }
             let accent = st.accent;
             let px = 1.0 / ui.c.scale().max(0.5);
             for (i, it) in items.iter().enumerate() {
@@ -1646,13 +1695,10 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         }
         Block::Version => draw_version(ui, st, r, view, sf),
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
-        Block::Account => {
+        Block::Notifications => {
             fill_group(ui, r, sf.group);
-            if visible(r, view).is_some_and(|v| v.h >= r.h - 0.5) {
-                crate::pages::settings::draw_account(ui, st, r.inset(ROW_PAD, 14.0));
-            }
+            crate::pages::notifications::draw_settings(ui, st, r.inset(ROW_PAD, 14.0));
         }
-        Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next
@@ -1683,7 +1729,7 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
                 (Some(_), Some(hit)) => ui.button(rid, hit),
                 _ => Default::default(),
             };
-            let to = if resp.pressed { 0.07 } else if resp.hovered { 0.04 } else { 0.0 };
+            let to = if resp.pressed { 0.04 } else { 0.0 };
             let wash = m.fade(mkey(rid, K_WASH), to, WASH);
             if wash != to {
                 m.cover(row);
@@ -2028,15 +2074,23 @@ fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
     let cx = screen.center().x;
     let clock = TextStyle::caption().weight(Weight::Semibold).tabular().center();
     match theme {
-        Theme::Classic | Theme::Oyen | Theme::Glass | Theme::Minimal | Theme::Sakura => {
+        Theme::Classic | Theme::Oyen | Theme::Glass | Theme::Minimal | Theme::Sakura | Theme::Noel => {
             let body = Rect::new(cx - 34.0, screen.y, 68.0, 20.0);
             let (fill, border) = match theme {
                 Theme::Glass => (Color::white(0.30), Some(Color::white(0.45))),
+                Theme::Noel => (poni_core::look::NOEL.ground, Some(poni_core::look::NOEL.border)),
                 Theme::Minimal => (Color::hex(0x161618), Some(Color::white(0.10))),
-                Theme::Sakura => (Color::hex(0x1E1419), Some(Color::hex(0xF4A7BC))),
+                Theme::Sakura => (poni_core::look::SAKURA.ground, Some(poni_core::look::SAKURA.border)),
                 _ => (palette::ISLAND, None),
             };
             c.notch(body, 9.0, 5.0, fill, border);
+            let season = crate::seasonal::Season::of(theme);
+            if season != crate::seasonal::Season::None {
+                season.fall(c, body, 9.0, 1.25);
+                let rail = Rect::new(screen.x + 12.0, screen.bottom() - 15.0, screen.w - 24.0, 10.0);
+                c.fill_rrect(rail, 5.0, fill);
+                season.cap(c, rail, 5.0, |_| rail.y);
+            }
             if theme == Theme::Oyen {
                 // Oyen's eyes peek over the island's edge.
                 for dx in [-6.0, 6.0] {
@@ -2198,7 +2252,7 @@ mod tests {
     fn notifications_switches_off_under_tabs_only_where_the_copy_can_read_them() {
         let mut st = state();
         let listed = |st: &AppState| row(Section::Tabs, st, Key::Tab(PageKind::Notifications)).is_some();
-        assert!(!listed(&st), "the download has no Notifications");
+        assert!(listed(&st));
         st.notify_can = true;
         assert!(listed(&st) && st.notifications_on(), "on from the start in the Store copy");
         apply(&mut st, Key::Tab(PageKind::Notifications), Act::Toggle);
@@ -2208,32 +2262,24 @@ mod tests {
     }
 
     #[test]
-    fn prayer_has_a_section_only_while_its_add_on_is_on() {
-        let st = state();
-        assert!(!sections(&st).contains(&Section::Prayer));
-        assert_eq!(sections(&st).first(), Some(&Section::General));
-        assert_eq!(sections(&st).last(), Some(&Section::About));
+    fn system_is_a_tab_and_its_history_follows_the_switch() {
+        let mut st = state();
+        let key = Key::Tab(PageKind::System);
+        assert!(row(Section::Tabs, &st, key).is_some());
+        assert!(!st.system_on() && !st.settings.system_history_on());
+        apply(&mut st, key, Act::Toggle);
+        assert!(st.system_on() && st.settings.system_history_on());
+        assert!(start_pages(&st).contains(&PageKind::System));
+        assert!(row(Section::General, &st, Key::SystemHistory).is_some());
+        apply(&mut st, key, Act::Toggle);
+        assert!(!st.system_on() && !st.settings.system_history_on());
+        assert!(!start_pages(&st).contains(&PageKind::System));
+        assert!(st.cmds.iter().any(|c| matches!(c, Command::SaveSettings)));
+        assert!(!sections(&st).iter().any(|s| matches!(s.key(), "addons" | "ai" | "prayer" | "caffeine")));
     }
 
-    /// Caffeine switched on, as its switch on the Add-ons page leaves it.
     fn with_caffeine() -> AppState {
-        let mut s = Settings::default();
-        s.set_addon(poni_core::addons::CAFFEINE.id, true);
-        AppState::new(s, Store::default())
-    }
-
-    #[test]
-    fn caffeine_has_a_section_only_while_its_add_on_is_on() {
-        assert!(!sections(&state()).contains(&Section::Caffeine));
-        let mut st = with_caffeine();
-        let list = sections(&st);
-        // After Focus (and Prayer times while that is on), with its cup.
-        let at = list.iter().position(|s| *s == Section::Caffeine).expect("its section");
-        assert_eq!((list[at - 1], list.last()), (Section::Focus, Some(&Section::About)));
-        assert_eq!((Section::Caffeine.title(), Section::Caffeine.key(), Section::Caffeine.icon()), ("Caffeine", "caffeine", Icon::Coffee));
-        // Switched off, it goes from the sidebar (an open window shows General).
-        st.addons.insert(poni_core::addons::CAFFEINE.id, poni_core::addons::Status::Off);
-        assert!(!sections(&st).contains(&Section::Caffeine));
+        state()
     }
 
     #[test]
@@ -2378,12 +2424,13 @@ mod tests {
             Theme::Diorama => 4,
             Theme::Minimal => 5,
             Theme::Sakura => 6,
+            Theme::Noel => 7,
         }
     }
 
     #[test]
     fn every_theme_has_a_card_in_the_pickers_order() {
-        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura"]);
+        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"]);
         for (i, (theme, name, line)) in THEMES.iter().enumerate() {
             assert_eq!(place(*theme), i, "{name}");
             assert!(!line.is_empty(), "{name} says what it is");
@@ -2395,10 +2442,10 @@ mod tests {
         // The content column: the card less the sidebar and the padding.
         let r = Rect::new(SIDEBAR_W + PAD, CONTENT_Y, CARD_W - SIDEBAR_W - 2.0 * PAD, block_h(&state(), &Block::Themes));
         let cards: Vec<Rect> = (0..THEMES.len()).map(|i| theme_card(r, i)).collect();
-        // Seven themes: three, three, then one, the same size.
+        // Eight themes: three, three, then two, the same size.
         assert_eq!(cards.iter().filter(|c| c.y == cards[0].y).count(), 3);
         assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 3);
-        assert_eq!(cards.iter().filter(|c| c.y == cards[6].y).count(), 1);
+        assert_eq!(cards.iter().filter(|c| c.y == cards[6].y).count(), 2);
         assert_eq!(r.h, GROUP_TITLE_H + 3.0 * THEME_CARD_H + 2.0 * THEME_GAP);
         for (i, c) in cards.iter().enumerate() {
             assert_eq!((c.w, c.h), (180.0, THEME_CARD_H), "card {i}");

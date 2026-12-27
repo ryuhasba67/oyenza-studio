@@ -1,0 +1,376 @@
+//! Read the same shell export as Export-StartLayout. Never alter Windows pins.
+use super::*;
+use std::sync::{Arc, Mutex};
+use windows::core::{IUnknown_Vtbl, GUID, HRESULT};
+use windows::Win32::System::Com::{CoCreateGuid, CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+windows_core::imp::define_interface!(IStartLayoutCmdlet, LayoutVtbl, 0x0bac4102_61e9_48a5_93dd_d295aba65369);
+#[repr(C)]
+pub struct LayoutVtbl {
+    base: IUnknown_Vtbl,
+    export: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR) -> HRESULT,
+}
+
+fn export() -> Option<serde_json::Value> {
+    // First IUnknown method after Release on IStartLayoutCmdlet (LPWStr).
+    let class = GUID::from_u128(0x75ab852c_0441_46d4_a205_ef0a33f98255);
+    let layout: IStartLayoutCmdlet = unsafe { CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let file = std::env::temp_dir().join(format!("oyenza-{:?}.json", unsafe { CoCreateGuid() }.ok()?));
+    let path = HSTRING::from(file.as_os_str());
+    let result = unsafe { (layout.vtable().export)(layout.as_raw(), PCWSTR(path.as_ptr())) };
+    let bytes = result.ok().ok().and_then(|_| std::fs::read(&file).ok());
+    let _ = std::fs::remove_file(file);
+    let bytes = bytes?;
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
+}
+
+#[derive(Clone)]
+pub(super) struct Tile {
+    pub label: String,
+    pub path: String,
+    pub icon: Option<Image>,
+    pub children: Vec<Tile>,
+}
+impl Tile {
+    // Filter the displayed copy after grouping. Filtering the flattened
+    // export would shift the boundaries of every folder after this pin.
+    pub(super) fn visible(&mut self, hidden: &[String]) -> bool {
+        if self.children.is_empty() {
+            return !hidden.iter().any(|p| p.eq_ignore_ascii_case(&self.path));
+        }
+        self.children.retain_mut(|child| child.visible(hidden));
+        !self.children.is_empty()
+    }
+
+    fn app(path: String) -> Self {
+        let name = crate::dock_pins::display_name(&path).unwrap_or_else(|| name_of(&path));
+        Self {
+            label: clean_label(&name).to_owned(),
+            icon: icon_of(&path),
+            path,
+            children: Vec::new(),
+        }
+    }
+    pub fn open(&self) {
+        if let Some(id) = crate::dock_pins::app_id(&self.path) {
+            crate::shell::open_app(id);
+        } else {
+            crate::shell::open(&self.path);
+        }
+    }
+}
+
+fn shortcut_path(raw: &str) -> Option<String> {
+    let mut path = raw.to_owned();
+    for key in [
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "ProgramData",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "SystemRoot",
+    ] {
+        let token = format!("%{key}%");
+        if raw.get(..token.len()).is_some_and(|s| s.eq_ignore_ascii_case(&token)) {
+            path = format!("{}{}", std::env::var(key).ok()?, &raw[token.len()..]);
+            break;
+        }
+    }
+    let p = std::path::Path::new(&path);
+    (p.is_absolute() && p.extension()?.eq_ignore_ascii_case("lnk")).then_some(path)
+}
+
+// Windows exports the contents of each folder inline. The pinned grid's
+// accessibility peers provide the missing boundaries even while Start is closed.
+fn grid() -> Option<Vec<(String, usize)>> {
+    use windows::core::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+    unsafe {
+        let mut hwnd = HWND::default();
+        while let Ok(h) = FindWindowExW(None, hwnd, w!("Windows.UI.Core.CoreWindow"), None) {
+            hwnd = h;
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if !crate::services::sysmon::exe_path(pid).is_some_and(|p| name_of(&p).eq_ignore_ascii_case("StartMenuExperienceHost")) {
+                continue;
+            }
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let root = ui.ElementFromHandle(h).ok()?;
+            let by_id = ui
+                .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("PinnedList"))
+                .ok()?;
+            let list = root.FindFirst(TreeScope_Descendants, &by_id).ok()?;
+            let cells = list.FindAll(TreeScope_Children, &ui.CreateTrueCondition().ok()?).ok()?;
+            let mut result = Vec::new();
+            for i in 0..cells.Length().ok()?.min(256) {
+                let cell = cells.GetElement(i).ok()?;
+                let name = cell.CurrentName().ok()?.to_string();
+                if !cell.CurrentAutomationId().ok()?.is_empty() {
+                    result.push((name, 0));
+                } else {
+                    let (label, description) = name.rsplit_once(',')?;
+                    let count = description
+                        .split(|c: char| !c.is_ascii_digit())
+                        .find(|n| !n.is_empty())?
+                        .parse::<usize>()
+                        .ok()?;
+                    if count == 0 || count > 256 {
+                        return None;
+                    }
+                    result.push((label.trim().to_owned(), count));
+                }
+            }
+            return Some(result);
+        }
+    }
+    None
+}
+
+fn group(pins: Vec<Tile>, grid: Vec<(String, usize)>) -> Vec<Tile> {
+    // A stale/virtualized grid must never swallow or shift a shortcut.
+    if grid.iter().map(|(_, n)| (*n).max(1)).sum::<usize>() != pins.len() {
+        return pins;
+    }
+    let mut source = pins.into_iter();
+    grid.into_iter()
+        .map(|(label, count)| {
+            if count == 0 {
+                let mut tile = source.next().unwrap();
+                if !label.is_empty() {
+                    tile.label = label;
+                }
+                tile
+            } else {
+                Tile {
+                    label,
+                    children: source.by_ref().take(count).collect(),
+                    path: String::new(),
+                    icon: None,
+                }
+            }
+        })
+        .collect()
+}
+
+fn pinned_list(value: &serde_json::Value) -> Vec<Tile> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(256)
+        .filter_map(|v| {
+            if let Some(folder) = v.get("folder") {
+                let children = pinned_list(&folder["pinnedList"]);
+                return (!children.is_empty()).then(|| Tile {
+                    label: folder["name"].as_str().unwrap_or("Folder").into(),
+                    children,
+                    icon: None,
+                    path: String::new(),
+                });
+            }
+            let path = if let Some(s) = v["desktopAppLink"].as_str() {
+                shortcut_path(s)?
+            } else {
+                let id = v["packagedAppId"].as_str().or_else(|| v["desktopAppId"].as_str())?;
+                if !crate::shell::app_id_ok(id) {
+                    return None;
+                }
+                format!("shell:AppsFolder\\{id}")
+            };
+            Some(Tile::app(path))
+        })
+        .collect()
+}
+
+#[derive(Default)]
+pub(super) struct Profile {
+    pub name: String,
+    pub email: String,
+    pub photo: Option<Image>,
+}
+
+fn account_email(name: &str) -> Option<String> {
+    use windows::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NetUserGetInfo, USER_INFO_24};
+    let mut buf = std::ptr::null_mut();
+    // Level 24 returns the online identity associated with this local Windows login.
+    unsafe {
+        if NetUserGetInfo(None, &HSTRING::from(name), 24, &mut buf) != 0 || buf.is_null() { return None; }
+        let info = &*buf.cast::<USER_INFO_24>();
+        let principal = info.usri24_internet_principal_name;
+        let email = (info.usri24_internet_identity.as_bool() && !principal.is_null()).then(|| principal.to_string().ok()).flatten();
+        NetApiBufferFree(Some(buf.cast()));
+        email.filter(|s| s.contains('@'))
+    }
+}
+
+fn profile() -> Profile {
+    use crate::dock_tray::settings::reg_text;
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    use windows::System::{User, UserPictureSize, KnownUserProperties};
+    let mut name = std::env::var("USERNAME").unwrap_or_else(|_| "Account".into());
+    if let Some(first) = name.get_mut(..1) { first.make_ascii_uppercase(); }
+    let mut user = Profile { name, ..Default::default() };
+    let Some(sid) = crate::services::frames::account_sid_string() else { return user };
+    user.email = account_email(&user.name)
+        .or_else(|| {
+            let value = User::GetDefault().ok()?.GetPropertyAsync(&KnownUserProperties::PrincipalName().ok()?).ok()?.get().ok()?;
+            let principal = value.cast::<windows::Foundation::IPropertyValue>().ok()?.GetString().ok()?.to_string();
+            principal.contains('@').then_some(principal)
+        })
+        .unwrap_or_default();
+    let key = HSTRING::from(format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}"));
+    let decode = |path: String| {
+        if !std::path::Path::new(&path).is_absolute() || path.starts_with(r"\\") || std::fs::metadata(&path).ok()?.len() > 8_388_608 { return None; }
+        crate::services::imaging::decode_bytes(&std::fs::read(path).ok()?, 96).ok()
+    };
+    user.photo = [w!("Image96"), w!("Image192"), w!("Image48"), w!("Image240"), w!("Image448")]
+        .into_iter().find_map(|size| reg_text(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), size).and_then(decode))
+        .or_else(|| {
+            let image = User::GetDefault().ok()?.GetPictureAsync(UserPictureSize::Size64x64).ok()?.get().ok()?;
+            crate::services::media::preview_bitmap(&image)
+        });
+    user
+}
+
+#[derive(Default)]
+pub(super) struct Layout {
+    pub profile: Profile,
+    pub pinned: Vec<Tile>,
+    pub recent: Vec<Tile>,
+}
+pub(super) fn load(removed: &[String]) -> Layout {
+    let pinned = export().map(|v| pinned_list(&v["pinnedList"])).unwrap_or_default();
+    let pinned = if pinned.is_empty() {
+        pinned
+    } else {
+        group(pinned, grid().unwrap_or_default())
+    };
+    let mut links: Vec<_> = crate::services::search::shortcuts()
+        .into_iter()
+        .filter_map(|e| {
+            let meta = std::fs::metadata(&e.target).ok()?;
+            Some((meta.created().or_else(|_| meta.modified()).ok()?, e))
+        })
+        .collect();
+    links.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
+    let mut seen = std::collections::HashSet::new();
+    let recent = links
+        .into_iter()
+        .filter(|(_, e)| !removed.iter().any(|p| p.eq_ignore_ascii_case(&e.target)))
+        .filter(|(_, e)| seen.insert(e.name.to_lowercase()))
+        .take(6)
+        .map(|(_, e)| Tile::app(e.target))
+        .collect();
+    Layout { pinned, recent, profile: profile() }
+}
+
+// Warm the first snapshot when Start becomes available. Refresh on open,
+// off the window thread. Never queue workers on repeated clicks.
+pub(super) static CACHE: Mutex<(Option<Arc<Layout>>, bool)> = Mutex::new((None, false));
+pub(crate) fn has_snapshot() -> bool { snapshot().is_some() }
+pub(super) fn snapshot() -> Option<Arc<Layout>> {
+    CACHE.lock().ok()?.0.clone()
+}
+pub(crate) fn invalidate() {
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.0 = None;
+    }
+}
+pub(crate) fn refresh(sink: crate::events::EventSink, removed: &[String]) {
+    let Ok(mut cache) = CACHE.lock() else { return };
+    if cache.1 {
+        return;
+    }
+    cache.1 = true;
+    let removed = removed.to_vec();
+    if std::thread::Builder::new()
+        .name("poni-start".into())
+        .spawn(move || {
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let layout = load(&removed);
+            if com.is_ok() {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+            if let Ok(mut state) = CACHE.lock() {
+                state.0 = Some(Arc::new(layout));
+                state.1 = false;
+            }
+            sink.send(crate::events::AppEvent::DockStartReady);
+        })
+        .is_err()
+    {
+        cache.1 = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hidden_pins_preserve_other_folders_and_the_original_layout() {
+        let app = |path: &str| Tile {
+            label: "Same name".into(),
+            path: path.into(),
+            icon: None,
+            children: vec![],
+        };
+        let pins = group(
+            vec![app("a.lnk"), app("b.lnk"), app("c.lnk"), app("d.lnk"), app("e.lnk")],
+            vec![("Tools".into(), 2), ("Mail".into(), 0), ("Work".into(), 2)],
+        );
+        let mut view = pins.clone();
+        view.retain_mut(|t| t.visible(&["A.lnk".into(), "c.lnk".into()]));
+        assert_eq!(view.len(), 2);
+        assert_eq!(view[0].children.len(), 1);
+        assert_eq!(view[0].children[0].path, "b.lnk");
+        view.retain_mut(|t| t.visible(&["b.lnk".into()]));
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].label, "Work");
+        assert_eq!(view[0].children.len(), 2);
+        assert_eq!(pins.len(), 3);
+        assert_eq!(pins[0].children.len(), 2);
+    }
+    #[test]
+    fn folder_counts_must_match_before_grouping() {
+        let tile = Tile {
+            label: "A".into(),
+            icon: None,
+            path: "a.lnk".into(),
+            children: Vec::new(),
+        };
+        let pins = vec![tile; 4];
+        let grouped = group(pins.clone(), vec![("A".into(), 0), ("Tools".into(), 2), ("B".into(), 0)]);
+        assert_eq!(grouped.len(), 3);
+        assert_eq!(grouped[1].children.len(), 2);
+        assert_eq!(grouped[2].label, "B");
+        assert_eq!(group(pins, vec![("Bad".into(), 3)]).len(), 4);
+    }
+    #[test]
+    #[ignore = "requires Windows 11 Start shell"]
+    fn real_start_export() {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        }
+        let v = export().expect("Start export");
+        let pins = pinned_list(&v["pinnedList"]);
+        assert_eq!(pins.len(), v["pinnedList"].as_array().unwrap().len());
+        println!(
+            "{} pins, {} with icons",
+            pins.len(),
+            pins.iter().filter(|t| t.icon.is_some()).count()
+        );
+        let total = pins.len();
+        let grouped = group(pins, grid().expect("pinned grid"));
+        println!(
+            "{} slots, {} folders",
+            grouped.len(),
+            grouped.iter().filter(|t| !t.children.is_empty()).count()
+        );
+        assert_eq!(total, grouped.iter().map(|p| p.children.len().max(1)).sum::<usize>());
+        assert!(!grouped.is_empty());
+    }
+}

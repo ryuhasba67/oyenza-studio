@@ -127,7 +127,7 @@ fn reg_dword(root: HKEY, sub: PCWSTR, name: PCWSTR) -> Option<u32> {
     (r == ERROR_SUCCESS).then_some(v)
 }
 
-fn reg_text(root: HKEY, sub: PCWSTR, name: PCWSTR) -> Option<String> {
+pub(crate) fn reg_text(root: HKEY, sub: PCWSTR, name: PCWSTR) -> Option<String> {
     let mut buf = [0u16; 1024];
     let mut len = (buf.len() * 2) as u32;
     let r = unsafe { RegGetValueW(root, sub, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };

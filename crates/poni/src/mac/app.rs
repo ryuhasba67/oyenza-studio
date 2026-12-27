@@ -107,10 +107,8 @@ enum Timer {
     Minute,
     Smoke,
     Stats,
-    /// The next read of the update file (`crate::updates`).
-    Update,
 }
-const TIMERS: [Timer; 8] = [Timer::Hover, Timer::Collapse, Timer::Wake, Timer::Save, Timer::Minute, Timer::Smoke, Timer::Stats, Timer::Update];
+const TIMERS: [Timer; 7] = [Timer::Hover, Timer::Collapse, Timer::Wake, Timer::Save, Timer::Minute, Timer::Smoke, Timer::Stats];
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -207,12 +205,6 @@ pub fn main_entry() -> i32 {
             return 0;
         }
     };
-    // Install on next start: the new version, downloaded and checked
-    // earlier, takes this copy's place now, before any window, and opens
-    // once this copy has quit.
-    if smoke_dir.is_none() && crate::updates::pending_install() {
-        return 0;
-    }
     let nsapp = NSApplication::sharedApplication(mtm);
     // A menu bar app: no Dock icon, no menu bar of its own.
     nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -539,8 +531,6 @@ pub struct App {
     usage: Option<services::usage::UsageService>,
     /// What it was last told.
     usage_watch: services::usage::Watch,
-    /// New versions (`crate::updates`); None in the smoke test.
-    updater: Option<crate::updates::Updater>,
     /// Prayer times' adzan, while it plays.
     adzan: services::adzan::AdzanPlayer,
     /// Caffeine's reminder before last call: its minute and the day it showed.
@@ -701,7 +691,6 @@ impl App {
             stocks_open: false,
             usage: None,
             usage_watch: services::usage::Watch::default(),
-            updater: None,
             adzan: Default::default(),
             last_call: Default::default(),
             motion: None,
@@ -734,16 +723,7 @@ impl App {
         self.island.set_floating(self.gap_target(&self.mode));
         let g = self.geom_for(&self.mode);
         self.island.snap(g);
-        if self.smoke.is_none() {
-            self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
-            // IELTS is taken down for now (`addons::TAKEN_DOWN`), so the
-            // switch-off that cleared its files never comes: what a session
-            // of an older copy left goes here.
-            if poni_core::addons::IELTS.taken_down() {
-                services::ielts::clear_files();
-            }
-        }
-        let line = crate::updates::menu_line(&self.st, self.updater.is_some());
+        let line = crate::updates::UpdateLine::None;
         self.menubar = Some(MenuBar::add(self.mtm, &self.menu_settings(), self.st.pinned, services::login::status(), &self.st.oyenza.link, line));
         self.st.power = services::power::query();
         services::power::watch(self.sink.clone());
@@ -756,23 +736,6 @@ impl App {
                 None
             }
         };
-        self.sync_addons();
-        // A meeting the app closed on, waiting to be written up.
-        if self.st.notes_on() && self.smoke.is_none() {
-            self.notes_restore();
-        }
-        self.schedule_update();
-        self.fetch_setup();
-        // Oyenza Studio Recorder installed: the Record tab can show (one
-        // Launch Services question); its port is open either way, for the
-        // recorder installed later.
-        if self.smoke.is_none() {
-            self.st.recorder = services::recorder::installed();
-        }
-        self.rec_port = services::recorder::listen();
-        if self.rec_port.is_none() {
-            pwarn!("recorder: the island's message port couldn't open");
-        }
         // Shelf tiles for what was left on the Shelf.
         for p in self.st.store.shelf.paths() {
             self.st.cmds.push(Command::LoadThumb(p));
@@ -923,7 +886,6 @@ impl App {
                 self.prayer_tick();
             }
             Timer::Smoke => self.smoke_step(),
-            Timer::Update => self.update_due(),
             Timer::Stats => {
                 if self.stats_on {
                     self.st.stats = services::sysstats::sample();
@@ -1067,81 +1029,6 @@ impl App {
                 self.st.system.clear();
             }
         }
-        // Prayer times: off stops it at once; a new place, or following the location again.
-        if before.addon_on(PRAYER_TIMES.id) && !self.st.settings.addon_on(PRAYER_TIMES.id) {
-            self.prayer_off();
-        }
-        if before.prayer.place != self.st.settings.prayer.place {
-            self.resolve_prayer_place();
-        }
-        if !before.prayer.follow_location && self.st.settings.prayer.follow_location && self.st.prayer_on() {
-            self.locate();
-        }
-        // The Downloader: off stops its downloads before its tools are deleted.
-        if before.addon_on(DOWNLOADER.id) && !self.st.settings.addon_on(DOWNLOADER.id) {
-            self.downloads_off();
-        }
-        // IELTS off: a session ends, the microphone and voice stop, the files go.
-        let ielts_id = poni_core::addons::IELTS.id;
-        if before.addon_on(ielts_id) && !self.st.settings.addon_on(ielts_id) {
-            self.ielts_off();
-        }
-        // Meeting notes off: a recording stops and its audio goes.
-        let notes_id = poni_core::addons::MEETING_NOTES.id;
-        if before.addon_on(notes_id) && !self.st.settings.addon_on(notes_id) {
-            self.notes_off();
-        }
-        // An add-on switched on downloads its files; off deletes them.
-        let mut addons_changed = false;
-        for a in pages::addons::OFFERED {
-            let on = self.st.settings.addon_on(a.id);
-            if before.addon_on(a.id) != on {
-                pinfo!("add-ons: {} switched {}", a.id, if on { "on" } else { "off" });
-                self.st.addons.insert(a.id, if !on { AddonStatus::Off } else if a.downloads() { AddonStatus::Checking } else { AddonStatus::Ready });
-                addons_changed |= a.downloads();
-            }
-        }
-        if addons_changed {
-            self.sync_addons();
-        }
-        // Health on or off: the Oyenza worker asks for the steps only while
-        // it's on, and off forgets the ones it had.
-        if before.addon_on(HEALTH.id) != self.st.settings.addon_on(HEALTH.id) {
-            if !self.st.settings.addon_on(HEALTH.id) {
-                self.st.health = None;
-            }
-            self.tell_oyenza_activity();
-        }
-        // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
-        if before.usage.notices != self.st.settings.usage.notices {
-            self.set_usage_watch();
-        }
-    }
-
-    /// Hand the add-on switches to the downloader, starting it when one is
-    /// on. It checks the files of the ones on (downloading what's missing),
-    /// deletes those of one switched off, and sleeps in between; with none
-    /// on, it isn't started (see `AppEvent::Addon` for its end). A Studio Pro
-    /// add-on's files (the Downloader's tools) wait for Pro (`pro_changed`).
-    fn sync_addons(&mut self) {
-        let on: Vec<&'static str> = pages::addons::OFFERED.iter().filter(|a| a.downloads() && self.st.settings.addon_on(a.id)).map(|a| a.id).collect();
-        let pro = self.st.studio_pro() == Some(true);
-        match &self.addons {
-            Some(svc) => {
-                for a in pages::addons::OFFERED {
-                    svc.set(a.id, on.contains(&a.id));
-                }
-                svc.set_pro(pro);
-            }
-            None if !on.is_empty() => match services::addons::AddonService::start(self.sink.clone(), on) {
-                Ok(svc) => {
-                    svc.set_pro(pro);
-                    self.addons = Some(svc);
-                }
-                Err(e) => pwarn!("add-ons: unavailable ({e})"),
-            },
-            None => {}
-        }
     }
 
     // ------------------------------------------------------------ the Settings window
@@ -1172,10 +1059,6 @@ impl App {
                 pinfo!("settings window: open");
             }
         }
-        // Add-ons lists IELTS and Meeting notes by the account's Pro, as its tab does.
-        if self.settings_ui.as_ref().is_some_and(|s| s.view.section == Section::Addons) {
-            self.oyenza(OyenzaCmd::CheckPro);
-        }
         self.pending.push(Deferred::ShowSettings);
     }
 
@@ -1194,7 +1077,6 @@ impl App {
             top: settings_host::TITLEBAR,
             still: settings_host::reduce_motion() || !settings_host::has_frames(),
         };
-        let before = ui.view.section;
         let started = std::time::Instant::now();
         let out = {
             let mut canvas = ui.gfx.canvas(ctx);
@@ -1202,7 +1084,6 @@ impl App {
         };
         ui.draw_ms = started.elapsed().as_secs_f32() * 1000.0;
         ui.draw_max_ms = ui.draw_max_ms.max(ui.draw_ms);
-        let after = ui.view.section;
         // A switch sliding, a highlight gliding: frames at the screen's rate until it arrives.
         if out.moving {
             settings_host::set_frames(true);
@@ -1212,9 +1093,6 @@ impl App {
         }
         if out.again {
             settings_host::redraw();
-        }
-        if after != before && after == Section::Addons {
-            self.oyenza(OyenzaCmd::CheckPro);
         }
         if !self.st.cmds.is_empty() {
             self.request_frame();
@@ -1353,7 +1231,7 @@ impl App {
                 self.st.open_update();
                 self.expand();
             }
-            MenuCmd::CheckForUpdates => self.check_for_updates(),
+            MenuCmd::CheckForUpdates => services::open(&crate::version::notes_url()),
             MenuCmd::RecordScreen => services::recorder::record_screen(self.mtm),
             MenuCmd::Quit => {
                 self.quit(0);
@@ -1368,7 +1246,7 @@ impl App {
 
     fn refresh_menu(&mut self) {
         let login = services::login::status();
-        let line = crate::updates::menu_line(&self.st, self.updater.is_some());
+        let line = crate::updates::UpdateLine::None;
         let s = self.menu_settings();
         if let Some(m) = self.menubar.as_mut() {
             m.refresh(self.mtm, &s, self.st.pinned, login, &self.st.oyenza.link, line);
@@ -1516,103 +1394,6 @@ impl App {
 
     // ------------------------------------------------------------ new versions
 
-    /// Arm the update file's timer for the next read, or stop it while a
-    /// read runs.
-    fn schedule_update(&mut self) {
-        match self.updater.as_ref().and_then(|u| u.due_in(crate::updates::unix_now())) {
-            Some(s) => self.set_timer(Timer::Update, s.saturating_mul(1000).clamp(1000, u32::MAX as u64) as u32),
-            None => self.kill_timer(Timer::Update),
-        }
-    }
-
-    /// The timer fired, or someone came back: read the update file if a read
-    /// is due and someone is at the Mac, not in Low Power Mode. Otherwise it
-    /// waits; waking, unlocking and power changes call this again.
-    fn update_due(&mut self) {
-        let now = crate::updates::unix_now();
-        let away = self.away.0 || self.away.1 || self.st.power.saver;
-        match self.updater.as_ref().and_then(|u| u.due_in(now)) {
-            Some(0) if away => {}
-            Some(0) => self.read_update_file(now),
-            _ => self.schedule_update(),
-        }
-    }
-
-    /// Check for updates… (the menu): read the update file now, even in Low
-    /// Power Mode (someone asked); the answer goes on the island.
-    fn check_for_updates(&mut self) {
-        let now = crate::updates::unix_now();
-        if self.updater.as_mut().is_some_and(|u| u.ask(now)) {
-            self.read_update_file(now);
-        }
-        self.request_frame();
-    }
-
-    /// The add-on downloader's thread, started here when no add-on is on:
-    /// the update file is read and the DMG downloads on it.
-    fn start_addon_thread(&mut self) {
-        if self.addons.is_none() {
-            match services::addons::AddonService::start(self.sink.clone(), Vec::new()) {
-                Ok(svc) => self.addons = Some(svc),
-                Err(e) => pwarn!("add-ons: unavailable ({e})"),
-            }
-        }
-    }
-
-    /// Read the update file on the add-on downloader's thread; the answer
-    /// comes back as `UpdateEvent::Checked`.
-    fn read_update_file(&mut self, now: u64) {
-        self.start_addon_thread();
-        let started = self.addons.as_ref().map(|a| a.run(services::update::check_job(self.sink.clone()))).is_some();
-        if let Some(u) = self.updater.as_mut() {
-            u.begin();
-            if !started {
-                u.checked(&mut self.st, Err("the add-on thread isn't running".into()), now);
-                self.schedule_update();
-            }
-        }
-    }
-
-    /// The offered version's DMG, once per release, on the add-on thread,
-    /// which then takes its app out (after a look at the file, and at start
-    /// for one already offered). Only where this copy can replace itself.
-    fn fetch_setup(&mut self) {
-        let Some((d, path)) = self.updater.as_mut().and_then(|u| u.want_setup(&mut self.st)) else { return };
-        self.start_addon_thread();
-        let job = services::update::download_job(self.sink.clone(), d, path);
-        if self.addons.as_ref().map(|a| a.run(job)).is_none() && self.updater.as_mut().is_some_and(|u| u.fetched(&mut self.st, Err("the add-on thread isn't running".into()))) {
-            self.expand();
-        }
-    }
-
-    /// Install now (the Update sheet): put the new app in this copy's place,
-    /// quit (saving, as on any quit) and let it open. Where that can't be
-    /// done, the DMG: the one downloaded here if it is in (opened, to drag by
-    /// hand), else the one on the release page.
-    fn update_now(&mut self) {
-        let ready = self.updater.as_ref().and_then(|u| u.ready_setup(&self.st));
-        if let Some((app, d)) = ready {
-            match services::update::install(&app, d.version().unwrap_or_default()) {
-                Ok(()) => {
-                    pinfo!("updates: installing {}", d.file_name());
-                    self.quit(0);
-                    return;
-                }
-                Err(e) => pwarn!("updates: couldn't install in place ({e}); opening the DMG"),
-            }
-            if let Some(dmg) = self.updater.as_ref().and_then(|u| u.downloaded(&self.st)) {
-                services::open(&dmg.to_string_lossy());
-                self.collapse();
-                self.st.notify(Icon::Download, self.st.accent, "Install it by hand this time", "Drag Oyenza Studio to Applications in the window that opened", 10.0, None);
-                return;
-            }
-        }
-        if let Some(url) = self.updater.as_ref().and_then(|u| u.download_page(&self.st)) {
-            pinfo!("updates: opening {url}");
-            services::open(&url);
-        }
-    }
-
     /// The displays slept or woke, or the Mac locked or unlocked. While nobody
     /// can see the screen the System readings rest, and the minute they kept
     /// goes, so a minute from before never shows as the last one.
@@ -1628,13 +1409,8 @@ impl App {
         }
         if now {
             self.st.system.clear();
-        } else {
-            // Back: a read of the update file that came due meanwhile.
-            self.update_due();
         }
         self.tell_oyenza_activity();
-        self.set_stocks_watch();
-        self.set_usage_watch();
         self.apply_fullscreen();
     }
 
@@ -1739,14 +1515,6 @@ impl App {
                             self.st.lyrics.source = source;
                             self.st.lyrics.ruby = ruby;
                             self.st.lyrics.wants_ja_readings = wants_ja_readings;
-                            // The first Japanese song whose kanji went unread
-                            // switches Japanese readings on, as on Windows
-                            // (app.rs): switched off by hand, they stay off.
-                            if poni_core::addons::ja_switches_on(&self.st.settings, wants_ja_readings) {
-                                pinfo!("lyrics: a Japanese song's kanji went unread; switching Japanese readings on");
-                                self.st.settings.set_addon(JAPANESE_READINGS.id, true);
-                                self.st.cmds.push(Command::SaveSettings);
-                            }
                         }
                         LyricsResult::Instrumental => self.st.lyrics.status = LyricsStatus::Instrumental,
                         LyricsResult::NotFound => self.st.lyrics.status = LyricsStatus::NotFound,
@@ -1770,10 +1538,6 @@ impl App {
                 let old = self.st.power;
                 self.st.power = p;
                 self.tell_oyenza_activity();
-                self.set_usage_watch();
-                if old.saver && !p.saver {
-                    self.update_due();
-                }
                 if self.st.settings.hud_power && p.has_battery {
                     if p.on_ac != old.on_ac {
                         self.st.show_hud(HudKind::Charging { percent: p.percent, plugged: p.on_ac }, 2.2);
@@ -1829,7 +1593,7 @@ impl App {
             AppEvent::ScreensAsleep(on) => self.set_away(Some(on), None),
             AppEvent::Locked(on) => self.set_away(None, Some(on)),
             AppEvent::Phone(e) => self.on_phone(e),
-            AppEvent::Addon { id, status } => self.on_addon(id, status),
+            AppEvent::Addon { .. } => {},
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
             AppEvent::Ielts(reply) => self.ielts_reply(*reply),
@@ -1842,25 +1606,7 @@ impl App {
             AppEvent::MicFailed(why) => self.ielts_mic_failed(why),
             AppEvent::Notes(reply) => self.notes_reply(*reply),
             AppEvent::NotesStopped(issue) => self.notes_stopped(issue),
-            AppEvent::Update(services::update::UpdateEvent::Checked(r)) => {
-                let open = self.updater.as_mut().is_some_and(|u| u.checked(&mut self.st, r, crate::updates::unix_now()));
-                self.schedule_update();
-                self.fetch_setup();
-                self.refresh_menu();
-                // Check for updates… found a new version: the Update sheet.
-                if open {
-                    self.expand();
-                }
-                // A frame, so a new version's notice goes up now, not with the next redraw.
-                self.request_frame();
-            }
-            AppEvent::Update(services::update::UpdateEvent::Downloaded(r)) => {
-                // Check for updates… was waiting for it: the Update sheet.
-                if self.updater.as_mut().is_some_and(|u| u.fetched(&mut self.st, r)) {
-                    self.expand();
-                }
-                self.request_frame();
-            }
+            AppEvent::Update(_) => {},
             AppEvent::Located(found) => self.on_located(found),
             AppEvent::Cities { file, got } => pages::prayer::cities_came(&mut self.st, file, got),
             AppEvent::Stocks(ev) => self.st.stocks.apply(ev, self.st.unix),
@@ -1883,39 +1629,6 @@ impl App {
         }
         if !unseen {
             self.request_frame();
-        }
-    }
-
-    /// Where an add-on's files stand, from the downloader.
-    fn on_addon(&mut self, id: &'static str, status: AddonStatus) {
-        // A late report from before a switch-off doesn't bring it back.
-        if self.st.settings.addon_on(id) || status == AddonStatus::Off {
-            self.st.addons.insert(id, status);
-        }
-        if id == PRAYER_TIMES.id {
-            if status == AddonStatus::Ready && self.st.settings.addon_on(id) && self.st.prayer.places.is_none() {
-                self.prayer_ready();
-            } else if status == AddonStatus::Off {
-                self.prayer_off();
-            }
-        }
-        // Japanese readings arrived for the song that asked for them: read it
-        // again (its lyrics come from the cache).
-        if id == JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
-            if let (Some(l), Some(m)) = (self.lyrics.as_ref(), self.st.media.as_ref()) {
-                if m.track_key == self.st.lyrics.track_key {
-                    pinfo!("lyrics: Japanese readings are on this Mac; reading the song again");
-                    l.request(m);
-                }
-            }
-        }
-        // Switched off and its files deleted: with no add-on on, the
-        // downloader's thread ends (it starts again with the next switch-on).
-        let ours = pages::addons::OFFERED.iter().any(|a| a.id == id);
-        // The update file is read on the same thread: it stays while this copy looks for new versions.
-        let in_use = self.updater.is_some();
-        if ours && status == AddonStatus::Off && !in_use && !pages::addons::OFFERED.iter().any(|a| a.downloads() && self.st.settings.addon_on(a.id)) {
-            self.addons = None;
         }
     }
 
@@ -2701,20 +2414,6 @@ impl App {
         if !self.expanded {
             self.expanded = true;
             self.cancel_hover();
-            // A recorder installed or removed since the last look.
-            if self.smoke.is_none() {
-                self.st.recorder = services::recorder::installed();
-            }
-            self.check_recorder_alive(true);
-            // A recording under way opens on its page: Pause and Stop are there.
-            if self.st.rec_live() && self.st.record_on() {
-                self.st.page = PageKind::Record;
-            } else if self.st.page == PageKind::Record && !self.st.record_on() {
-                self.st.page = pages::first_tab(&self.st);
-            } else if self.mode == Mode::Activity(activities::Activity::Download) {
-                // The download pill opens on its page.
-                self.st.page = PageKind::Downloads;
-            }
         }
         self.request_frame();
     }
@@ -2883,9 +2582,6 @@ impl App {
                 n.until = self.st.now;
             }
             // A new version's: it doesn't come back.
-            if let Some(u) = self.updater.as_mut() {
-                u.seen(&mut self.st);
-            }
             return;
         }
         if a == InlineAction::WhatsNew && self.st.notice.as_ref().is_some_and(|n| n.icon != Icon::Check) {
@@ -3013,13 +2709,8 @@ impl App {
                         o.send(OyenzaCmd::AccountOpened);
                     }
                 }
-                Command::Update => self.update_now(),
-                Command::CheckForUpdates => self.check_for_updates(),
-                Command::InstallOnNextStart => {
-                    if let Some(u) = self.updater.as_mut() {
-                        u.install_on_next_start(&mut self.st);
-                    }
-                }
+                Command::Update | Command::CheckForUpdates => services::open(&crate::version::notes_url()),
+                Command::InstallOnNextStart => {}
                 Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     if (services::login::status() == Login::On) != on {
@@ -3241,7 +2932,6 @@ impl App {
         match ev {
             OyenzaEvent::Restored { account } => {
                 self.st.oyenza.link = OyenzaLink::Connected { account };
-                self.ask_pro();
             }
             OyenzaEvent::Connecting { code, url, expires_in_s } => {
                 self.st.oyenza.link = OyenzaLink::Connecting { code, url, until: now + expires_in_s as f64 };
@@ -3257,7 +2947,6 @@ impl App {
                 self.end_sign_in();
                 self.st.notify(Icon::Check, palette::GREEN, "Connected to Oyenza", format!("as {account}"), 6.0, Some(NoticeAction::OpenPage(PageKind::Oyenza)));
                 self.st.oyenza.link = OyenzaLink::Connected { account };
-                self.ask_pro();
                 // Signed in from the Today page: back to it, where the day comes in.
                 if std::mem::take(&mut self.st.oyenza.from_today) {
                     self.st.page = PageKind::Today;
@@ -3371,15 +3060,6 @@ impl App {
     /// asks). Otherwise nothing is asked.
     fn pro_back(&self) {
         if let (true, Some(o)) = (self.st.pro_awaited(), &self.oyenza) {
-            o.send(OyenzaCmd::CheckPro);
-        }
-    }
-
-    /// Signed in (at start, or just now) with the Downloader switched on:
-    /// whether the account has Studio Pro, now, so its tab doesn't wait for
-    /// the Add-ons page to open (`pages::addons::pro_wanted`).
-    fn ask_pro(&self) {
-        if let (true, Some(o)) = (pages::addons::pro_wanted(&self.st), &self.oyenza) {
             o.send(OyenzaCmd::CheckPro);
         }
     }
@@ -3627,62 +3307,11 @@ impl App {
                 self.st.notice = None;
             }
         }
-        // A new version's notice (or "Updated to") waits for the island to be free.
-        let free = !(self.away.0 || self.away.1) && !self.expanded && self.st.notice.is_none();
-        if self.updater.as_mut().is_some_and(|u| u.announce(&mut self.st, free)) {
-            self.request_frame();
-        }
-        // The AI tab's heads-up notices wait the same way, one at a time, and
-        // while a full-screen app hides the island.
-        if self.st.show_usage_notice(free && !self.fullscreen_hidden, self.expanded && self.st.page == PageKind::Ai) {
-            self.request_frame();
-        }
         if let Some(ended) = self.st.pomodoro.tick(now) {
             pages::focus::on_phase_ended(&mut self.st, ended);
         }
-        // The Script page: a reading pauses while its page isn't on screen,
-        // and the island may close once nothing holds it. Whether Record
-        // shows is asked as the page comes on screen.
-        let shown = self.expanded && self.st.page == PageKind::Script && !self.away.0 && !self.away.1;
-        if shown && !self.script_shown {
-            self.st.recorder = services::recorder::installed();
-        }
-        self.script_shown = shown;
-        if !shown && self.st.script.playing() {
-            self.st.script.pause(now);
-        }
-        let held = self.st.script_holds_island();
-        if self.script_held && !held {
-            self.maybe_schedule_collapse();
-        }
-        self.script_held = held;
-        self.prayer_tick();
-        // Caffeine's reminder before last call waits for the island the same
-        // way, behind a prayer's notice, which doesn't wait.
-        let here = !(self.away.0 || self.away.1) && !self.expanded && !self.fullscreen_hidden;
-        if self.last_call.tick(&mut self.st, here) {
-            self.request_frame();
-        }
-        self.ielts_tick();
-        self.notes_tick();
-        self.check_recorder_alive(false);
-        // Prayer times, System, Health, Stocks, Screen recorder, AI usage, IELTS
-        // or Downloader switched off: its tab is gone.
-        let gone = match self.st.page {
-            PageKind::Prayer => !self.st.prayer_on(),
-            PageKind::System => !self.st.system_on(),
-            PageKind::Health => !self.st.health_on(),
-            PageKind::Stocks => !self.st.stocks_on(),
-            PageKind::Caffeine => !self.st.caffeine_on(),
-            PageKind::Record => !self.st.record_on(),
-            PageKind::Ielts => !self.st.ielts_on(),
-            PageKind::Downloads => !self.st.downloader_on(),
-            PageKind::Notes => !self.st.notes_on(),
-            PageKind::Ai => !self.st.ai_usage_on(),
-            _ => false,
-        };
-        if gone {
-            self.st.page = PageKind::Addons;
+        if !PageKind::ALL.contains(&self.st.page) || (self.st.page == PageKind::System && !self.st.system_on()) {
+            self.st.page = pages::first_tab(&self.st);
         }
     }
 
@@ -3711,7 +3340,7 @@ impl App {
             }
             if let (Mode::Expanded(a), Mode::Expanded(b)) = (self.mode, target_mode) {
                 if a != b {
-                    let dir = if b.tab_index() > a.tab_index() { 1.0 } else { -1.0 };
+                    let dir = if b.tab_index(&self.st) > a.tab_index(&self.st) { 1.0 } else { -1.0 };
                     self.page_anim = Some((a, now, dir));
                 }
             }
@@ -3743,9 +3372,6 @@ impl App {
         self.set_oyenza_watch(self.mode == Mode::Expanded(PageKind::Oyenza));
         self.set_today_watch(self.mode == Mode::Expanded(PageKind::Today));
         self.set_health_shown(self.mode == Mode::Expanded(PageKind::Health));
-        self.set_pro_shown(matches!(self.mode, Mode::Expanded(PageKind::Ielts | PageKind::Notes | PageKind::Addons | PageKind::Ai)));
-        self.set_stocks_watch();
-        self.set_usage_watch();
         // The Pill theme floats the island below the top edge (below the menu
         // bar for what hangs under a notch).
         self.island.set_floating(self.gap_target(&self.mode));
@@ -3850,6 +3476,12 @@ impl App {
                     canvas.notch(body, geom.r, shoulder, palette::ISLAND, border);
                 }
             }
+            let season = crate::seasonal::Season::of(self.st.settings.theme);
+            let season_live = season != crate::seasonal::Season::None && !hidden && !self.away.0 && !self.away.1
+                && !self.st.power.saver && !self.expanded && body.h <= 60.0;
+            if season_live {
+                season.fall(&mut canvas, body, geom.r, now);
+            }
             body_s = body_started.map_or(0.0, |t| t.elapsed().as_secs_f64());
             // Content scales about the top centre, where the island hangs
             // (floating, about the middle of the pill end of the morph).
@@ -3898,7 +3530,7 @@ impl App {
             if let Some(r) = pretend_notch {
                 canvas.unthemed(|c| c.fill_rrect(r, 10.0, Color::black(1.0)));
             }
-            out
+            (out.0, out.1, out.2, out.3 || season_live)
         };
         self.hits = hits;
         self.frames_drawn += 1;
@@ -4103,7 +3735,7 @@ impl App {
             // does. Its tab comes, and the reader starts its light readings
             // for the kept minute while the page is still closed.
             "system-on" => {
-                self.st.settings.set_addon(SYSTEM.id, true);
+                self.st.settings.hidden_tabs.retain(|k| k != SYSTEM.id);
                 self.st.cmds.push(Command::SaveSettings);
             }
             // The System page on this Mac's own readings, module by module.
@@ -4388,7 +4020,6 @@ impl App {
                 self.st.settings.usage.notices = true;
                 // The reader's gate as the island has it again (the keychain
                 // step set its own, and a resting island draws no frame).
-                self.set_usage_watch();
                 if std::env::var_os("PONI_SMOKE_KEYCHAIN").is_some() {
                     let _ = services::keychain::read(SMOKE_KEYCHAIN.0, Some("plain"));
                 }
@@ -5664,7 +5295,11 @@ fn system_report(st: &AppState) -> (bool, String) {
 
 /// Oyen's orange in his theme, the Mac's accent colour otherwise.
 pub(crate) fn theme_accent(theme: Theme) -> Color {
-    if oyen::on(theme) {
+    if theme == Theme::Sakura {
+        poni_core::look::SAKURA_ACCENT
+    } else if theme == Theme::Noel {
+        poni_core::look::NOEL_ACCENT
+    } else if oyen::on(theme) {
         oyen::ORANGE
     } else if theme == Theme::Diorama {
         // Its own, which its day and night looks paint as theirs.

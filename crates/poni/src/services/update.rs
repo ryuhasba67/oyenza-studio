@@ -15,7 +15,6 @@
 //! puts that app in this copy's place and opens it once this copy has quit.
 
 use crate::events::{AppEvent, EventSink};
-use crate::services::addons::Job;
 use crate::services::http::Client;
 use poni_core::update::{self, Release};
 #[cfg(target_os = "macos")]
@@ -23,6 +22,8 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 use std::time::Duration;
+
+pub type Job = Box<dyn FnOnce(Result<&Client, &str>) + Send>;
 
 /// Budget for the file: it is small, but a slow line still gets it.
 const TIMEOUT: Duration = Duration::from_secs(20);

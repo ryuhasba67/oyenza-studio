@@ -1,5 +1,138 @@
 # Tiến độ fork Oyenza Studio
 
+## Round 26 · 27/12/2026 · PowerShell, menu và chọn cửa sổ
+
+- Terminal và Terminal (Admin) mở shortcut Windows PowerShell trong Start giống Search của notch. Nếu thiếu shortcut thì mở trực tiếp PowerShell trong thư mục hệ thống. Bản Admin vẫn dùng `runas`.
+- Menu taskbar, Start và Windows options phân màu các lệnh gỡ, xóa, đóng và tắt máy. Noel dùng xanh bạc hà và đỏ, Sakura dùng hồng và vàng. Menu gốc của notch và khay hệ thống dùng chấm màu bên cạnh lệnh.
+- Khi nhả chuột trong cùng icon của app nhiều cửa sổ, chuyển động nhỏ không còn bị tính là kéo sắp xếp. Bảng chọn bám theo nhóm cửa sổ khi Windows cập nhật taskbar. Rê chéo qua icon bên cạnh có thời gian sang bảng chọn trước khi đổi nhóm. Dùng lại bộ hẹn giờ sẵn có, không thêm tác vụ chạy lúc nghỉ.
+- Clipboard dùng icon dán. Search có icon thùng rác và vẫn yêu cầu xác nhận gỡ ứng dụng. Cả hai có tooltip khi rê chuột. Đã ghi quy ước vào `AGENTS.md`. Search dùng ↑ và ↓ để chọn, Enter để mở, giữ lựa chọn theo đích khi kết quả file đến muộn.
+- 395 bài kiểm thử poni đạt. Ba lỗi HTTP và hồ sơ Windows trùng với R25. Chạy riêng sáu bài giao diện đều đạt, gồm thử nhả chuột lệch 7 px, trỏ vào hai ảnh xem trước và nhập phím trên Search. Xem `target/r26-final.log` và `dist/round26/`. Chưa thử UAC, dán từ lịch sử thật, rê chuột trên desktop chính hay đo RAM nghỉ.
+
+- Bản x64 0.2.33.26 ở `D:\Suihm\Oyenza-Studio-R26-Setup.exe` (3.587.270 byte, tăng 3.329 byte) và `D:\Suihm\Oyenza-Studio-R26-Portable.zip` (3.340.920 byte). Đã kiểm tra chữ ký MSIX tự ký, DPI PerMonitorV2 và đối chiếu cùng poni.exe (6.906.368 byte). Sakura từ MSIX và Noel từ portable đều đạt 73/73 cảnh phần mềm ngoại tuyến. Chưa cài đè hay phát hành.
+
+## Round 25 · 27/12/2026 · Cuộn mượt, Alt+Tab và sắp xếp tab
+
+- Start, All apps, thư mục và menu dài cộng dồn quãng cuộn và giảm tốc khi đến đích. Nhấn chuột sẽ dừng cuộn để giữ đúng mục. Clipboard và Today dùng chung chuyển động với Tasks. Cuộn tiếp tục dùng đồng hồ sẵn có và dừng khi đến đích.
+- Alt+Tab dùng thẻ bo góc, viền theo màu theme và hàng icon để hủy, lùi, tìm, tiến và đóng cửa sổ đã chọn. Windows DWM vẫn cấp ảnh xem trước. Chỉ tạo bề mặt vẽ khi cần hiển thị.
+- Kéo tab trực tiếp trên notch, thả để lưu `tab_order` theo khóa trang. Giữ các tab ẩn trong thứ tự đã lưu. Đổi tab bằng con lăn và hướng trượt theo thứ tự mới. Ghim và bánh răng vẫn nằm bên phải.
+- 393 bài poni đạt, 3 lỗi như vòng trước ở HTTP và hồ sơ Windows. 558 bài lõi ngoại tuyến đạt. Năm bài giao diện riêng đạt, có kiểm tra kéo thả qua bộ dựng hình và cuộn trong thư mục. Ảnh thử ở `dist/round25/`. Chưa thử Alt+Tab với cửa sổ thật, GPU hay đo RAM nghỉ.
+- Bản x64 0.2.33.25 tại `D:\Suihm\Oyenza-Studio-R25-Setup.exe` (3.583.941 byte, tăng 19.303 byte) và `D:\Suihm\Oyenza-Studio-R25-Portable.zip` (3.338.480 byte). Đã kiểm tra chữ ký MSIX tự ký, DPI PerMonitorV2 và cùng poni.exe (6.905.344 byte) trong hai gói. Sakura từ MSIX và Noel từ portable đều đạt 73/73 cảnh phần mềm ngoại tuyến. Không cài đè hay phát hành.
+
+## Round 24 · 27/12/2026 · Start, phím tắt và chuyển động
+
+- Cài Ponytail ở `.agents/skills/ponytail` của dự án. Tham khảo cách chuyển động và lớp nền của Smooth cùng video `improve-effect.mp4`. Dùng lại đồng hồ, lò xo, DWM và HostBackdropBrush của Oyenza. Giảm đỉnh zoom từ 34% xuống 17%, tính vùng phóng theo từng nút, thêm chuyển động mở và đóng khay ẩn, trượt vùng sáng qua lựa chọn, chỉnh tint Glass.
+- Chuẩn bị ghim và danh sách ứng dụng trên luồng nền khi bật dock có Start. Chuyển Windows Start xuống chân trang, thêm chú thích cho các nút, ảnh và email theo tài khoản Windows. Nhận diện Settings khi chạy trong ApplicationFrameHost. All apps trượt ngang và chỉ lọc ứng dụng. Notch tìm cả 55 mục Settings, file trong chỉ mục Windows và có lối tìm toàn máy trong Explorer.
+- Taskbar → Shortcuts bật mặc định Win+V và Alt+Tab, có công tắc riêng. Dùng lại hook bàn phím, hoạt động cả khi tắt dock. Tab Clipboard đọc lịch sử Windows khi mở, xóa bản xem trước khi đóng. Alt+Tab xem trước cửa sổ, gõ để lọc, Del gửi yêu cầu đóng, Esc hủy. Không thêm timer hay dịch vụ theo dõi clipboard.
+- 392 bài poni đạt, 3 lỗi HTTP và hồ sơ Windows như vòng trước. Chạy riêng 4 bài cửa sổ ẩn đều đạt, gồm cả rê chuột mô phỏng 60/144/360 Hz. 558 bài lõi ngoại tuyến đạt, 1 bỏ qua, 34 lọc ra do nhóm PairDrop lỗi và PhoneDrop chờ kết nối. Xem `target/r24-final.log`, `target/r24-core-local.log` và `dist/round24`. Chưa thử phím tắt toàn hệ thống trên desktop chính, dán lịch sử thật hay đo RAM nghỉ.
+- Bản x64 0.2.33.24 tại `D:\Suihm\Oyenza-Studio-R24-Setup.exe` (3.564.638 byte, tăng 30.792 byte) và `D:\Suihm\Oyenza-Studio-R24-Portable.zip` (3.316.920 byte). Hai gói giải nén có cùng poni.exe (6.863.872 byte). Đã xác minh chữ ký MSIX tự ký, quyền thông báo và DPI PerMonitorV2. Sakura từ MSIX và Noel từ portable đều đạt 73/73 cảnh phần mềm ngoại tuyến. Chưa cài đè hay phát hành.
+
+## Round 23 · 25/12/2026 · Phụ kiện mèo Noel và Sakura
+
+- Mèo trên notch và Start đội mũ Noel hoặc cài nhành hoa Sakura theo chuyển động đầu. Taskbar dùng Follow island theme và Start logo → Oyen. Sakura dùng nền đỏ rượu, điểm nhấn #FF859A, hoa trên mép taskbar và cánh hoa rơi trong 2,9–4,6 giây. Hiệu ứng dùng đồng hồ sẵn có như tuyết Noel, dừng khi mở rộng, ở bảng game, ẩn notch, khóa máy, tắt màn hình hoặc tiết kiệm pin. Không thêm luồng, timer hay crate.
+- Hai theme qua 73/73 cảnh mỗi theme trên bộ dựng hình phần mềm ở 96 DPI, ngoại tuyến. Kiểm tra riêng taskbar qua với ảnh nghỉ, nghe nhạc, game và ban đêm ở `dist/round23/`. Test chung poni qua 390, bỏ qua 17, lỗi 2 HTTP và 1 bảo vệ dữ liệu Windows giống log trước. Xem `target/r23-all.log`. Chưa đo RAM nghỉ hay kiểm tra GPU ở vòng này.
+- Bản x64 0.2.33.23 chép ra `D:\Suihm\Oyenza-Studio-Noel-Sakura-Setup.exe` (3.533.846 byte, tăng 7.952 byte so với Noel) và `D:\Suihm\Oyenza-Studio-Noel-Sakura-Portable.zip` (3.285.384 byte). Đã giải nén, đối chiếu SHA-256 và xác minh chữ ký MSIX tự ký cùng quyền thông báo. Hai gói chứa cùng poni.exe (6.796.288 byte). Bản portable chạy độc lập, qua 73/73 cảnh Sakura sau giải nén, không đăng ký đọc thông báo. Dùng Setup nếu cần thông báo Windows. Không cài đè hay phát hành.
+
+## Round 22 · 25/12/2026 · Noel và System
+
+- Thêm tuyết ở notch và taskbar. Bỏ các tính năng Add-on trừ System, chuyển công tắc System sang Tabs, giữ các tab ngoài và tắt tự động cập nhật. Setup cục bộ 0.2.33.22 nằm ở `dist/noel/setup/`.
+
+## Round 21 · 25/12/2026 · Bỏ ghim Start, tiếng Việt trong PowerShell và menu chuột phải
+
+- Windows trả về `0x80070005` khi gọi lệnh từ menu. Nếu đúng lệnh `UnpinFromStartScreen` bị từ chối, Oyenza lưu riêng đường dẫn trong `dock_options.hidden_start_pins` và cập nhật ngay Start trên các màn hình. Lọc sau khi chia thư mục để giữ đúng nhóm. Nút Restore pins hiện lại tất cả mục đã ẩn trong Oyenza. Ghim taskbar và Recommended độc lập.
+- Máy thử không có wt.exe. Windows PowerShell mở trực tiếp dùng Lucida Console và bảng mã 437. Khi thiếu Windows Terminal, Win+X mở PowerShell qua cmd hệ thống với UTF-8 trong phiên đó. Thử cửa sổ Admin ẩn cho kết quả Consolas, 65001 cho cả nhập và xuất, đọc lại đúng “Tiếng Việt đầy đủ dấu” từ bộ đệm console. Chưa gõ Telex trực tiếp bằng VKey.
+- Qua 430 bài poni mặc định ngoài sandbox và 24 bài settings của poni-core. Chạy riêng 5 bài desktop gồm Start export, tương tác dock với icon khay thử nghiệm, Win+X, nhóm cửa sổ và chuột Game Mode. Kiểm tra vùng bấm, mã lệnh menu, xác nhận nguồn và End task, ẩn rồi khôi phục ghim trong bộ nhớ. Không thay đổi ghim Windows hoặc thực thi lệnh phá hủy. Log ở `target/r21-*`, ảnh riêng tư ở `dist/round21-shots/`.
+- Setup x64 0.2.33.21 trong `dist/round21/` có MSIX tự ký và quyền thông báo. Đã giải nén, kiểm tra chữ ký, chứng chỉ, phiên bản và nội dung gói. Bản chép ra `D:\Suihm\Oyenza-Studio-Setup.exe` khớp SHA-256. Chưa cài đè hoặc phát hành.
+- Setup 4.497.876 byte, tăng 5.156 byte so với Round 20. `poni.exe` 8.778.240 byte, tăng 9.216 byte. Không thêm crate, timer, luồng nền hay tác vụ mỗi khung hình. Chưa đo RAM nghỉ.
+
+## Round 20 · 24/12/2026 · Chuột xuyên qua notch khi hiện chỉ số game
+
+- Chỉ bật WS_EX_TRANSPARENT trên cửa sổ nhận chuột của notch khi hiện bảng chỉ số Game Mode. Nhả capture nếu notch đang giữ chuột, bỏ thao tác kéo và các sự kiện click trái/phải còn trong hàng đợi. Khôi phục tương tác khi rời bảng chỉ số. Không thay đổi taskbar.
+- Chỉ chạy hai test `game_mouse_` trong `target/r20-mouse-out.txt`, đều qua. Đã kiểm tra capture và khôi phục style trên cửa sổ Windows ẩn. Chưa thử trong game thật.
+- Bản tự ký 0.2.33.20 trong `dist/round20/`. Đã xác minh MSIX và quyền thông báo, chép ra `D:\Suihm` và đối chiếu SHA-256. Setup 4.492.720 byte, ZIP portable 4.233.496 byte. Không thêm timer hay luồng, chỉ đổi style lúc vào và ra khỏi bảng chỉ số. Chưa đo RAM nghỉ, không cài đè.
+
+## Round 19 · 24/12/2026 · Phím Win khi game ẩn taskbar
+
+- Khi Start của dock bật, vẫn nhận phím Win lúc game toàn màn hình ẩn taskbar. Hiện thanh cùng menu Start của Oyenza trên màn hình có con trỏ và áp dụng lại chính sách ẩn ngay khi đóng. Khóa máy và tắt màn hình vẫn ngừng nhận phím.
+- Chỉ kiểm tra taskbar. 64 unit test và hai bài riêng `start_and_win_x_anchors`, `dock_interaction_and_rendering` qua, gồm mô phỏng toàn màn hình, mở và đóng Start, ẩn lại và khóa máy. Chưa thử phím vật lý trong game. Không chạy self-test notch.
+- Gói thông báo tự ký 0.2.33.19 qua `dist/build-round19.ps1`, đã kiểm tra chữ ký MSIX, quyền thông báo và đối chiếu SHA-256 sau khi chép ra `D:\Suihm`. Setup 4.493.208 byte, ZIP portable 4.233.392 byte. Không thêm timer, luồng hay tác vụ định kỳ. Chưa đo RAM nghỉ. Không cài đè bản đang chạy.
+
+## Round 18 · 24/12/2026 · Win+X, Game Mode và Portable có thông báo
+
+- Nhánh `fork-all`. Trên máy đang chạy MSIX 0.2.33.17. Giữ các thay đổi chưa commit. Không cài đè, đăng ký gói hay thay đổi quyền của máy.
+- Chuột phải Start mở Win+X tại tâm icon Windows hoặc mèo trên màn hình chứa dock. Bấm trái vẫn mở bảng Start giữa thanh. Dock dọc giữ tọa độ gốc khi bảng Start nạp xong hoặc khi chuyển sang menu nguồn và quay lại. Chỉ dịch vào trong nếu chạm mép màn hình.
+- Bật Game overlay để tự hiện các cột đã chọn ngay khi nhận diện game. Bỏ chế độ chỉ hiện mèo, thao tác bấm để thu gọn, phím Alt+Shift+F và tùy chọn Peeks. Cấu hình cũ có `game_peek` vẫn đọc được. Thông báo ngắn và thanh âm lượng nhường chỗ cho chỉ số. Giữ ưu tiên cho điều khiển ghi hình và ghi chú trực tiếp.
+- Không thêm crate, timer hoặc luồng khi nghỉ. Trong game, bộ đo hệ thống cập nhật mỗi giây và chỉ chạy ETW nếu chọn FPS. Dừng đo khi khóa máy, màn hình tắt hoặc tiết kiệm pin và tự tiếp tục khi có thể. Khi rời game, bộ đo trở lại theo cấu hình System.
+- Gói local 0.2.33.18 trong `dist/round18/` qua `dist/build-round18.ps1`. Hai file đã chép thẳng ra `D:\Suihm` và đối chiếu SHA-256. Setup 4.493.547 byte (giảm 1.655 so với Notifications Round 17), ZIP portable 4.233.495 byte, poni.exe trước ký 8.768.512 byte (giảm 2.560). Chưa đo RAM nghỉ do bản đang dùng vẫn chạy.
+- Đã kiểm tra chữ ký hai MSIX tự ký, quyền `userNotificationListener`, hash file trong Setup, danh tính nhúng và các hash đăng ký portable. Portable dùng danh tính riêng. Thoát bản đang chạy, giải nén cả thư mục và chạy `Enable Notifications.cmd` một lần, rồi mở `poni.exe` cho các lần sau. Dùng `Unregister.cmd` trước khi chuyển thư mục. Chưa thử nhận thông báo trên hai bản mới hoặc đo FPS trong game thật.
+- Test Windows qua 425 ca poni và 590 ca poni-core. Chạy riêng thành công `start_and_win_x_anchors` và `dock_interaction_and_rendering`. Kiểm tra vị trí cửa sổ Win+X qua GetWindowRect ở bốn cạnh, DPI 96/120/144/192, menu nguồn và Back. Log `target/r18-*.txt` và `target/r18-core.log`. Ảnh riêng tư của dock ở `dist/round18-shots/`.
+
+- Self-test GPU trên bản cuối qua 152/152 cảnh mẫu, không có frame mẫu vượt ngưỡng 16 ms. Báo cáo ở `target/r18-final-smoke/report.json`, các ảnh 60–63 cho Game Mode.
+
+## Round 17 · 24/12/2026 · Glass và menu chuột phải
+
+- Đã build local trong `dist/round17/` bằng `dist/build-round17.ps1`. So với Round 16, Setup 3.415.866 byte (+7.481), Notifications 4.495.202 (+10.181), portable 8.771.072 (+17.408). SHA-256 của poni.exe trong MSIX tự ký 0.2.33.17 khớp portable và bản build. Không cài đè, commit hay push.
+- Self-test GPU qua 152/152 cảnh, không có frame mẫu vượt 16 ms. Xem `target/round17-smoke/report.json`, `target/round17-units-out.txt` và `target/round17-dock-out.txt`.
+- Trước khi sửa, notch đang dùng Glass, dock bật follow_theme và glass_blur, opacity 90%. Windows tắt Transparency effects. Dock chỉ theo accent, Start vẽ nền 99% và thiếu lớp mờ. Giữ nguyên thiết lập máy và ứng dụng.
+- Follow island theme đồng bộ accent và bảng màu Glass của notch mở rộng theo chế độ sáng/tối của Windows. Taskbar, Start, menu chuột phải và menu con dùng chung màu nền. Với opacity 90%, lớp phủ taskbar khoảng 48%, Start và menu khoảng 69% để chữ dễ đọc. Hộp thoại folder và power có nền đậm hơn. Vẫn có thể tắt riêng Glass blur.
+- Start và menu dùng chung compositor với dock, mỗi cửa sổ chỉ tạo lớp mờ bo góc trong lúc mở. Khi Start trượt và mờ dần, lớp mờ đi theo. Giảm độ che của backdrop nếu Windows tắt Advanced effects, dùng nền bán trong khi thiếu compositor. Tông màu theo notch, độ mờ phụ thuộc DWM. Không chạy thêm bộ chụp màn hình hoặc shader khúc xạ của notch.
+- Chuột phải ứng dụng trong Start, folder, Recommended và Windows options trên dock dùng menu Oyenza. Đọc nhãn, trạng thái, nhóm lệnh và ID từ IContextMenu của Windows. Menu con nạp khi mở, dùng Back hoặc phím trái để trở lại. Vẫn giữ Shift, Pin/Unpin trên dock và Remove from Recommended. Với extension tự vẽ không có nhãn, thử lấy tên lệnh từ Windows, bỏ qua mục không xác định được tên. Menu do app khác tự mở từ khay hệ thống vẫn do app đó vẽ.
+- Test Windows qua 424 ca poni và dock_interaction_and_rendering. Đã kiểm tra đổi theme trong khi mở Start, nền sáng/tối, menu ứng dụng trong thư mục, Recommended, điều hướng vào và trở lại từ menu con 7-Zip có 13 mục. Ảnh riêng tư ở `dist/round17-shots/` chỉ có lớp Oyenza, chưa ghép desktop DWM. Không gọi gỡ app hoặc thay đổi ghim thật.
+- Không thêm crate, timer, luồng hay công việc định kỳ khi nghỉ. Đo 180 bước chuột trên dock ẩn trung bình 1.779.276 thread cycles/bước, Round 16 là 1.766.296. Chưa đo RAM nghỉ do bản đang dùng vẫn chạy.
+
+## Round 16 · 24/12/2026 · đã build và kiểm tra local
+
+- Gói local ở `dist/round16/` qua `dist/build-round16.ps1`. Setup thường 3.408.385 byte (+7.414), Notifications 4.485.021 (+14.118), portable 8.753.664 (+18.944) so với Round 15. MSIX tự ký 0.2.33.16, hash poni.exe trong gói khớp bản portable. Không cài đè, sửa bộ cài cũ, commit hay push.
+- `target/round16-smoke/report.json` tự kiểm tra GPU qua 152/152 cảnh, exit 0, không có frame mẫu nào vượt ngưỡng 16 ms.
+
+- Trên MSIX 0.2.33.15, Start và Oyen đều đang bật. Kiểm tra riêng cửa sổ dock thấy mèo lẫn giữa các app. Đưa nút mèo về đầu thanh như Round 14, giữ bảng Start giữa thanh. Không sửa thiết lập cá nhân hay bản đang chạy.
+- Folder hiện thành hộp thoại trên Start, giữ nguyên vị trí và kích thước bảng phía sau. Cuộn riêng khi nhiều app. Đóng bằng nút ×, Esc hoặc bấm nền ngoài hộp thoại. Bấm ra ngoài Start đóng cả hai.
+- Chuột phải app trong Start gọi IContextMenu của Windows qua AppsFolder và chuyển tiếp thông điệp menu con. App trên dock có thêm Windows options… trong menu đang có. Chạy TrackPopupMenu và InvokeCommand qua Deferred để vòng lặp Windows không giữ borrow App. Lệnh do Windows cung cấp tùy app, ví dụ Unpin from Start, Uninstall, Run as administrator. Shift + chuột phải yêu cầu lệnh mở rộng. Dùng menu của shortcut khi không tìm được app đăng ký tương ứng.
+- Pin/Unpin from Oyenza taskbar dùng riêng danh sách ghim dock. Remove from Recommended lưu trong dock_options.removed_recommendations, không xóa file. Khi thử nghiệm chỉ đọc các lệnh, không gọi gỡ cài đặt hay thay đổi pin thật.
+- Test Windows qua 422 poni + 590 poni-core. Lần chạy poni-core trong sandbox bị chặn socket, đã dừng lượt bị kẹt và chạy lại ngoài sandbox thành công. Log `target/round16-units-out.txt`, `target/round16-core-local.log`. Chạy riêng real_start_export và dock_interaction_and_rendering đều qua. Đã đọc 34 app (33 có icon), 15 ô, 7 thư mục. Kiểm tra nhãn Unpin from Start và Uninstall do Windows trả về cho Word trong Office và LocalSend trong Recommended. Có kiểm tra đổi nhãn Pin/Unpin trên dock bằng dữ liệu giả. Xem `target/round16-dock-out.txt` và ảnh riêng tư `dist/round16-shots/`, không commit.
+- Không có crate mới, timer hay công việc mới lúc nghỉ. Chỉ tra menu Windows khi yêu cầu. Nếu shortcut không có ID, đối chiếu tên và đường dẫn đích trong AppsFolder. Một mẫu 180 bước chuột trên dock ẩn trung bình 1.766.296 thread cycles/bước, Round 15 là 1.837.784. Chưa đo RAM nghỉ vì bản cũ đang chạy.
+
+## Round 15 · 24/12/2026 · đã build và kiểm tra local
+
+- Thùng rác cạnh Hidden items dùng SIID_RECYCLER và SIID_RECYCLERFULL của Windows. Một đăng ký Shell chung cho các màn hình. Đọc trạng thái trên worker ngắn khi khởi tạo, nhận sự kiện, mở menu chuột phải và sau lệnh Empty. Giữ hộp xác nhận Windows, khóa Empty khi thùng trống.
+- Căn giữa nút Start và menu theo trục dock. Win trái/phải đơn bật tắt Start ở màn hình có con trỏ hoặc dock khả dụng đầu tiên, kể cả khi dock tự ẩn. Bật theo tùy chọn Start của dock, độc lập với Win+1–9 (vẫn cần Replace Windows taskbar). Giữ Windows Start gốc qua nút trong menu. Bỏ qua phím do phần mềm gửi.
+- Hàng dưới cố định gồm tài khoản Windows, Downloads, Settings và nguồn, theo ghi chú bàn giao vì không nhận được ảnh #1. Lệnh nguồn cần xác nhận lần hai. Chuột phải app trong Pinned, folder hoặc Recommended để mở, ghim/bỏ ghim trên dock hoặc xem vị trí file nếu có đường dẫn. Không sửa pin của Windows.
+- Start dùng clock dock. Mở 190 ms, đóng 135 ms ở tốc độ Normal, trượt và mờ bằng bitmap có sẵn. Hover nâng icon trong 115 ms, sau khi đổi ô chỉ vẽ lại vùng đang chuyển động. Dừng khi xong hoặc khi khóa máy, tắt màn hình, tiết kiệm pin. Không thêm crate hay timer lặp. Hook bàn phím cũ hoạt động cả khi chỉ bật dock và Start.
+
+### Kết quả kiểm tra và gói cài
+
+- `poni.exe --selftest target/round15-smoke` exit 0. GPU qua 152/152 cảnh mẫu, danh sách slow_frames trống ở ngưỡng 16 ms. Xem `target/round15-smoke/report.json`.
+- Build offline bằng môi trường và lệnh Round 14, đóng gói bằng `dist/build-round15.ps1`. Đã tạo `dist/round15/Oyenza-Studio-Notifications-Setup.exe` (MSIX test 0.2.33.15 tự ký), `Oyenza-Studio-Setup-0.2.33.exe` và `poni.exe`. Kiểm tra hash bản portable và file trong MSIX giống file build. Giữ nguyên Round 14 và bản đang chạy. Không commit, push hay phát hành.
+- 421 test poni qua, 16 bỏ qua mặc định. Chạy riêng thành công real_start_export (34 app, 33 có icon, 15 ô, 7 thư mục) và dock_interaction_and_rendering. Kiểm tra Win trái/phải trong unit test, dock tự ẩn, 4 cạnh, DPI 96/120/144/192, so sánh hover với vẽ lại toàn khung, popup folder và Recommended, đọc trạng thái thật và render icon Windows cả hai trạng thái. Log trong `target/round15-units-out.txt`, `target/round15-export.txt`, `target/round15-dock-out.txt`. Ảnh cá nhân trong `dist/round15-shots/`, không commit.
+- So với Round 14, setup thường 3.400.971 byte (+13.328), Notifications 4.470.903 (+10.507), portable 8.734.720 (+38.912). Một mẫu 180 bước chuột trên dock ẩn trung bình 1.837.784 thread cycles/bước, Round 14 là 1.787.926. Chưa đo RAM nghỉ của bản mới do app cũ đang chạy và dùng chung mutex. Cần thử phím Win vật lý với các app khác nhau, theo dõi khi thay đổi nội dung thùng rác từ Explorer và nâng cấp MSIX. Không xóa dữ liệu thật hoặc thực thi lệnh nguồn trong test.
+
+## Round 14 · 24/12/2026 · đã build và kiểm tra local
+
+- Workspace trên Windows, branch `fork-all` theo dõi `origin/store-fork`. Đã có nhiều thay đổi chưa commit từ trước Round 14, kể cả module dock mới. Giữ toàn bộ diff. Chưa merge, push, tag hoặc cài đè app đang chạy.
+- Nạp môi trường bằng `. D:/Suihm/dev-tools/enter-oyenza-env.ps1`. Build test bằng `cargo test --offline --locked --release -p poni --target x86_64-pc-windows-gnu --no-run`. Đặt `PONI_DOCK_SHOTS` đến thư mục có sẵn, chạy test binary với `dock_interaction_and_rendering --ignored --nocapture` trên desktop. Log trong `target/round13-build.log`.
+- User chốt chỉ ghim Thùng rác cạnh Hidden items, không thêm nút Pinned. Bỏ nền hover các nút, mèo lắc ngắn khi idle, nền và icon chạy chung tâm khi lướt. Game chỉ vẽ mèo tĩnh, bấm mới đo, bấm lại dừng.
+- Đã có sẵn bản cài Round 13, nên dùng `dist/round14` cho bản mới. Log/test tạm ở target vẫn mang tên round13.
+- Start custom và Win+X trong dock_menu.rs, dock_launcher.rs và dock_start.rs. Xuất Start qua COM của Export-StartLayout, đọc các ô PinnedList qua UI Automation của CoreWindow StartMenuExperienceHost kể cả khi Start đang đóng. Đã xác minh 34 app, 15 ô, 7 thư mục đúng Office, Tools, Remote, Monitor, Apple, Network, Entertainment. Nếu số mục lệch sẽ giữ danh sách phẳng. Recommended lấy 6 shortcut mới theo ngày tạo. Có nút mở Start Windows gốc.
+- Explorer có lúc đứng trước Oyenza trong thứ tự Shell_TrayWnd. Khôi phục thứ tự theo sự kiện shell, trước click, truy hồi icon bị lỡ khi mở Hidden items. Test live_vkey_switches_picture đã thấy callback 1025, V → E → V và HICON mới. Test này cần desktop thật có VKey, chỉ chạy chủ động. Bật `PONI_TEST_TRAY=1` khi chạy dock_interaction_and_rendering để test thêm luồng Shell_NotifyIcon thật bằng icon riêng.
+
+### Kết quả kiểm tra và phần tiếp theo
+
+- Bản cài local `dist/round14/Oyenza-Studio-Notifications-Setup.exe` (MSIX test 0.2.33.14, tự ký) và `dist/round14/Oyenza-Studio-Setup-0.2.33.exe` (thường), portable `dist/round14/poni.exe`. Đóng gói bằng `dist/build-round14.ps1` sau `cargo wbuild --offline --locked`. Bản đang cài trên máy lúc test là MSIX 0.2.33.13. Chưa chạy bộ cài mới.
+- Unit test Windows 420 poni + 590 poni-core + 21 studio-usage + 208 studio-diorama qua. Test socket local cần chạy ngoài sandbox. Log `target/test-all.txt`, `target/round14-libs.log`. Test riêng đã qua gồm real_start_export, dock_interaction_and_rendering với PONI_TEST_TRAY=1 và live_vkey_switches_picture. Test Start 4 cạnh, DPI 96/120/144/192 và màn hình tọa độ âm mô phỏng, điều hướng folder và menu nguồn, phóng to khi rê ở 60/144/360 Hz. Ảnh riêng tư trong `dist/round14-shots/`, không commit.
+- `poni.exe --selftest target/round14-smoke` exit 0, GPU qua 152/152 cảnh, không frame nào vượt ngưỡng 16 ms của self-test. Xem `target/round14-smoke/report.json` và ảnh 60–63 cho game. Đây là dữ liệu mẫu. Cần đo thêm FPS/game thật, RAM idle của bản chạy thường và thử nâng cấp MSIX, app elevated, bố trí nhiều màn hình vật lý. Không thử tắt máy, restart hay sign out.
+- Chi phí so với Round 13, setup thường 3.387.643 byte (+18.676), Notifications 4.460.396 (+30.842), poni.exe 8.695.808 (+46.080). 180 bước chuột trong dock test trung bình 1.787.926 thread cycles/bước (Round 13 đo 1.859.531, mỗi bản một mẫu). Không crate mới hoặc poll lúc nghỉ. Đọc Start bằng worker tạm khi mở. Không chạy ETW và bộ đo riêng của game cho tới khi bấm mèo hoặc Alt+Shift+F. Mèo dock lắc 440 ms ở tốc độ Normal.
+
+## Bàn giao sau Round 12 · 23/12/2026 (lịch sử)
+
+Người dùng đã thử và chốt taskbar Round 12. Thanh dùng nền bo góc, bỏ viền cả lúc nghỉ lẫn khi hover. Nền nhô theo con trỏ như Lucent. Lớp kính và tint trượt cùng nhau khi auto-hide. Bản cài local nằm ở `dist/round12/`.
+
+### Round tiếp theo · Start custom
+
+- Hiện nút mèo Start gửi phím Windows và mở menu hệ thống. Chuyển thao tác bấm mèo sang mở Start của Oyenza.
+- Giữ các app người dùng đã ghim **trong Start của Windows**, kể cả các nhóm/thư mục như Tools và Network trong ảnh tham khảo. Khi triển khai, cần kiểm tra cách đọc được danh sách ghim hiện có trên bản Windows đang dùng. Danh sách này độc lập với các app ghim trên taskbar.
+- Giữ mục **Recommended** để tìm và mở nhanh app mới cài. Ưu tiên app mới nhất.
+- Dùng theme của taskbar và notch Oyenza. Người dùng giao quyền tự sắp xếp bố cục cho hai mục trên.
+- Menu mở về phía trong màn hình, chừa khoảng hở với taskbar đang hiện. Tính vị trí theo khung taskbar thực tế trên màn hình chứa nút mèo và DPI của màn hình đó. Nếu thiếu chiều cao thì cho cuộn nội dung. Khi kiểm tra, toàn bộ taskbar, kể cả nút mèo, phải vẫn nhìn thấy và bấm được khi Start mở.
+
 - Branch phát triển: `store-fork`
 - Nền upstream: 0.2.33 (`f923df3`)
 - Mốc trước đợt sửa: `e3c886f` — Dock phase 1. Mốc tích hợp Phase 2: `4370841` (đã push).

@@ -3,7 +3,7 @@
 
 use crate::activities::{self, Mode};
 use crate::clock;
-use crate::commands::{Command, MediaCmd, NotifyCmd, OyenzaCmd, PairCmd, PhoneCmd, UsageCmd};
+use crate::commands::{Command, MediaCmd, NotifyCmd, OyenzaCmd, PairCmd, PhoneCmd};
 use crate::events::{AppEvent, AppleMusicStatus, EventSink, OyenzaEvent, SendHwnd, WM_APP_APPBAR, WM_APP_EVENT, WM_APP_FRAME, WM_APP_TRAY};
 use crate::gfx::{px_rect, px_union, scale_about, union_rect, Canvas, Gfx, HitMask};
 use crate::icons::Icon;
@@ -18,22 +18,20 @@ use crate::dock_host;
 use crate::settings_host::{self, SettingsWindow};
 use crate::settings_window::Section;
 use crate::state::{
-    AppState, FpsAccess, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, Notice, NoticeAction, NotifyAccess, OyenzaLink, PairedPhone, PhoneAsk,
-    PhoneDrop, PhoneTransfer, PhoneView, PrayerState,
+    AppState, FpsAccess, HudKind, InlineAction, LyricsState, LyricsStatus, Notice, NoticeAction, NotifyAccess, OyenzaLink, PairedPhone, PhoneAsk,
+    PhoneDrop, PhoneTransfer, PhoneView,
 };
 use crate::tray::{self, Tray};
 use crate::ui::{wid, CursorKind, Hit, Input, KeyInput, MouseButton, Ui};
 use crate::window::{self, FrameClock, FrameTick, MonitorInfo};
 use crate::{dragdrop, selftest, shell};
 use poni_core::spot;
-use poni_core::addons::Status as AddonStatus;
 use poni_core::frametime::{ambient_divisor, MotionStats};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::oyenza;
 use poni_core::pairdrop::{MeetEvent, PeerEvent};
 use poni_core::phonedrop::{Event as PhoneEvent, QrMatrix};
-use poni_core::prayer::{Due, PlaceList, Prayer, PrayerMoment};
-use poni_core::settings::{IdleStyle, PrayerSound, Settings, Theme};
+use poni_core::settings::{IdleStyle, Settings, Theme};
 use poni_core::settings::MonitorChoice;
 use poni_core::store::{load_json, parse_json, save_json_atomic, LoadOutcome, Store};
 use std::cell::{Cell, RefCell};
@@ -61,25 +59,9 @@ const TIMER_MINUTE: usize = 6;
 pub const TIMER_SELFTEST: usize = 7;
 const TIMER_TRAY: usize = 8;
 const TIMER_RAISE: usize = 9;
-/// Show over games: the readout's peek ends.
-const TIMER_PEEK: usize = 10;
-/// The next read of the update file (`crate::updates`).
-const TIMER_UPDATE: usize = 11;
 const TIMER_DOCK_NET: usize = 12;
-/// Show over games: how long the readout shows over a game, the least time
-/// between two peeks for a frame-rate drop, and Alt+Shift+F's id.
-const PEEK_S: f64 = 5.0;
-const DROP_PEEK_EVERY_S: f64 = 30.0;
-const HOTKEY_PEEK: i32 = 1;
-/// Alt+Shift+S pauses and resumes the Script page's reading from any app.
-const HOTKEY_SCRIPT: i32 = 2;
 /// Alt+Space: Search (fork).
 const HOTKEY_SEARCH: i32 = 3;
-/// Record pressed: how long the Record page says "Opening the recorder"
-/// without word from it (a cold start of the recorder takes a few seconds).
-const REC_OPENING_S: f64 = 15.0;
-/// How long the Record page shows why a recording didn't start.
-const REC_ERROR_S: f64 = 8.0;
 /// Raises that follow a new foreground window, and their spacing.
 const RAISE_REPEATS: u8 = 4;
 const RAISE_INTERVAL_MS: u32 = 500;
@@ -107,6 +89,8 @@ thread_local! {
 pub enum Deferred {
     DragOut(Vec<String>),
     Menu(POINT),
+    DockContext(dock_host::dock_context::Request),
+    DockCommand(Box<dock_host::dock_context::Commands>, dock_host::dock_context::Command),
 }
 
 pub fn main_entry() -> i32 {
@@ -149,12 +133,8 @@ pub fn main_entry() -> i32 {
     if crate::autostart::packaged() {
         pinfo!("running as the Microsoft Store package");
     }
-    // Install on next start: the new version's Setup, downloaded and checked
-    // earlier, runs now, before any window, and opens the new version.
-    if selftest_dir.is_none() && !crate::autostart::packaged() && crate::updates::pending_install() {
-        unsafe { OleUninitialize() };
-        return 0;
-    }
+    // Local builds are updated manually, including when an older copy
+    // left an installer queued for the next start.
     let code = match run(selftest_dir) {
         Ok(code) => code,
         Err(e) => {
@@ -245,36 +225,6 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     r
 }
 
-thread_local! {
-    /// Recorder messages that came while the app was busy (re-entered): the
-    /// next `WM_APP_EVENT` hands them over.
-    static REC_MISSED: RefCell<Vec<(poni_core::recorder::Message, isize)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// A message from Oyenza Studio Recorder (`poni_core::recorder`), read while
-/// it waits in `SendMessageTimeout`: true tells it the island shows the
-/// recording (or its Record page), so it keeps its own bar and controls
-/// hidden; false, that it should show them.
-unsafe fn recorder_message(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> bool {
-    use poni_core::recorder::{parse_message, COPYDATA_ID, MESSAGE_MAX};
-    let Some(cds) = (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref() else { return false };
-    let len = cds.cbData as usize;
-    if cds.dwData != COPYDATA_ID || cds.lpData.is_null() || len > MESSAGE_MAX {
-        return false;
-    }
-    // The bytes are the sender's only until this returns: read them now.
-    let Some(m) = parse_message(std::slice::from_raw_parts(cds.lpData as *const u8, len)) else { return false };
-    let sender = wp.0 as isize;
-    match with_app(|app| app.on_recorder_message(m.clone(), sender)) {
-        Some(taken) => taken,
-        None => {
-            REC_MISSED.with(|q| q.borrow_mut().push((m, sender)));
-            let _ = PostMessageW(hwnd, WM_APP_EVENT, WPARAM(0), LPARAM(0));
-            false
-        }
-    }
-}
-
 /// Remember a message that couldn't be handled because the app was borrowed.
 fn note_missed(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     match msg {
@@ -295,9 +245,36 @@ fn note_missed(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     }
 }
 
+const GAME_READOUT: Mode = Mode::Activity(activities::Activity::Game);
+
+// The GPU visual already passes clicks through. Its layered input window
+// doubles as the software renderer, so this covers both rendering paths.
+fn set_game_click_through(hwnd: HWND, on: bool) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_TRANSPARENT.0 as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { style | flag } else { style & !flag });
+        if on && GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+}
+
+// Discard button messages already queued before Windows changed the hit test.
+fn game_mouse_reply(mode: Mode, msg: u32) -> Option<LRESULT> {
+    if mode != GAME_READOUT {
+        return None;
+    }
+    match msg {
+        WM_NCHITTEST => Some(LRESULT(HTTRANSPARENT as isize)),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_RBUTTONUP | WM_CONTEXTMENU => Some(LRESULT(0)),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn island_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
-        return LRESULT(recorder_message(hwnd, wp, lp) as isize);
+        return LRESULT(0);
     }
     let mut deferred = Vec::new();
     let res = with_app(|app| app.handle_island(msg, wp, lp, &mut deferred));
@@ -355,8 +332,62 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp:
     }
 }
 
+fn show_dock_commands(commands: Box<dock_host::dock_context::Commands>) {
+    with_app(|app| {
+        if let Some(d) = app.dock_windows.iter_mut().find(|d| d.hwnd == commands.request.dock) {
+            if let Err(e) = d.show_context(commands) { pwarn!("Windows app menu: {e}"); }
+        }
+    });
+}
+
 fn run_deferred(d: Deferred) {
     match d {
+        Deferred::DockContext(request) => {
+            match request.commands() {
+                Ok(commands) => show_dock_commands(commands),
+                Err(e) => pwarn!("Windows app menu: {e}"),
+            }
+        }
+        Deferred::DockCommand(mut commands, command) => {
+            use dock_host::dock_context::{Command, Selection};
+            // Shell extensions can pump messages. Recheck the owner after returning.
+            let Command::Run(id) = command else {
+                commands.navigate(command);
+                show_dock_commands(commands);
+                return;
+            };
+            let request = &commands.request;
+            let result = match commands.invoke(id) {
+                Ok(Selection::Cancel)=>return,
+                Ok(value)=>value,
+                Err(e)=>{pwarn!("Windows app menu: {e}");return;}
+            };
+            with_app(|app| {
+                let Some(d)=app.dock_windows.iter_mut().find(|d|d.hwnd==request.dock) else {return};
+                if let Selection::HideStart(path) = result {
+                    app.update_start_pins(Some(path));
+                    return;
+                }
+                if d.menu.as_ref().is_some_and(|m| m.hwnd==request.owner) {d.menu=None;}
+                match result {
+                    Selection::Pin{path,unpin}=>{
+                        app.st.settings.dock_options.pins=Some(d.apply_pin(path,unpin));
+                        app.save_settings();
+                    }
+                    Selection::Remove(path)=>{
+                        let removed=&mut app.st.settings.dock_options.removed_recommendations;
+                        if !removed.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+                            removed.push(path);
+                            app.save_settings();
+                        }
+                    }
+                    _=>{}
+                }
+                dock_host::dock_start::invalidate();
+                app.dock_policy_dirty=true;
+                app.request_frame();
+            });
+        }
         Deferred::DragOut(paths) => {
             with_app(|app| app.release_mouse());
             if let Err(e) = dragdrop::drag_out(&paths) {
@@ -365,14 +396,15 @@ fn run_deferred(d: Deferred) {
             with_app(|app| app.request_frame());
         }
         Deferred::Menu(pt) => {
-            let Some((helper, items)) = with_app(|app| {
+            let Some((helper, items, theme, accent)) = with_app(|app| {
                 // Right-clicked on the open island (the tray's menu leaves it as it is).
                 app.menu_open = app.expanded && app.hovering;
-                (app.helper, tray::menu_items(&app.st.settings, app.st.pinned, &app.st.oyenza.link, crate::services::recorder::installed(), crate::updates::menu_line(&app.st, app.updater.is_some())))
+                let items = tray::menu_items(&app.st.settings, app.st.pinned, &app.st.oyenza.link, false, crate::updates::UpdateLine::None);
+                (app.helper, items, app.st.settings.theme, app.st.accent)
             }) else {
                 return;
             };
-            let cmd = tray::show_menu(helper, pt, &items);
+            let cmd = tray::show_menu(helper, pt, &items, theme, accent);
             with_app(|app| {
                 app.menu_closed();
                 if let Some(cmd) = cmd {
@@ -402,6 +434,7 @@ pub struct App {
     settings_win: Option<SettingsWindow>,
     /// The dock of pinned apps (fork), while it is switched on.
     dock_windows: Vec<dock_host::DockWindow>,
+    dock_bin: Option<dock_host::dock_bin::Bin>,
     dock_policy_dirty: bool,
     dock_environment: (bool, bool, bool, bool),
     dock_guard: Option<crate::dock_taskbar::Guard>,
@@ -410,6 +443,9 @@ pub struct App {
     dock_pins: Option<crate::dock_pins::Watcher>,
     dock_pins_dirty: bool,
     dock_keys: Option<crate::dock_keys::NumberKeys>,
+    dock_keys_failed: bool,
+    switcher: Option<crate::dock_preview::Preview>,
+    switch_origin: HWND,
     dock_net: bool,
     dock_net_last: Option<(f64, u64, u64)>,
     dock_badges: std::collections::HashMap<u32, (String, String)>,
@@ -418,39 +454,13 @@ pub struct App {
     dock_badges_touched: HashSet<u32>,
     dock_tried: bool,
     clock: FrameClock,
+    dock_only: bool,
     sink: EventSink,
     rx: Receiver<AppEvent>,
     services: Option<Services>,
     /// The Glass theme's screen copy, light/dark choice and glass.
     glass: crate::glass::Glass,
-    /// Prayer times' adzan, while it plays.
-    adzan: services::adzan::AdzanPlayer,
-    /// Caffeine's reminder before last call: its minute and the day it showed.
-    last_call: crate::last_call::Reminder,
-    /// The IELTS page's calls, microphone and voice (each only while needed).
-    ielts: services::ielts::Kit,
-    /// Music that played was paused for the IELTS session (it plays again after).
-    ielts_music: bool,
-    /// The IELTS page was on screen at the last tick (the coach is told when it comes and goes).
-    ielts_shown: bool,
-    /// An IELTS session held the island open at the last tick.
-    ielts_held: bool,
-    /// The Notes page's meeting while it is recorded (only then).
-    notes_rec: Option<services::notes::Recording>,
-    /// Its live words (Studio Pro, the person's switch), only then.
-    notes_live: Option<services::notes_live::LiveWords>,
-    /// The meeting's audio once stopped, kept until its notes are saved (or
-    /// it is thrown away), for Try again.
-    notes_take: Option<services::notes::Take>,
-    /// When the meeting being taken down began (local time, for its notes).
-    notes_started: poni_core::datetime::LocalDateTime,
-    /// The self-test's own notes server and key, in place of api.oyenza.app
-    /// and this PC's sign-in.
-    pub(crate) notes_api: Option<(String, String)>,
-    /// The self-test runs (for the whole run: `selftest` itself is taken out
-    /// while a step runs), and its IELTS turn is under way.
     in_selftest: bool,
-    ielts_turn: bool,
     /// The glass was still changing on the last frame (turning light or dark).
     glass_moving: bool,
     /// Animation time of the last frame (the vblank it was shown on).
@@ -489,6 +499,7 @@ pub struct App {
     fullscreen_hidden: bool,
     /// The last full-screen state reported, hidden or not.
     fullscreen_on: bool,
+    volume_keys: bool,
     fork_started: bool,
     /// When the front full-screen window first looked like a game.
     /// Step aside: the app windows at the top edge of the island's monitor
@@ -510,37 +521,12 @@ pub struct App {
     sysmon_rest: poni_core::sysmon::Rest,
     /// The Oyenza page is on screen: its day list stays live (`services::oyenza`).
     oyenza_watch: bool,
-    /// The Stocks page was on screen at the last look (`set_stocks_watch`).
-    stocks_open: bool,
     /// The Today page is on screen: the worker asks for the day (`services::oyenza`).
     today_watch: bool,
-    /// What the AI tab's worker was last told (`set_usage_watch`).
-    usage_watch: services::usage::Watch,
     /// Show over games: the game's frames, counted while the readout shows.
     frames: Option<services::frames::Frames>,
-    /// The process whose frames count (the full-screen app).
+    /// The foreground game whose frames count.
     game_pid: Option<u32>,
-    /// Show over games, peeks only: the readout shows over the game until this
-    /// mono time (a peek), else the island hides so the game goes straight to
-    /// the screen.
-    game_peek_until: f64,
-    /// When a frame-rate drop last made it peek.
-    game_drop_at: f64,
-    /// Show over games, the readout that stays: Alt+Shift+F hid it until the
-    /// next game (or until pressed again).
-    game_hidden: bool,
-    /// Alt+Shift+F is registered (only while a game is in front).
-    peek_hotkey: bool,
-    /// Alt+Shift+S is registered (only while the Script page can read).
-    script_hotkey: bool,
-    /// The Script page has asked for the island to stay out of screen capture.
-    script_excluded: bool,
-    /// A recording has asked for the island to stay out of screen capture.
-    rec_excluded: bool,
-    /// A reading held the island open at the last tick.
-    script_held: bool,
-    /// The Script page was on screen at the last tick.
-    script_shown: bool,
     /// App icons the System page asked for and hasn't got yet (the Shelf's
     /// thumbnail worker answers both pages with the same event).
     icon_wait: HashSet<String>,
@@ -594,9 +580,6 @@ pub struct App {
     laid_spot: Option<f32>,
     /// A press on the closed island, which a sideways move turns into a drag.
     grab: Option<Grab>,
-    /// New versions (`crate::updates`); None in the self-test and in a
-    /// Store copy, which the Store updates.
-    updater: Option<crate::updates::Updater>,
     /// Notifications' listener while it is on; None while it's
     /// off, in the download (no package identity) and in the self-test.
     notify: Option<services::notifications::Listener>,
@@ -694,10 +677,6 @@ impl App {
         island.set_floating(pill::on(st.settings.theme).then_some(pill::TOP_GAP));
         let clock = FrameClock::start(SendHwnd::new(hwnd), monitor.handle);
         let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-        // Oyenza Studio Recorder installed: the Record tab can show (one registry read).
-        st.recorder = selftest_dir.is_none() && services::recorder::installed();
-        // The Downloader: not in the Microsoft Store build.
-        st.downloader_offered = !crate::autostart::packaged();
         let selftest = selftest_dir.map(selftest::SelfTest::new);
         let saved_settings = st.settings.clone();
         Ok(Self {
@@ -717,6 +696,7 @@ impl App {
             monitor,
             settings_win: None,
             dock_windows: Vec::new(),
+            dock_bin: None,
             dock_policy_dirty: true,
             dock_environment: (false, false, false, false),
             dock_guard: None,
@@ -725,6 +705,9 @@ impl App {
             dock_pins: None,
             dock_pins_dirty: true,
             dock_keys: None,
+            dock_keys_failed: false,
+            switcher: None,
+            switch_origin: HWND::default(),
             dock_net: false,
             dock_net_last: None,
             dock_badges: Default::default(),
@@ -733,23 +716,12 @@ impl App {
             dock_badges_touched: HashSet::new(),
             dock_tried: false,
             clock,
+            dock_only: false,
             sink,
             rx,
             services: None,
             glass: crate::glass::Glass::new(services::apps_use_light_theme()),
-            adzan: Default::default(),
-            last_call: Default::default(),
-            ielts: Default::default(),
-            ielts_music: false,
-            ielts_shown: false,
-            ielts_held: false,
-            notes_rec: None,
-            notes_live: None,
-            notes_take: None,
-            notes_started: Default::default(),
-            notes_api: None,
             in_selftest: selftest.is_some(),
-            ielts_turn: false,
             glass_moving: false,
             last_frame_t: 0.0,
             surface: Surface::default(),
@@ -768,6 +740,7 @@ impl App {
             capture_rect: RECT::default(),
             fullscreen_hidden: false,
             fullscreen_on: false,
+            volume_keys: false,
             fork_started: false,
             top_windows: Vec::new(),
             raises_left: 0,
@@ -778,20 +751,9 @@ impl App {
             sysmon_on: false,
             sysmon_rest: poni_core::sysmon::Rest::default(),
             oyenza_watch: false,
-            stocks_open: false,
             today_watch: false,
-            usage_watch: services::usage::Watch::default(),
             frames: None,
             game_pid: None,
-            game_peek_until: 0.0,
-            game_drop_at: f64::NEG_INFINITY,
-            game_hidden: false,
-            peek_hotkey: false,
-            script_hotkey: false,
-            script_excluded: false,
-            rec_excluded: false,
-            script_held: false,
-            script_shown: false,
             icon_wait: HashSet::new(),
             tray: None,
             taskbar_created_msg,
@@ -820,7 +782,6 @@ impl App {
             laid_floating: false,
             laid_spot: None,
             grab: None,
-            updater: None,
             notify: None,
         })
     }
@@ -841,28 +802,12 @@ impl App {
             // Clean up a crashed copy. Open the FPS trace only when a game
             // actually comes forward (or the user checks it in Settings).
             services::frames::stop_stale();
-            // IELTS is taken down for now (`addons::TAKEN_DOWN`), so the
-            // switch-off that cleared its files never comes: what a session
-            // of an older copy left (a clip, an answer being recorded when
-            // the app was closed) goes here.
-            if poni_core::addons::IELTS.taken_down() {
-                services::ielts::clear_files();
-            }
-            // Notifications on: listen if Windows already allows it (its
-            // question waits for the page's Allow).
+            // Ask Windows on first use if it hasn't recorded a decision yet.
             if self.st.notifications_on() {
-                self.start_notify(false);
-            }
-            if self.st.notes_on() {
-                self.notes_restore();
+                self.start_notify(true);
             }
             self.try_add_tray();
             services::power::register_session(self.helper);
-            if !crate::autostart::packaged() {
-                self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
-                self.schedule_update();
-                self.fetch_setup();
-            }
         }
         if let Err(e) = dragdrop::register(self.hwnd, self.sink.clone()) {
             pwarn!("drop target registration failed: {e}");
@@ -883,13 +828,13 @@ impl App {
         self.save_now();
         self.settings_win = None;
         self.dock_windows.clear();
+        self.dock_bin = None;
         self.dock_keys = None;
         self.dock_tray = None;
         self.dock_guard = None;
         // Stops the frame count's trace session (it would outlive Poni).
         self.frames = None;
-        self.set_peek_hotkey(false);
-        self.set_script_hotkey(false);
+        self.volume_keys(false);
         self.glass.stop(self.hwnd, &mut self.gfx);
         if let Some(p) = self.phone.take() {
             p.stop();
@@ -916,7 +861,30 @@ impl App {
         unsafe { PostQuitMessage(code) };
     }
 
+    fn update_start_pins(&mut self, hide: Option<String>) {
+        let hidden = &mut self.st.settings.dock_options.hidden_start_pins;
+        if let Some(path) = hide {
+            if !hidden.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+                hidden.push(path);
+            }
+        } else {
+            hidden.clear();
+        }
+        for dock in &mut self.dock_windows {
+            dock.sync_start_pins(hidden);
+        }
+        self.save_settings();
+        self.request_dock_frame();
+    }
+
+    fn request_dock_frame(&mut self) {
+        if !self.clock.active() { self.dock_only = true; }
+        self.clock.set_divisor(1);
+        self.clock.set_active(true);
+    }
+
     pub fn request_frame(&mut self) {
+        self.dock_only = false;
         self.clock.set_active(true);
     }
 
@@ -1158,10 +1126,6 @@ impl App {
                 None => {}
             }
         }
-        // The download pill opens on its page.
-        if self.mode == Mode::Activity(activities::Activity::Download) {
-            self.st.page = PageKind::Downloads;
-        }
         self.st.hud = None;
         if !opened {
             self.expand();
@@ -1179,21 +1143,50 @@ impl App {
     // ------------------------------------------------------------ messages
 
     fn handle_island(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
+        if let Some(reply) = game_mouse_reply(self.mode, msg) {
+            return Some(reply);
+        }
         match msg {
             WM_APP_FRAME => {
                 // Clear `pending` after the frame so a slow frame can't keep the
                 // queue permanently non-empty (which starves WM_TIMER).
                 let tick = self.clock.tick();
-                self.frame(deferred, Some(tick));
+                // Share the existing vblank source. A dock-only transition needn't
+                // draw the island or run its service synchronization on every refresh.
+                if !self.dock_only { self.frame(deferred, Some(tick)); }
+                let watched = !self.locked && !self.display_off && !self.st.power.saver;
+                let mut again = self.switcher.as_mut().is_some_and(|p| p.advance_switch(tick.period as f32, watched));
+                let mut music = false;
+                for dock in &mut self.dock_windows {
+                    if watched { music |= dock.music_tick(tick.vblank); }
+                    again |= dock.animate_at(watched, tick.vblank, tick.period);
+                    if let Some(menu) = &mut dock.menu {
+                        again |= menu.advance(watched, tick.vblank, tick.period);
+                        if menu.closed() {
+                            dock.menu = None;
+                            // A dock-only frame may be the last one. Restore fullscreen
+                            // hiding immediately even when the pointer stays on the bar.
+                            dock.update_policy(self.locked || self.display_off, dock.monitor().handle == self.monitor.handle && self.fullscreen_on);
+                            unsafe { SetTimer(dock.hwnd, 3, 250, None); }
+                        }
+                    }
+                }
+                if again {
+                    self.request_dock_frame();
+                } else if music && (self.dock_only || !self.clock.active()) {
+                    self.dock_only = true;
+                    self.clock.set_divisor(ambient_divisor(self.clock.nominal_hz(), 30.0));
+                    self.clock.set_active(true);
+                } else if self.dock_only {
+                    self.dock_only = false;
+                    self.clock.set_active(false);
+                }
                 self.clock.frame_handled();
                 Some(LRESULT(0))
             }
             WM_APP_EVENT => {
                 while let Ok(ev) = self.rx.try_recv() {
                     self.on_event(ev);
-                }
-                for (m, sender) in REC_MISSED.with(|q| std::mem::take(&mut *q.borrow_mut())) {
-                    self.on_recorder_message(m, sender);
                 }
                 self.request_frame();
                 Some(LRESULT(0))
@@ -1203,6 +1196,9 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
+                if self.st.game.active && !self.expanded && self.grab.is_none() {
+                    return Some(LRESULT(0));
+                }
                 let p = self.mouse_dip(lp);
                 if self.grab.is_some() {
                     self.input.mouse = Some(p);
@@ -1237,7 +1233,7 @@ impl App {
                         let _ = TrackMouseEvent(&mut tme);
                         let _ = KillTimer(self.hwnd, TIMER_COLLAPSE);
                     }
-                    if !self.expanded && clock::mono() - self.left_at < REOPEN_S {
+                    if !self.expanded && !self.st.game.active && clock::mono() - self.left_at < REOPEN_S {
                         // Back onto the island while it is still closing.
                         self.expand();
                     } else if !self.expanded {
@@ -1282,10 +1278,6 @@ impl App {
                         // release can't click the pill a second time.
                         self.input.pressed_id = None;
                         self.run_inline_action(a);
-                    } else if self.input.pressed_id == Some(wid(activities::PRAYER_OK_ID)) {
-                        // The prayer countdown's OK, the same way.
-                        self.input.pressed_id = None;
-                        self.prayer_countdown_ok();
                     } else if self.input.pressed_id == Some(wid(pill::diorama::BALL_ID)) {
                         // Diorama's glass ball: in hand until the button comes
                         // up, sliding with the pointer; the island neither
@@ -1476,10 +1468,11 @@ impl App {
                 self.refresh_monitor();
                 if msg == WM_SETTINGCHANGE {
                     self.glass.app_light = services::apps_use_light_theme();
+                    for dock in &mut self.dock_windows { dock.refresh_effects(); }
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
                     self.st.accent = theme_accent(Theme::Glass);
-                } else if msg == WM_SETTINGCHANGE && self.st.settings.theme != Theme::Oyen && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura) {
+                } else if msg == WM_SETTINGCHANGE && self.st.settings.theme != Theme::Oyen && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura | Theme::Noel) {
                     if let Some(a) = services::system_accent() {
                         self.st.accent = a;
                     }
@@ -1496,6 +1489,9 @@ impl App {
 
     fn handle_helper(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
         if msg == self.taskbar_created_msg && msg != 0 {
+            // Explorer owns the shell change registration.
+            self.dock_bin = None;
+            self.request_frame();
             if let Some(guard) = &mut self.dock_guard { guard.explorer_restarted(); }
             if let Some(tray) = &self.dock_tray { tray.ensure_first(); tray.adopt_missing_later(); }
             if let Some(t) = self.tray.take() {
@@ -1549,9 +1545,6 @@ impl App {
                 self.on_event(AppEvent::Power(p));
                 self.tell_oyenza_activity();
                 self.tell_sysmon_rest();
-                self.set_stocks_watch();
-                self.set_usage_watch();
-                self.update_due();
                 self.request_frame();
                 Some(LRESULT(1))
             }
@@ -1563,15 +1556,49 @@ impl App {
                 }
                 self.tell_oyenza_activity();
                 self.tell_sysmon_rest();
-                self.set_stocks_watch();
-                self.set_usage_watch();
-                self.update_due();
                 self.request_frame();
                 Some(LRESULT(0))
             }
-            WM_HOTKEY if wp.0 == HOTKEY_PEEK as usize => {
-                self.toggle_readout();
-                self.request_frame();
+            dock_host::dock_bin::CHANGED => {
+                if let Some(bin)=&mut self.dock_bin { bin.refresh(self.sink.clone()); }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_SWITCH => {
+                if wp.0 == 0 {
+                    self.finish_switch(true);
+                } else if !self.locked && !self.display_off && self.st.settings.dock_options.alt_tab {
+                    if let Some(p) = &mut self.switcher {
+                        p.move_by(if wp.0 == 2 { -1 } else { 1 });
+                    } else {
+                        self.switch_origin = unsafe { GetForegroundWindow() };
+                        self.switcher = crate::dock_preview::Preview::switcher(wp.0 == 2, self.st.accent);
+                    }
+                    self.request_dock_frame();
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_CLIPS => {
+                if !self.locked && !self.display_off && self.st.settings.dock_options.win_v && !self.st.tab_hidden(PageKind::Clipboard) {
+                    if self.expanded && self.st.page == PageKind::Clipboard { self.collapse(); self.request_frame(); }
+                    else { self.open_dock_page(PageKind::Clipboard); }
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_DOCK_START => {
+                let mut pt = POINT::default();
+                unsafe { let _ = GetCursorPos(&mut pt); }
+                let docks = &self.dock_windows;
+                let index = docks.iter().position(|d| d.menu.as_ref().is_some_and(|m| m.is_start()))
+                    .or_else(|| docks.iter().position(|d| {
+                        let r = d.monitor().rect;
+                        d.can_start() && (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y)
+                    })).or_else(|| docks.iter().position(|d| d.can_start()));
+                if let Some(i) = index.filter(|_| !self.locked && !self.display_off) {
+                    if matches!(self.dock_windows[i].toggle_start(), dock_host::Action::LoadStart) {
+                        dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options.removed_recommendations);
+                    }
+                    self.request_dock_frame();
+                }
                 Some(LRESULT(0))
             }
             crate::events::WM_APP_DOCK_NUMBER => {
@@ -1580,14 +1607,18 @@ impl App {
                 } else if let Some(d) = self.dock_windows.first_mut() { d.open_number(wp.0, lp.0 != 0); }
                 Some(LRESULT(0))
             }
+            WM_HOTKEY if (0xAD..=0xAF).contains(&wp.0) => {
+                use services::control::{self, Cmd};
+                control::start(self.sink.clone());
+                control::send(match wp.0 {
+                    0xAD => Cmd::ToggleMute,
+                    0xAE => Cmd::Step(false),
+                    _ => Cmd::Step(true),
+                });
+                return Some(LRESULT(0));
+            }
             WM_HOTKEY if wp.0 == HOTKEY_SEARCH as usize => {
                 self.open_dock_page(PageKind::Search);
-                Some(LRESULT(0))
-            }
-            WM_HOTKEY if wp.0 == HOTKEY_SCRIPT as usize => {
-                self.st.now = clock::mono();
-                pages::script::toggle(&mut self.st);
-                self.request_frame();
                 Some(LRESULT(0))
             }
             WM_QUERYENDSESSION => Some(LRESULT(1)),
@@ -1642,9 +1673,6 @@ impl App {
                 }
             },
         }
-        if self.settings_win.as_ref().is_some_and(|w| w.view.section == Section::Addons) {
-            self.oyenza(OyenzaCmd::CheckPro);
-        }
         self.paint_settings(deferred);
     }
 
@@ -1662,16 +1690,10 @@ impl App {
             self.st.now = self.st.now.max(clock::mono());
             let now = self.st.now;
             let Some(w) = self.settings_win.as_mut() else { return };
-            let before = w.view.section;
             let out = w.paint(&mut self.st, now, None, false);
-            let after = w.view.section;
             if out.close {
                 self.close_settings_window();
                 return;
-            }
-            // Add-ons lists IELTS and Meeting notes by the account's Pro, as its tab does.
-            if after != before && after == Section::Addons {
-                self.oyenza(OyenzaCmd::CheckPro);
             }
             let ran = !self.st.cmds.is_empty();
             if ran {
@@ -1711,23 +1733,78 @@ impl App {
         self.settings_win.as_ref().is_some_and(|w| w.view.moving)
     }
 
+    fn finish_switch(&mut self, commit: bool) {
+        let Some(p) = self.switcher.take() else { return };
+        let target = if commit { p.selected().unwrap_or(self.switch_origin) } else { self.switch_origin };
+        drop(p);
+        unsafe {
+            if IsWindow(target).as_bool() {
+                if IsIconic(target).as_bool() { let _ = ShowWindow(target, SW_RESTORE); }
+                let _ = SetForegroundWindow(target);
+            }
+        }
+    }
+
     /// The dock's shell events and pointer actions. Dock buttons open the
     /// existing island pages rather than a second set of flyouts.
     fn handle_dock_window(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
-        let d = self.dock_windows.iter_mut().find(|d| d.hwnd == hwnd || d.preview.as_ref().is_some_and(|p| p.hwnd == hwnd))?;
+        if let Some(p) = self.switcher.as_mut().filter(|p| p.hwnd == hwnd) {
+            match msg {
+                WM_PAINT => p.paint(),
+                WM_ERASEBKGND => return Some(LRESULT(1)),
+                WM_ACTIVATE if wp.0 & 0xffff == 0 => { self.switcher = None; }
+                WM_CLOSE | WM_CANCELMODE => self.finish_switch(false),
+                WM_KEYDOWN | WM_SYSKEYDOWN => match wp.0 {
+                    0x1b => self.finish_switch(false),
+                    0x0d => self.finish_switch(true),
+                    0x2e if lp.0 & (1 << 30) == 0 => p.close_selected(),
+                    0x25 | 0x26 => p.move_by(-1),
+                    0x27 | 0x28 => p.move_by(1),
+                    _ => {}
+                },
+                WM_CHAR | WM_SYSCHAR => p.type_filter(wp.0 as u32),
+                WM_MOUSEWHEEL => p.move_by(if ((wp.0 >> 16) as i16) < 0 { 1 } else { -1 }),
+                WM_MOUSEMOVE | WM_LBUTTONUP => {
+                    if let Some(commit) = p.switch_point(lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32, msg == WM_LBUTTONUP) {
+                        self.finish_switch(commit);
+                    }
+                }
+                _ => return None,
+            }
+            if msg != WM_PAINT { self.request_dock_frame(); }
+            return Some(LRESULT(0));
+        }
+        let d = self.dock_windows.iter_mut().find(|d| d.hwnd == hwnd || d.menu.as_ref().is_some_and(|m| m.owns(hwnd)) || d.preview.as_ref().is_some_and(|p| p.hwnd == hwnd))?;
         let xy = |lp: LPARAM| ((lp.0 & 0xffff) as u16 as i16 as i32, ((lp.0 >> 16) & 0xffff) as u16 as i16 as i32);
         if let Some(preview) = d.preview.as_mut().filter(|p| p.hwnd == hwnd) {
             match msg {
                 WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+                WM_PAINT => { preview.paint(); return Some(LRESULT(0)); }
+                WM_ERASEBKGND => return Some(LRESULT(1)),
+                WM_MOUSEWHEEL => {
+                    preview.scroll(((wp.0 >> 16) as u16 as i16) < 0);
+                    return Some(LRESULT(0));
+                }
                 WM_MOUSEMOVE => {
+                    let (x,y) = xy(lp);
+                    preview.point(x,y);
                     if !preview.tracking {
+                        unsafe { let _ = KillTimer(d.hwnd, 3); }
                         preview.tracking = true;
                         unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 }); }
                     }
                     return Some(LRESULT(0));
                 }
-                WM_MOUSELEAVE => { preview.tracking = false; unsafe { SetTimer(d.hwnd, 3, 350, None); } return Some(LRESULT(0)); }
-                WM_LBUTTONUP | WM_RBUTTONUP => { let (x, y) = xy(lp); preview.select(x, y, msg == WM_RBUTTONUP); d.preview = None; return Some(LRESULT(0)); }
+                WM_MOUSELEAVE => { preview.point(-1,-1); preview.tracking = false; unsafe { SetTimer(d.hwnd, 3, 350, None); } return Some(LRESULT(0)); }
+                WM_LBUTTONUP | WM_MBUTTONUP => {
+                    let (x,y) = xy(lp);
+                    if preview.select(x,y,msg == WM_MBUTTONUP) {
+                        d.preview = None;
+                        d.hover_changed(None, false);
+                        unsafe { SetTimer(d.hwnd, 3, 300, None); }
+                    }
+                    return Some(LRESULT(0));
+                }
                 _ => return None,
             }
         }
@@ -1739,18 +1816,129 @@ impl App {
             // Coalesce a burst of shell events into one task-list refresh.
             // This one-shot timer exists only after a shell event.
             let event = wp.0 as u32 & 0x7fff;
+            // Explorer can regain the first Shell_TrayWnd after a shell change.
+            // Restore the receiver before a new app registers its tray icon.
+            if matches!(event, HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWACTIVATED) && !self.locked && !self.display_off && !self.st.power.saver {
+                if let Some(tray) = &self.dock_tray {
+                    if tray.ensure_first() { tray.adopt_missing_later(); }
+                }
+            }
             if !d.shell_refresh_pending && !self.locked && !self.display_off && !self.st.power.saver
                 && matches!(event, HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWACTIVATED | HSHELL_REDRAW | HSHELL_WINDOWREPLACED | HSHELL_WINDOWREPLACING | HSHELL_MONITORCHANGED) {
                 d.shell_refresh_pending = true;
-                unsafe { SetTimer(hwnd, 1, 75, None); }
+                unsafe { SetTimer(hwnd, 1, 32, None); }
             }
             return Some(LRESULT(0));
         }
-        let action = match msg {
-            WM_TIMER if wp.0 == 4 => {
-                if !d.animate_hover(!self.locked && !self.display_off && !self.st.power.saver) { unsafe { let _ = KillTimer(hwnd, 4); } }
-                return Some(LRESULT(0));
+        let action = if let Some(root) = d.menu.as_mut().filter(|m| m.owns(hwnd)) {
+            // The command flyout never steals activation. Start keeps focus
+            // and routes keyboard input to it until dismissed.
+            if root.child.is_some() {
+                if hwnd != root.hwnd && msg == WM_MOUSEACTIVATE {
+                    return Some(LRESULT(MA_NOACTIVATE as isize));
+                }
+                if msg == WM_KEYDOWN && matches!(wp.0, 0x1B | 0x25 | 0x27) {
+                    if lp.0 & (1 << 30) == 0 && root.context_arrow(wp.0 == 0x27) {
+                        if let dock_host::Action::WindowsCommand(commands,cmd) = d.choose_menu() {
+                            deferred.push(Deferred::DockCommand(commands,cmd));
+                        }
+                    }
+                    return Some(LRESULT(0));
+                }
+                if hwnd == root.hwnd && matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP)
+                    || hwnd != root.hwnd && matches!(msg, WM_CLOSE | WM_CANCELMODE | WM_RBUTTONUP) {
+                    root.child = None;
+                    return Some(LRESULT(0));
+                }
+                if hwnd == root.hwnd && matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
+                    if msg == WM_MOUSELEAVE { root.tracking = false; }
+                    return Some(LRESULT(0));
+                }
             }
+            let menu = if hwnd != root.hwnd || (root.child.is_some() && matches!(msg, WM_KEYDOWN | WM_MOUSEWHEEL)) {
+                root.child.as_mut().unwrap().as_mut()
+            } else { root };
+            if menu.closing() {
+                return match msg {
+                    WM_CLOSE | WM_CANCELMODE | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN | WM_MOUSEMOVE => Some(LRESULT(0)),
+                    _ => None,
+                };
+            }
+            match msg {
+                WM_ACTIVATE if (wp.0 & 0xffff) as u32 == WA_INACTIVE => {
+                    unsafe { let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)); }
+                    return Some(LRESULT(0));
+                }
+                WM_CLOSE | WM_CANCELMODE if menu.is_start() => {
+                    menu.toggle();
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                    // Hold the hit target still between press and release.
+                    menu.stop_scroll();
+                    return None;
+                }
+                WM_CHAR if menu.start_char(wp.0 as u32) => return Some(LRESULT(0)),
+                WM_RBUTTONUP if menu.is_start() => {
+                    let (x,y) = xy(lp);
+                    menu.point(x,y);
+                    if let Some(request)=d.start_context(x, y) { deferred.push(Deferred::DockContext(request)); }
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_CLOSE | WM_CANCELMODE | WM_RBUTTONUP => { d.menu = None; }
+                WM_MOUSEWHEEL => {
+                    menu.scroll((wp.0 >> 16) as u16 as i16);
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_KEYDOWN if matches!(wp.0, 0x25 | 0x27) => {
+                    menu.step(wp.0 == 0x27);
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_MOUSEMOVE => {
+                    let (x,y) = xy(lp);
+                    if !menu.tracking {
+                        menu.tracking = true;
+                        unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 }); }
+                    }
+                    if menu.point(x,y) { self.request_dock_frame(); }
+                    return Some(LRESULT(0));
+                }
+                WM_MOUSELEAVE => {
+                    menu.tracking=false;
+                    menu.point(-1,-1);
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_LBUTTONUP => {
+                    let (x,y) = xy(lp);
+                    menu.point(x,y);
+                    if menu.click_outside_popup(x,y) { return Some(LRESULT(0)); }
+                }
+                WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize && menu.is_start() => {
+                    if !menu.dismiss_popup() && !menu.dismiss_folder() && !menu.back_from_apps() { menu.toggle(); }
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => { d.menu = None; }
+                WM_KEYDOWN if wp.0 == VK_UP.0 as usize || wp.0 == VK_DOWN.0 as usize => {
+                    menu.vertical_step(wp.0 == VK_DOWN.0 as usize);
+                    self.request_dock_frame();
+                    return Some(LRESULT(0));
+                }
+                WM_KEYDOWN if wp.0 == VK_RETURN.0 as usize && lp.0 & (1 << 30) == 0 => {}
+                _ => return None,
+            }
+            let result = d.choose_menu();
+            if d.menu.is_none() {
+                self.dock_policy_dirty = true;
+                unsafe { SetTimer(d.hwnd, 3, 250, None); }
+            }
+            result
+        } else { match msg {
             WM_TIMER if wp.0 == 2 => {
                 unsafe { let _ = KillTimer(hwnd, 2); }
                 if !self.locked && !self.display_off && !self.st.power.saver { d.show_preview(); }
@@ -1758,7 +1946,7 @@ impl App {
             }
             WM_TIMER if wp.0 == 3 => {
                 unsafe { let _ = KillTimer(hwnd, 3); }
-                d.close_preview_if_outside();
+                d.close_preview_if_outside(!self.locked && !self.display_off && !self.st.power.saver);
                 self.request_frame();
                 return Some(LRESULT(0));
             }
@@ -1774,6 +1962,7 @@ impl App {
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_MOUSEMOVE => {
                 let (x, y) = xy(lp);
+                unsafe { let _ = KillTimer(hwnd, 3); }
                 if !d.tracking {
                     d.tracking = true;
                     unsafe {
@@ -1781,44 +1970,71 @@ impl App {
                         let _ = TrackMouseEvent(&mut tme);
                     }
                 }
-                if d.reveal() { self.request_frame(); return Some(LRESULT(0)); }
+                if d.reveal() {
+                    // A one-shot guard for a leave swallowed during the surface resize.
+                    unsafe { SetTimer(hwnd, 3, 400, None); }
+                    self.request_frame();
+                    return Some(LRESULT(0));
+                }
+                if d.menu.is_some() { return Some(LRESULT(0)); }
+                if d.pressed.is_some() { d.drag(x, y); return Some(LRESULT(0)); }
                 let at = d.item_at(x, y);
-                if at != d.hover {
+                if at != d.hover && d.preview.is_some() {
+                    // A diagonal path to a thumbnail crosses neighbouring icons.
+                    // Recheck after dwell, or cancel as soon as the picker is entered.
+                    unsafe { SetTimer(hwnd, 3, if at.is_some() { 350 } else { 600 }, None); }
+                    return Some(LRESULT(0));
+                }
+                let changed = at != d.hover;
+                if changed {
                     d.preview = None;
-                    let animate = d.hover_changed(at, !self.locked && !self.display_off && !self.st.power.saver);
-                    // A short hover animation at roughly screen refresh rate, only until it settles.
-                    unsafe { let _ = KillTimer(hwnd, 4); if animate { SetTimer(hwnd, 4, 16, None); } }
                     // Hover dwell opens live previews only when intentionally watched.
                     unsafe { let _ = KillTimer(hwnd, 2); if at.is_some() { SetTimer(hwnd, 2, 450, None); } }
                 }
+                // Continuous pointer coordinates drive the lens. Queue at most one
+                // render per vblank, even with high-polling-rate mice.
+                d.aim(x, y, at);
+                if d.moving() {
+                    if self.locked || self.display_off || self.st.power.saver { d.animate_hover(false); }
+                    else { self.request_dock_frame(); }
+                } else if changed { d.paint(); }
                 return Some(LRESULT(0));
             }
             WM_MOUSELEAVE => {
                 d.tracking = false;
-                if d.hover.take().is_some() { d.paint(); }
-                unsafe { let _ = KillTimer(hwnd, 2); let _ = KillTimer(hwnd, 4); }
-                if d.preview.is_some() { unsafe { SetTimer(hwnd, 3, 350, None); } } else { d.pointer_left(); }
+                unsafe { let _ = KillTimer(hwnd, 2); }
+                // Give the pointer time to cross the gap to a preview or the tray grid.
+                unsafe { SetTimer(hwnd, 3, if d.preview.is_some() { 600 } else { 105 }, None); }
                 self.request_frame();
                 return Some(LRESULT(0));
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = xy(lp);
-                d.preview = None;
-                d.pressed = d.item_at(x, y);
+                if !d.start_at(x,y) { d.menu = None; }
+                d.begin_press(x, y);
                 if d.pressed.is_some() { unsafe { SetCapture(hwnd); } }
                 return Some(LRESULT(0));
             }
             WM_LBUTTONUP => {
                 let (x, y) = xy(lp);
-                let from = d.pressed.take();
+                // The callback can synchronously replace the tray image (input methods).
+                // Be first before posting the click, not after processing its reply.
+                if let Some(tray) = &self.dock_tray { tray.ensure_first(); }
+                let result = d.finish_press(x, y);
+                self.dock_tray_dirty = self.dock_tray.is_some();
+                self.dock_policy_dirty = true;
                 unsafe { let _ = ReleaseCapture(); }
-                match (from, d.item_at(x, y)) {
-                    (Some(from), Some(to)) if from != to => d.reorder(from, to),
-                    (_, Some(i)) => d.open(i),
-                    _ => dock_host::Action::None,
-                }
+                unsafe { SetTimer(hwnd, 3, 350, None); }
+                result
             }
-            WM_CAPTURECHANGED => { d.pressed = None; return Some(LRESULT(0)); }
+            WM_CAPTURECHANGED => {
+                if d.pressed.is_some() {
+                    d.cancel_press();
+                    self.dock_tray_dirty = true;
+                    self.request_frame();
+                }
+                return Some(LRESULT(0));
+            }
             WM_MOUSEWHEEL => {
                 let (x, y) = xy(lp);
                 let mut point = POINT { x, y };
@@ -1826,10 +2042,33 @@ impl App {
                 d.wheel(point.x, point.y, ((wp.0 >> 16) as u16 as i16) as i32)
             }
             WM_DROPFILES => d.drop_files(windows::Win32::UI::Shell::HDROP(wp.0 as *mut _)),
-            WM_RBUTTONUP => { let (x, y) = xy(lp); d.menu(d.item_at(x, y)) }
+            WM_RBUTTONUP => {
+                if let Some(tray) = &self.dock_tray { tray.ensure_first(); }
+                let (x, y) = xy(lp);
+                let result = d.menu(d.item_at(x, y));
+                if d.menu.as_ref().is_some_and(|m| m.is_bin()) {
+                    if let Some(bin) = &mut self.dock_bin { bin.refresh(self.sink.clone()); }
+                }
+                result
+            }
             _ => return None,
-        };
+        }};
         match action {
+            dock_host::Action::WindowsMenu(request)=>deferred.push(Deferred::DockContext(request)),
+            dock_host::Action::RestoreStartPins => self.update_start_pins(None),
+            dock_host::Action::WindowsCommand(commands,cmd)=>deferred.push(Deferred::DockCommand(commands,cmd)),
+            dock_host::Action::EmptyBin => dock_host::dock_bin::empty(SendHwnd::new(self.helper)),
+            dock_host::Action::LoadStart => {
+                dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options.removed_recommendations);
+                self.request_dock_frame();
+            }
+            dock_host::Action::CheckTray => {
+                self.request_dock_frame();
+                if let Some(tray) = &self.dock_tray {
+                    tray.ensure_first();
+                    tray.adopt_missing_later();
+                }
+            }
             dock_host::Action::Search => self.open_dock_page(PageKind::Search),
             dock_host::Action::Control => self.open_dock_page(PageKind::Control),
             dock_host::Action::Today => self.open_dock_page(PageKind::Today),
@@ -1837,13 +2076,22 @@ impl App {
             dock_host::Action::Quit => self.quit(0),
             dock_host::Action::Disable => { self.st.settings.dock = false; self.save_settings(); self.request_frame(); }
             dock_host::Action::Pins(pins) => { self.st.settings.dock_options.pins = Some(pins); self.save_settings(); self.request_frame(); }
-            dock_host::Action::TrayOrder(order) => { self.st.settings.dock_options.tray_order = order; self.save_settings(); self.request_frame(); }
+            dock_host::Action::TrayOrder(order, pins) => {
+                for dock in &mut self.dock_windows {
+                    dock.sync_tray_order(&order, &pins);
+                }
+                self.dock_tray_dirty = true;
+                self.st.settings.dock_options.tray_order = order;
+                self.st.settings.dock_options.tray_pins = pins;
+                self.save_settings();
+                self.request_frame();
+            }
             dock_host::Action::StatusOrder(order) => { self.st.settings.dock_options.status_order = order; self.save_settings(); self.request_frame(); }
             dock_host::Action::VolumeWheel(delta) => {
                 services::control::start(self.sink.clone());
                 services::control::send(services::control::Cmd::SetVolume((self.st.volume.level + delta as f32 * 0.04).clamp(0.0, 1.0)));
             }
-            dock_host::Action::None => {}
+            dock_host::Action::None => self.request_frame(),
         }
         Some(LRESULT(0))
     }
@@ -1870,8 +2118,8 @@ impl App {
         if !self.st.settings.dock {
             self.dock_tried = false;
             self.dock_windows.clear();
+            self.dock_bin = None;
             self.dock_pins = None;
-            self.dock_keys = None;
             self.dock_tray = None;
             self.dock_guard = None;
             self.sync_dock_net();
@@ -1910,6 +2158,12 @@ impl App {
         }
         if !self.dock_tried {
             self.dock_tried = true;
+            if options.start && !self.in_selftest && !self.locked && !self.display_off {
+                services::search::start(self.sink.clone());
+                if !dock_host::dock_start::has_snapshot() {
+                    dock_host::dock_start::refresh(self.sink.clone(), &options.removed_recommendations);
+                }
+            }
             self.dock_windows.clear();
             for monitor in dock_host::monitors(options.monitors, self.monitor) {
                 match dock_host::DockWindow::new(monitor, self.dock_guard.is_some(), options) {
@@ -1929,7 +2183,17 @@ impl App {
             }
             self.dock_policy_dirty = true;
             self.dock_tray_dirty = self.dock_tray.is_some();
-            for dock in &mut self.dock_windows { dock.update_badges(&self.dock_badge_counts); }
+            for dock in &mut self.dock_windows {
+                dock.update_badges(&self.dock_badge_counts);
+                if let Some(bin)=&self.dock_bin { dock.update_bin(bin); }
+            }
+        }
+        if self.dock_windows.is_empty() || self.locked || self.display_off || self.st.power.saver || self.selftest.is_some() {
+            self.dock_bin=None;
+        } else if self.dock_bin.is_none() {
+            let mut bin=dock_host::dock_bin::Bin::new(self.helper);
+            bin.refresh(self.sink.clone());
+            self.dock_bin=Some(bin);
         }
         if !self.dock_windows.is_empty() && self.dock_guard.is_none() && options.replace_windows && self.selftest.is_none() {
             match crate::dock_taskbar::Guard::start() {
@@ -1966,19 +2230,16 @@ impl App {
             self.dock_tray_dirty = false;
             if let Some(tray) = &self.dock_tray {
                 let icons = tray.snapshot();
-                let settings = crate::dock_tray::settings::read_settings();
-                for d in &mut self.dock_windows { d.update_tray(&icons, &settings); }
+                for d in &mut self.dock_windows { d.update_tray(&icons); }
                 tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
             }
         }
-        let keys = self.dock_guard.is_some() && self.st.settings.dock_options.number_keys && !self.locked && !self.display_off;
-        if keys && self.dock_keys.is_none() {
-            match crate::dock_keys::NumberKeys::start(self.helper) {
-                Ok(keys) => self.dock_keys = Some(keys),
-                Err(e) => { pwarn!("dock number keys: {e}"); self.st.settings.dock_options.number_keys = false; self.save_settings(); }
-            }
-        } else if !keys { self.dock_keys = None; }
-        for d in &mut self.dock_windows { d.update_status(self.st.volume, self.st.power); d.update_accent(self.st.accent); }
+        let playing = !self.locked && !self.display_off && !self.st.power.saver && self.st.media.as_ref().is_some_and(|m| m.is_playing());
+        for d in &mut self.dock_windows {
+            d.update_status(self.st.volume, self.st.power);
+            d.update_theme(self.st.accent, self.st.settings.theme, self.glass.app_light);
+            d.update_cat(self.st.game.active, playing, activities::night(&self.st));
+        }
         let environment = (self.locked, self.display_off, self.fullscreen_on, self.st.power.saver);
         if environment != self.dock_environment || self.dock_policy_dirty {
             let was_away = self.dock_environment.0 || self.dock_environment.1 || self.dock_environment.3;
@@ -1991,6 +2252,30 @@ impl App {
             }
         }
         self.sync_dock_net();
+    }
+
+    fn sync_shortcuts(&mut self) {
+        let opts = &self.st.settings.dock_options;
+        let clips = opts.win_v && !self.st.tab_hidden(PageKind::Clipboard);
+        let switch = opts.alt_tab;
+        if self.locked || self.display_off || !switch { self.switcher = None; }
+        let digits = self.dock_guard.is_some() && self.st.settings.dock_options.number_keys;
+        let start = self.dock_windows.iter().any(|d| d.can_start());
+        if (start || digits || clips || switch) && !self.locked && !self.display_off && self.selftest.is_none() {
+            if self.dock_keys.is_none() && !self.dock_keys_failed {
+                match crate::dock_keys::NumberKeys::start(self.helper) {
+                    Ok(keys) => self.dock_keys = Some(keys),
+                    Err(e) => {
+                        self.dock_keys_failed = true;
+                        pwarn!("dock keyboard hook: {e}");
+                    }
+                }
+            }
+            if let Some(keys) = &self.dock_keys { keys.configure(start, digits, clips, switch); }
+        } else {
+            self.dock_keys = None;
+            self.dock_keys_failed = false;
+        }
     }
 
     fn sync_dock_net(&mut self) {
@@ -2156,7 +2441,7 @@ impl App {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_HOVER);
                 }
-                if !self.hovering || self.expanded || self.grab.is_some() {
+                if self.st.game.active || !self.hovering || self.expanded || self.grab.is_some() {
                     self.hover_arm = None;
                 } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some()) {
                     // A notice with an inline pill stays put under a resting
@@ -2186,22 +2471,6 @@ impl App {
                     }
                 }
             }
-            TIMER_PEEK => {
-                unsafe {
-                    let _ = KillTimer(self.hwnd, TIMER_PEEK);
-                }
-                let now = clock::mono();
-                if self.expanded || self.hovering {
-                    // Not from under the pointer: it hides once the island closes.
-                    self.game_peek_until = now + 1.0;
-                    unsafe {
-                        SetTimer(self.hwnd, TIMER_PEEK, 1000, None);
-                    }
-                } else {
-                    self.game_peek_until = 0.0;
-                    self.apply_fullscreen(now);
-                }
-            }
             TIMER_COLLAPSE => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_COLLAPSE);
@@ -2219,7 +2488,7 @@ impl App {
                 }
                 self.save_now();
             }
-            TIMER_STATS => {
+            TIMER_STATS if self.stats_on => {
                 self.st.stats = services::sysstats::sample();
             }
             TIMER_DOCK_NET => self.sample_dock_net(),
@@ -2235,12 +2504,6 @@ impl App {
                     let _ = KillTimer(self.hwnd, TIMER_TRAY);
                 }
                 self.try_add_tray();
-            }
-            TIMER_UPDATE => {
-                unsafe {
-                    let _ = KillTimer(self.hwnd, TIMER_UPDATE);
-                }
-                self.update_due();
             }
             TIMER_SELFTEST => {
                 if let Some(mut t) = self.selftest.take() {
@@ -2305,64 +2568,6 @@ impl App {
         self.st.notify(Icon::Lyrics, color, title, subtitle, 6.0, None);
     }
 
-    // ------------------------------------------------------------ AI usage
-
-    /// The AI tab's worker reads while the tab is on screen, or every few
-    /// minutes for the person who switched on its heads-up notices; both rest
-    /// while nobody is at the PC, the notices also on battery saver. Its
-    /// thread starts the first time either wants it (`Services::usage_watch`).
-    fn set_usage_watch(&mut self) {
-        // The self-test's scenes show made-up readings: nothing is read.
-        let here = !self.locked && !self.display_off && self.selftest.is_none();
-        let w = services::usage::Watch {
-            open: here && self.mode == Mode::Expanded(PageKind::Ai),
-            notices: here && self.st.settings.usage.notices && self.st.ai_usage_on() && !self.st.power.saver,
-            near_pct: self.st.settings.usage.near_pct,
-            use_24h: self.st.settings.use_24h,
-            hidden: services::usage::picked(&self.st.settings.usage.hidden),
-            added: services::usage::picked(&self.st.settings.usage.added),
-        };
-        // Already told: nothing to do, every frame.
-        if w == self.usage_watch {
-            return;
-        }
-        self.usage_watch = w;
-        if let Some(s) = self.services.as_ref() {
-            s.usage_watch(w);
-        }
-    }
-
-    /// Hide and Show change the AI tab's settings; the rest is its worker's.
-    fn usage_cmd(&mut self, c: UsageCmd) {
-        match c {
-            UsageCmd::Hide(id) | UsageCmd::Show(id) => {
-                let u = &mut self.st.settings.usage;
-                u.hidden.retain(|k| k != id.key());
-                u.added.retain(|k| k != id.key());
-                let list = if matches!(c, UsageCmd::Show(_)) { &mut u.added } else { &mut u.hidden };
-                list.push(id.key().into());
-                let before = self.saved_settings.clone();
-                self.settings_changed(&before);
-                self.save_settings();
-            }
-            c => {
-                if let Some(s) = self.services.as_ref() {
-                    s.usage_cmd(c);
-                }
-            }
-        }
-    }
-
-    /// What the AI tab's worker found goes into `st.usage`. Its heads-up
-    /// notices wait their turn for the island (`tick` puts them up one at a
-    /// time once it is free); the frame `on_event` asks for looks at once.
-    fn on_usage(&mut self, ev: services::usage::UsageEvent) {
-        match ev {
-            services::usage::UsageEvent::Alerts(alerts) => self.st.hold_usage_alerts(alerts),
-            ev => self.st.usage.apply(ev),
-        }
-    }
-
     // ------------------------------------------------------------ Oyenza
 
     /// How the Oyenza worker should pace itself: in use (unlocked, display
@@ -2398,19 +2603,6 @@ impl App {
     /// The Stocks page asks oyenza.trade for prices only while it is on
     /// screen and someone is at the PC (`pages::stocks::watch`); the worker
     /// starts the first time it opens.
-    fn set_stocks_watch(&mut self) {
-        // The self-test's scenes show a made-up market: nothing is asked.
-        let open = self.mode == Mode::Expanded(PageKind::Stocks) && !self.locked && !self.display_off && self.selftest.is_none();
-        // Closed, and the worker already told so: nothing to do, every frame.
-        if !open && !self.stocks_open {
-            return;
-        }
-        self.stocks_open = open;
-        if let Some(s) = self.services.as_ref() {
-            s.stocks_watch(pages::stocks::watch(&self.st, open));
-        }
-    }
-
     fn tell_oyenza_activity(&self) {
         if let Some(s) = self.services.as_ref() {
             s.oyenza_activity(self.oyenza_activity());
@@ -2424,11 +2616,9 @@ impl App {
     fn on_oyenza(&mut self, ev: OyenzaEvent) {
         let now = self.st.now;
         let link_before = self.st.oyenza.link.clone();
-        let pro_before = self.st.studio_pro() == Some(true);
         match ev {
             OyenzaEvent::Restored { account } => {
                 self.st.oyenza.link = OyenzaLink::Connected { account };
-                self.ask_pro();
             }
             OyenzaEvent::Connecting { code, url, expires_in_s } => {
                 self.st.oyenza.link = OyenzaLink::Connecting { code, url, until: now + expires_in_s as f64 };
@@ -2444,7 +2634,6 @@ impl App {
                 self.end_sign_in();
                 self.st.notify(Icon::Check, palette::GREEN, "Connected to Oyenza", format!("as {account}"), 6.0, Some(NoticeAction::OpenPage(PageKind::Oyenza)));
                 self.st.oyenza.link = OyenzaLink::Connected { account };
-                self.ask_pro();
                 // Signed in from the Today page: back to it, where the day comes in.
                 if std::mem::take(&mut self.st.oyenza.from_today) {
                     self.st.page = PageKind::Today;
@@ -2534,7 +2723,6 @@ impl App {
                 self.st.oyenza = crate::state::OyenzaState::default();
                 self.st.health = None;
                 // Signed out: an IELTS session ends, and the ladder was the account's.
-                self.ielts_off();
                 let (title, subtitle) =
                     if by_server { ("Oyenza disconnected", "Sign in again in Settings") } else { ("Disconnected from Oyenza", "Sign in again any time in Settings") };
                 self.st.notify(Icon::Unlink, palette::TEXT_DIM, title, subtitle, 6.0, None);
@@ -2543,18 +2731,6 @@ impl App {
         // Signed in or out, the Oyenza page's height changes: the window fits the tallest page again.
         if self.st.oyenza.link != link_before {
             self.layout_surface();
-        }
-        if (self.st.studio_pro() == Some(true)) != pro_before {
-            self.pro_changed();
-        }
-    }
-
-    /// Signed in (at start, or just now) with AI usage or the Downloader on:
-    /// whether the account has Studio Pro, now, so their tabs don't wait for
-    /// the Add-ons page to open (`pages::addons::pro_wanted`).
-    fn ask_pro(&self) {
-        if pages::addons::pro_wanted(&self.st) {
-            self.oyenza(OyenzaCmd::CheckPro);
         }
     }
 
@@ -2565,20 +2741,6 @@ impl App {
     fn pro_back(&self) {
         if self.st.pro_awaited() {
             self.oyenza(OyenzaCmd::CheckPro);
-        }
-    }
-
-    /// Studio Pro came, or went (the server's word, or signing out): the
-    /// Downloader's downloads stop as it goes, and its files come with it
-    /// (`Services::set_pro`). Its tab follows by itself (`downloader_on`), and
-    /// its page on screen leaves for Add-ons.
-    fn pro_changed(&mut self) {
-        let pro = self.st.studio_pro() == Some(true);
-        if !pro {
-            self.downloads_off();
-        }
-        if let Some(s) = self.services.as_ref() {
-            s.set_pro(pro);
         }
     }
 
@@ -2692,33 +2854,6 @@ impl App {
             }
         }
         self.st.pomodoro.cfg = self.st.settings.pomodoro.clone();
-        // Prayer times: off stops it at once; a new place, or following the location again.
-        let prayer_id = poni_core::addons::PRAYER_TIMES.id;
-        if before.addon_on(prayer_id) && !self.st.settings.addon_on(prayer_id) {
-            self.prayer_off();
-        }
-        if before.prayer.place != self.st.settings.prayer.place {
-            self.resolve_prayer_place();
-        }
-        if !before.prayer.follow_location && self.st.settings.prayer.follow_location && self.st.prayer_on() {
-            self.locate();
-        }
-        // The Downloader: off stops its downloads before its tools are deleted.
-        let downloader_id = poni_core::addons::DOWNLOADER.id;
-        if before.addon_on(downloader_id) && !self.st.settings.addon_on(downloader_id) {
-            self.downloads_off();
-        }
-        // An add-on switched on downloads its files; off deletes them.
-        for a in poni_core::addons::ALL {
-            let on = self.st.settings.addon_on(a.id);
-            if before.addon_on(a.id) != on {
-                pinfo!("add-ons: {} switched {}", a.id, if on { "on" } else { "off" });
-                self.st.addons.insert(a.id, if !on { AddonStatus::Off } else if a.downloads() { AddonStatus::Checking } else { AddonStatus::Ready });
-                if let Some(s) = self.services.as_ref() {
-                    s.set_addon(a.id, on);
-                }
-            }
-        }
         // Notifications switched on in Settings' tabs row: listen, Windows'
         // question first; off: stop.
         let notify_was = !before.hidden_tabs.iter().any(|k| k == PageKind::Notifications.key());
@@ -2729,40 +2864,13 @@ impl App {
                 self.stop_notify();
             }
         }
-        // IELTS off: a session ends, the microphone and voice stop, the files go.
-        let ielts_id = poni_core::addons::IELTS.id;
-        if before.addon_on(ielts_id) && !self.st.settings.addon_on(ielts_id) {
-            self.ielts_off();
-        }
-        // Meeting notes off: a recording stops and its audio goes.
-        let notes_id = poni_core::addons::MEETING_NOTES.id;
-        if before.addon_on(notes_id) && !self.st.settings.addon_on(notes_id) {
-            self.notes_off();
-        }
-        // Health on or off: the Oyenza worker asks for the steps only while
-        // it's on, and off forgets the ones it had.
-        let health_id = poni_core::addons::HEALTH.id;
-        if before.addon_on(health_id) != self.st.settings.addon_on(health_id) {
-            if !self.st.settings.addon_on(health_id) {
-                self.st.health = None;
-            }
-            self.tell_oyenza_activity();
-        }
-        if before.game_stats != self.st.settings.game_stats || before.game_detect != self.st.settings.game_detect {
+        if before.game_fps != self.st.settings.game_fps || before.game_stats != self.st.settings.game_stats || before.game_detect != self.st.settings.game_detect {
             self.sync_game();
         }
-        if before.game_peek != self.st.settings.game_peek && self.st.game.active {
-            // Over a game: peeks start with one (it hides after its few
-            // seconds), and the readout that stays shows at once.
-            self.game_peek_until = 0.0;
-            unsafe {
-                let _ = KillTimer(self.hwnd, TIMER_PEEK);
+        if self.st.game.reading && before.game_cpu_temp != self.st.settings.game_cpu_temp {
+            if let Some(s) = &self.sysmon {
+                s.game(true, self.st.settings.game_cpu_temp);
             }
-            self.peek_game(if self.st.settings.game_peek { "peeks picked" } else { "picked to stay" });
-        }
-        // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
-        if before.usage.notices != self.st.settings.usage.notices {
-            self.set_usage_watch();
         }
         // The display the island hangs on, or its width when open (the
         // Settings window has both).
@@ -2785,7 +2893,7 @@ impl App {
                 None => {}
             }
             // Off while the page is closed: the kept minute goes, so the next opening starts fresh.
-            if !history && !self.sysmon_on && !self.st.game.active {
+            if !history && !self.sysmon_on && !self.st.game.reading {
                 self.st.system.clear();
             }
         }
@@ -2803,11 +2911,10 @@ impl App {
             TogglePronunciation => s.lyrics_pronunciation = !s.lyrics_pronunciation,
             SetHideFullscreen(hide) => s.hide_in_fullscreen = hide,
             ToggleGameStats => s.game_stats = !s.game_stats,
-            ToggleGamePeek => s.game_peek = !s.game_peek,
             ToggleSounds => s.sounds = !s.sounds,
             TogglePinned => self.st.pinned = !self.st.pinned,
             CentreIsland => s.island_x = None,
-            RecordScreen => crate::services::recorder::record_screen(self.hwnd),
+            RecordScreen => {}
             ShowSettings => self.show_settings(&mut Vec::new()),
             ToggleAutostart => {
                 let on = crate::autostart::is_enabled();
@@ -2864,7 +2971,7 @@ impl App {
                 self.st.open_update();
                 self.expand();
             }
-            CheckForUpdates => self.check_for_updates(),
+            CheckForUpdates => shell::open(&crate::version::notes_url()),
             ToggleOyenzaAmounts => s.oyenza_show_amounts = !s.oyenza_show_amounts,
             Quit => {
                 self.quit(0);
@@ -2955,17 +3062,6 @@ impl App {
                             self.st.lyrics.source = source;
                             self.st.lyrics.ruby = ruby;
                             self.st.lyrics.wants_ja_readings = wants_ja_readings;
-                            // The first Japanese song whose kanji went unread
-                            // switches Japanese readings on, as its switch in
-                            // Add-ons would: it downloads once (3.8 MB) and
-                            // the song is read again with romaji. Only people
-                            // who play Japanese songs get it; switched off by
-                            // hand, it stays off (the Music page still offers it).
-                            if poni_core::addons::ja_switches_on(&self.st.settings, wants_ja_readings) {
-                                pinfo!("lyrics: a Japanese song's kanji went unread; switching Japanese readings on");
-                                self.st.settings.set_addon(poni_core::addons::JAPANESE_READINGS.id, true);
-                                self.st.cmd(Command::SaveSettings);
-                            }
                         }
                         crate::events::LyricsResult::Instrumental => self.st.lyrics.status = LyricsStatus::Instrumental,
                         crate::events::LyricsResult::NotFound => self.st.lyrics.status = LyricsStatus::NotFound,
@@ -2997,12 +3093,44 @@ impl App {
                 }
             }
             AppEvent::Fullscreen(on) => {
+                self.dock_policy_dirty = true;
                 self.fullscreen_on = on;
-                // The readout and its peeks first, then whether the island shows.
                 self.sync_game();
             }
-            AppEvent::SearchReady => { if self.expanded && self.st.page == PageKind::Search { self.request_frame(); } }
+            AppEvent::Clips(generation, items, status) => {
+                let h = &mut self.st.ui.clips;
+                if h.loaded && h.generation == generation && self.expanded && self.st.page == PageKind::Clipboard {
+                    h.items = items;
+                    h.status = status;
+                    self.request_frame();
+                }
+            }
+            AppEvent::SearchReady => {
+                if self.expanded && self.st.page == PageKind::Search { self.request_frame(); }
+            }
+            AppEvent::AppsReady => {
+                for d in &mut self.dock_windows {
+                    if let Some(menu) = &mut d.menu { menu.apps_ready(); }
+                }
+                if self.expanded && self.st.page == PageKind::Search { self.request_frame(); } }
             AppEvent::DockPinsChanged => { self.dock_pins_dirty = true; self.request_frame(); },
+            AppEvent::BinState(full) => {
+                if let Some(bin)=&mut self.dock_bin {
+                    if bin.update(full,self.sink.clone()) {
+                        for d in &mut self.dock_windows {d.update_bin(bin);}
+                    }
+                }
+            }
+            AppEvent::DockStartReady => {
+                for d in &mut self.dock_windows {
+                    if let Some(menu) = d.menu.as_mut() { menu.loaded(); }
+                }
+            }
+            AppEvent::DockTrayMissed => {
+                if !self.locked && !self.display_off && !self.st.power.saver {
+                    if let Some(tray) = &self.dock_tray { tray.adopt_missing_later(); }
+                }
+            }
             AppEvent::DockTrayChanged => { self.dock_tray_dirty = true; self.request_frame(); },
             AppEvent::Foreground => {
                 self.dock_policy_dirty = true;
@@ -3018,12 +3146,6 @@ impl App {
                     self.top_windows = places;
                     self.request_frame();
                 }
-            }
-            AppEvent::ShelfAdd(paths) if self.expanded && self.st.page == PageKind::Script && pages::script::take_drop(&mut self.st, &paths) => {
-                // A text file dropped on the Script page becomes the script.
-                self.drag_hover = false;
-                self.st.drag_hover = false;
-                self.request_frame();
             }
             AppEvent::ShelfAdd(paths) => {
                 let n = self.st.store.shelf.add_paths(&paths, self.st.unix);
@@ -3066,23 +3188,14 @@ impl App {
             AppEvent::Stats(s) => self.st.stats = s,
             AppEvent::System(m) => {
                 // A reading still on its way when the page closed is dropped.
-                if self.sysmon_on || self.st.game.active {
+                if self.sysmon_on || self.st.game.reading {
                     self.st.system = *m;
                 }
                 // Over a game the frame rate goes with each reading, once a second.
-                if self.st.game.active {
+                if self.st.game.reading {
                     self.st.game.rate = self.frames.as_ref().and_then(|f| f.rate());
                     let fps = self.st.game.rate.map(|r| r.fps);
-                    let before: Vec<f32> = self.st.game.history.values().collect();
                     self.st.game.history.push(fps);
-                    // Peeks only: a sharp drop shows the readout (at most every half minute).
-                    let now = clock::mono();
-                    if let Some(fps) = fps.filter(|_| self.st.settings.game_peek) {
-                        if now >= self.game_peek_until && now - self.game_drop_at >= DROP_PEEK_EVERY_S && poni_core::frames::sharp_drop(&before, fps) {
-                            self.game_drop_at = now;
-                            self.peek_game("the frame rate dropped");
-                        }
-                    }
                 }
             }
             AppEvent::FpsAccess(a) => {
@@ -3100,47 +3213,7 @@ impl App {
             AppEvent::Paired(e) => self.on_paired(e),
             AppEvent::Oyenza(ev) => self.on_oyenza(ev),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
-            AppEvent::Addon { id, status } => {
-                // A late report from before a switch-off doesn't bring it back.
-                if self.st.settings.addon_on(id) || status == AddonStatus::Off {
-                    self.st.addons.insert(id, status);
-                }
-                if id == poni_core::addons::PRAYER_TIMES.id {
-                    if status == AddonStatus::Ready && self.st.settings.addon_on(id) && self.st.prayer.places.is_none() {
-                        self.prayer_ready();
-                    } else if status == AddonStatus::Off {
-                        self.prayer_off();
-                    }
-                }
-                // Japanese readings arrived for the song that asked for them:
-                // read it again (its lyrics come from the cache).
-                if id == poni_core::addons::JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
-                    if let (Some(svc), Some(m)) = (self.services.as_ref(), self.st.media.as_ref()) {
-                        if m.track_key == self.st.lyrics.track_key {
-                            pinfo!("lyrics: Japanese readings are on this PC; reading the song again");
-                            svc.request_lyrics(m);
-                        }
-                    }
-                }
-            }
-            AppEvent::Update(services::update::UpdateEvent::Checked(r)) => {
-                let open = self.updater.as_mut().is_some_and(|u| u.checked(&mut self.st, r, crate::updates::unix_now()));
-                self.schedule_update();
-                self.fetch_setup();
-                // Check for updates… found one to install: the Update sheet.
-                if open {
-                    self.expand();
-                }
-                // A frame, so a new version's notice goes up now, not with the next redraw.
-                self.request_frame();
-            }
-            AppEvent::Update(services::update::UpdateEvent::Downloaded(r)) => {
-                if self.updater.as_mut().is_some_and(|u| u.fetched(&mut self.st, r)) {
-                    self.expand();
-                }
-                self.request_frame();
-            }
-            AppEvent::Located(found) => self.on_located(found),
+            AppEvent::Addon { .. } | AppEvent::Update(_) | AppEvent::Located(_) => {}
             AppEvent::Control(c) => {
                 self.st.control = c;
                 self.request_frame();
@@ -3149,37 +3222,10 @@ impl App {
                 self.st.weather = Some(w);
                 self.request_frame();
             }
-            AppEvent::Cities { file, got } => pages::prayer::cities_came(&mut self.st, file, got),
-            AppEvent::Stocks(ev) => self.st.stocks.apply(ev, self.st.unix),
             AppEvent::Notify(ev) => self.on_notify(ev),
-            AppEvent::Usage(ev) => self.on_usage(ev),
-            AppEvent::AdzanEnded => self.adzan_ended(),
-            AppEvent::Download { id, line } => self.download_line(id, line),
-            AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
-            AppEvent::Ielts(reply) => {
-                let fx = self.st.ielts.reply(*reply, now);
-                self.ielts_do(fx);
-            }
-            // A stopped clip's late report doesn't end the one playing now.
-            AppEvent::VoiceEnded if !self.ielts.voice.playing() => {
-                let failed = self.ielts.voice.failed();
-                self.ielts.voice.stop();
-                // A clip that couldn't play shows its words for their reading time.
-                let fx = if failed { self.st.ielts.voice_failed(now) } else { self.st.ielts.voice_ended(now) };
-                self.ielts_do(fx);
-            }
-            AppEvent::VoiceEnded => {}
-            AppEvent::Notes(reply) => self.notes_reply(*reply),
-            AppEvent::NotesStopped(issue) => {
-                pwarn!("notes: the recording stopped by itself ({issue:?})");
-                self.notes_stop();
-            }
-            AppEvent::MicFailed(why) => {
-                pwarn!("ielts: the microphone failed ({why})");
-                let issue = self.ielts.mic_failed();
-                let fx = self.st.ielts.mic_failed(issue);
-                self.ielts_do(fx);
-            }
+            AppEvent::Cities { .. } | AppEvent::Stocks(_) | AppEvent::Usage(_) | AppEvent::AdzanEnded
+            | AppEvent::Download { .. } | AppEvent::DownloadEnded { .. } | AppEvent::Ielts(_)
+            | AppEvent::VoiceEnded | AppEvent::Notes(_) | AppEvent::NotesStopped(_) | AppEvent::MicFailed(_) => {}
             AppEvent::Log(s) => pinfo!("{s}"),
         }
         if let Some(before) = media_before {
@@ -3225,25 +3271,10 @@ impl App {
         if !self.expanded {
             self.expanded = true;
             self.cancel_hover();
-            // A recorder installed or removed since the last look (one registry read).
-            if self.selftest.is_none() {
-                self.st.recorder = services::recorder::installed();
-            }
-            self.check_recorder_alive();
-            // A recording under way opens on its page: Pause and Stop are there.
-            if self.st.rec_live() && self.st.record_on() {
-                self.st.page = PageKind::Record;
-            } else if self.st.page == PageKind::Record && !self.st.record_on() {
-                self.st.page = pages::first_tab(&self.st);
-            }
             if self.st.page == PageKind::Oyenza {
                 self.oyenza(OyenzaCmd::Refresh);
-            } else if self.st.page == PageKind::Health {
-                self.oyenza(OyenzaCmd::RefreshHealth);
             } else if self.st.page == PageKind::Notifications {
                 self.notify_cmd(NotifyCmd::Check);
-            } else if matches!(self.st.page, PageKind::Notes | PageKind::Ielts | PageKind::Addons | PageKind::Ai) {
-                self.oyenza(OyenzaCmd::CheckPro);
             }
         }
         self.request_frame();
@@ -3251,6 +3282,7 @@ impl App {
 
     /// (Re)start the hover dwell from `p`.
     fn arm_hover(&mut self, p: Point) {
+        if self.st.game.active { return; }
         self.hover_arm = Some(p);
         unsafe {
             SetTimer(self.hwnd, TIMER_HOVER, self.st.settings.hover_delay_ms.max(1), None);
@@ -3281,6 +3313,13 @@ impl App {
             // Settings closes with the island: it opens again on the page it was opened from.
             if self.st.page == PageKind::Settings {
                 self.st.page = self.st.ui.before_settings.take().filter(|p| pages::tabs(&self.st).contains(p)).unwrap_or_else(|| pages::first_tab(&self.st));
+            }
+            if self.st.page == PageKind::Clipboard {
+                // A later hover must not reveal clipboard contents or steal focus.
+                self.st.ui.clips.close();
+                self.st.page = Some(PageKind::from_key(&self.st.store.last_page))
+                    .filter(|p| *p != PageKind::Clipboard && pages::tabs(&self.st).contains(p))
+                    .unwrap_or_else(|| pages::first_tab(&self.st));
             }
             self.st.update.sheet = false;
             self.st.update.said = None;
@@ -3349,13 +3388,16 @@ impl App {
     }
 
     fn set_stats(&mut self, on: bool) {
+        let on = on && !self.locked && !self.display_off && !self.st.power.saver && !self.in_selftest;
         if on == self.stats_on {
             return;
         }
         self.stats_on = on;
         unsafe {
             if on {
+                services::sysstats::reset_cpu();
                 self.st.stats = services::sysstats::sample();
+                // One-second CPU deltas only while the readings are visible.
                 SetTimer(self.hwnd, TIMER_STATS, 1000, None);
             } else {
                 let _ = KillTimer(self.hwnd, TIMER_STATS);
@@ -3382,7 +3424,7 @@ impl App {
             s.open(on);
         }
         // The readout over a game still draws from them.
-        if !on && !self.st.settings.system_history_on() && !self.st.game.active {
+        if !on && !self.st.settings.system_history_on() && !self.st.game.reading {
             self.st.system.clear();
         }
     }
@@ -3412,32 +3454,15 @@ impl App {
         if let Some(s) = &self.sysmon {
             s.rest(rest);
         }
-        if !poni_core::sysmon::reads(self.sysmon_on, self.st.game.active, self.st.settings.system_history_on(), rest) {
+        self.sync_game_reading();
+        if !poni_core::sysmon::reads(self.sysmon_on, self.st.game.reading, self.st.settings.system_history_on(), rest) {
             self.st.system.clear();
-        }
-    }
-
-    /// Over a full-screen app the island hides when the setting says Hide, and
-    /// under Show over games while the readout is away: between its peeks
-    /// (peeks only), or once Alt+Shift+F hid it. Then nothing covers the game,
-    /// and Windows sends its frames straight to the screen.
-    fn fullscreen_hides(&self, now: f64) -> bool {
-        self.fullscreen_on && (self.st.settings.hide_in_fullscreen || (self.st.game.active && self.readout_away(now)))
-    }
-
-    /// Show over games: the readout is off the screen. It stays unless the
-    /// person picked peeks (`Settings::game_peek`) or hid it.
-    fn readout_away(&self, now: f64) -> bool {
-        if self.st.settings.game_peek {
-            now >= self.game_peek_until
-        } else {
-            self.game_hidden
         }
     }
 
     /// Shows or hides the island for what is in front now.
     fn apply_fullscreen(&mut self, now: f64) {
-        let hide = self.fullscreen_hides(now);
+        let hide = self.fullscreen_on && self.st.settings.hide_in_fullscreen;
         if hide != self.fullscreen_hidden {
             self.fullscreen_hidden = hide;
             unsafe {
@@ -3455,7 +3480,6 @@ impl App {
             }
             let why = if self.fullscreen_on && !self.st.settings.hide_in_fullscreen && self.st.game.active { " (show over games)" } else { "" };
             pinfo!("fullscreen app {}: island {}{why}", if self.fullscreen_on { "in front" } else { "gone" }, if hide { "hidden" } else { "shown" });
-            // Notices held back wait for the game to leave, not for a peek.
             if !hide && !self.fullscreen_on {
                 self.show_held_notice(now);
             }
@@ -3468,200 +3492,7 @@ impl App {
         }
     }
 
-    /// Show over games: the readout shows over the game, and stays (peeks
-    /// only: for a few seconds).
-    fn peek_game(&mut self, why: &str) {
-        let now = clock::mono();
-        if !self.st.settings.game_peek {
-            self.game_hidden = false;
-            pinfo!("show over games: readout shows and stays ({why})");
-            self.apply_fullscreen(now);
-            return;
-        }
-        self.game_peek_until = now + PEEK_S;
-        unsafe {
-            SetTimer(self.hwnd, TIMER_PEEK, (PEEK_S * 1000.0) as u32, None);
-        }
-        pinfo!("show over games: readout shows ({why})");
-        self.apply_fullscreen(now);
-    }
-
-    /// Alt+Shift+F: hide the readout, or show it again (peeks only: show it
-    /// for a few seconds, or hide it again before its time).
-    fn toggle_readout(&mut self) {
-        if !self.st.game.active {
-            return;
-        }
-        let now = clock::mono();
-        if !self.st.settings.game_peek {
-            self.game_hidden = !self.game_hidden;
-            pinfo!("show over games: readout {} (Alt+Shift+F)", if self.game_hidden { "hidden until the next game" } else { "shows again" });
-            self.apply_fullscreen(now);
-            return;
-        }
-        if now < self.game_peek_until {
-            self.game_peek_until = 0.0;
-            unsafe {
-                let _ = KillTimer(self.hwnd, TIMER_PEEK);
-            }
-            self.apply_fullscreen(now);
-        } else {
-            self.peek_game("Alt+Shift+F");
-        }
-    }
-
-    /// Alt+Shift+F belongs to Poni only while a game is in front.
-    fn set_peek_hotkey(&mut self, on: bool) {
-        if on == self.peek_hotkey {
-            return;
-        }
-        unsafe {
-            if on {
-                match RegisterHotKey(self.helper, HOTKEY_PEEK, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'F')) {
-                    Ok(()) => self.peek_hotkey = true,
-                    Err(e) => pwarn!("show over games: Alt+Shift+F is taken ({e})"),
-                }
-            } else {
-                let _ = UnregisterHotKey(self.helper, HOTKEY_PEEK);
-                self.peek_hotkey = false;
-            }
-        }
-    }
-
-    /// Alt+Shift+S belongs to Poni only while the Script page can read.
-    fn set_script_hotkey(&mut self, on: bool) {
-        if on == self.script_hotkey {
-            return;
-        }
-        unsafe {
-            if on {
-                match RegisterHotKey(self.helper, HOTKEY_SCRIPT, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'S')) {
-                    Ok(()) => self.script_hotkey = true,
-                    Err(e) => pwarn!("script: Alt+Shift+S is taken ({e})"),
-                }
-            } else {
-                let _ = UnregisterHotKey(self.helper, HOTKEY_SCRIPT);
-                self.script_hotkey = false;
-            }
-        }
-    }
-
-    /// The Script page: a reading pauses while its page isn't on screen, the
-    /// island may close once nothing holds it, and the shortcut is Poni's
-    /// only while there's a script to read on the page. Whether Record shows
-    /// is asked as the page comes on screen.
-    fn script_tick(&mut self) {
-        let shown = self.expanded && self.st.page == PageKind::Script && !self.locked && !self.display_off && !self.fullscreen_hidden;
-        if shown && !self.script_shown && self.selftest.is_none() {
-            self.st.recorder = services::recorder::installed();
-        }
-        self.script_shown = shown;
-        if !shown && self.st.script.playing() {
-            self.st.script.pause(self.st.now);
-        }
-        let held = self.st.script_holds_island();
-        if self.script_held && !held {
-            self.maybe_schedule_collapse();
-        }
-        self.script_held = held;
-        let can_read = self.st.page == PageKind::Script && !self.st.store.script.is_empty() && (self.expanded || self.st.script.active);
-        self.set_script_hotkey(can_read && self.selftest.is_none());
-    }
-
-    /// Oyenza Studio Recorder's word on its recording, or "show yourself"
-    /// (`recorder_message`). True when the island takes it: it shows the
-    /// recording, or opened on its Record page.
-    fn on_recorder_message(&mut self, m: poni_core::recorder::Message, sender: isize) -> bool {
-        use poni_core::recorder::{Message, Phase};
-        // Only an installed recorder that reads the Record page's links
-        // writes: the Record tab can show from now on (remembered).
-        self.st.recorder = true;
-        if !self.st.store.recorder_island {
-            self.st.store.recorder_island = true;
-            self.st.cmd(Command::SaveStore);
-        }
-        if !self.st.record_on() {
-            return false;
-        }
-        let taken = match m {
-            // Hidden for a full-screen app, the island can't be the recorder's face.
-            Message::Show if self.fullscreen_hidden => false,
-            // A show while Record is still opening the recorder comes from
-            // the launch Record caused: taken, and the island stays as it is.
-            Message::Show if self.st.rec.opening_until > clock::mono() => true,
-            Message::Show => {
-                self.st.page = PageKind::Record;
-                self.expand();
-                true
-            }
-            Message::State { phase, elapsed_ms, error } => {
-                let now = clock::mono();
-                let rec = &mut self.st.rec;
-                rec.opening_until = 0.0;
-                if phase == Phase::Idle {
-                    rec.phase = None;
-                    rec.sender = 0;
-                    rec.error = error.map(|e| (e, now + REC_ERROR_S));
-                } else {
-                    rec.phase = Some(phase);
-                    rec.elapsed_ms = elapsed_ms;
-                    rec.at = now;
-                    rec.sender = sender;
-                    rec.error = None;
-                }
-                true
-            }
-        };
-        self.request_frame();
-        taken
-    }
-
-    /// A recorder gone mid-recording (closed, crashed) leaves no recording
-    /// behind on the island. A window check, only while one is under way.
-    fn check_recorder_alive(&mut self) {
-        let sender = self.st.rec.sender;
-        if self.st.rec_live() && sender != 0 && !unsafe { IsWindow(HWND(sender as *mut core::ffi::c_void)) }.as_bool() {
-            pinfo!("recorder: its window went away mid-recording");
-            self.st.rec = crate::state::RecView::default();
-            self.request_frame();
-        }
-    }
-
-    /// Out of the recorder's video (and every other capture) while a recording
-    /// runs, on the Windows versions that can leave a window out.
-    fn sync_recording_capture(&mut self, on: bool) {
-        if on == self.rec_excluded {
-            return;
-        }
-        self.rec_excluded = on;
-        if !on || window::windows_build().is_some_and(|b| b >= crate::glass::EXCLUDE_FROM_CAPTURE_BUILD) {
-            window::exclude_from_capture(self.hwnd, window::CaptureOwner::Recording, on);
-        }
-    }
-
-    /// Out of screen shares and recordings while the Script page shows, and
-    /// until the island has closed over it.
-    fn sync_script_capture(&mut self, on: bool) {
-        if on == self.script_excluded {
-            return;
-        }
-        self.script_excluded = on;
-        if !on {
-            window::exclude_from_capture(self.hwnd, window::CaptureOwner::Script, false);
-            return;
-        }
-        let ok = window::windows_build().is_some_and(|b| b >= crate::glass::EXCLUDE_FROM_CAPTURE_BUILD)
-            && window::exclude_from_capture(self.hwnd, window::CaptureOwner::Script, true);
-        if self.st.script_hidden != Some(ok) {
-            pinfo!("script: {}", if ok { "left out of screen capture" } else { "Windows can't leave the island out of screen capture" });
-        }
-        self.st.script_hidden = Some(ok);
-    }
-
-    /// Show over games: the readout shows while the setting is on and a
-    /// full-screen app has the island's monitor with the island over it.
-    /// It follows the full-screen app; the readings and the frame count run
-    /// only meanwhile.
+    /// Follow the foreground game, including windowed and borderless games.
     fn sync_game(&mut self) {
         // Check on foreground changes, including windowed games. Normal accepts game libraries, Windows' game list and
         // game engines, with explicit exclusions for ordinary fullscreen apps.
@@ -3678,57 +3509,59 @@ impl App {
                             && (services::sysmon::windows_knows_game(pid) || services::sysmon::has_game_engine(pid)))
                         || (self.fullscreen_on && self.st.settings.game_detect == GameDetect::Any))
             });
-        if want != self.st.game.active {
+        let pid = in_front.filter(|_| want);
+        if pid != self.game_pid {
+            // The FPS trace belongs to one PID, even on a game-to-game switch.
+            self.frames = None;
+            self.st.game.rate = None;
             self.st.game.active = want;
-            self.set_peek_hotkey(want);
-            if !want {
-                self.game_peek_until = 0.0;
-                self.game_hidden = false;
-                unsafe {
-                    let _ = KillTimer(self.hwnd, TIMER_PEEK);
-                }
+            self.game_pid = pid;
+            if want {
+                self.cancel_hover();
+                self.collapse();
+                if matches!(self.st.game.access, FpsAccess::Failed(_)) { self.st.game.access = FpsAccess::Unknown; }
             }
-            if want && self.sysmon.is_none() {
+            self.st.game.app = pid.and_then(services::sysmon::app_name);
+            self.st.game.history = Default::default();
+            self.request_frame();
+        }
+        self.apply_fullscreen(clock::mono());
+        self.sync_game_reading();
+    }
+
+    /// Foreground and power/session events drive sampling. Keep the layout
+    /// intact while paused and resume even if the game PID hasn't changed.
+    fn sync_game_reading(&mut self) {
+        let on = self.st.game.should_read(self.rest_now());
+        if self.st.game.reading != on {
+            self.st.game.reading = on;
+            if on && self.sysmon.is_none() {
                 self.start_sysmon();
             }
-            // A failure last time is tried again with each new game.
-            if want && matches!(self.st.game.access, FpsAccess::Failed(_)) {
-                self.st.game.access = FpsAccess::Unknown;
-            }
             if let Some(s) = &self.sysmon {
-                s.game(want);
+                s.game(on, self.st.settings.game_cpu_temp);
             }
-            if !want {
+            if !on {
                 self.frames = None;
-                self.game_pid = None;
                 self.st.game.rate = None;
-                self.st.game.app = None;
                 if !self.sysmon_on && !self.st.settings.system_history_on() {
                     self.st.system.clear();
                 }
             }
-            pinfo!("show over games: readout {}", if want { "on" } else { "off" });
+            self.request_frame();
         }
-        if !want {
-            self.apply_fullscreen(clock::mono());
+        if on {
+            self.sync_game_frames();
+        }
+    }
+
+    fn sync_game_frames(&mut self) {
+        let Some(pid) = self.game_pid else { return };
+        if !self.st.settings.game_fps {
+            self.frames = None;
+            self.st.game.rate = None;
             return;
         }
-        let pid = in_front;
-        if pid != self.game_pid {
-            self.game_pid = pid;
-            self.st.game.app = pid.and_then(services::sysmon::app_name);
-            self.st.game.rate = None;
-            self.st.game.history = Default::default();
-            if let (Some(f), Some(p)) = (&self.frames, pid) {
-                f.set_target(p);
-            }
-            pinfo!("show over games: {} in front", self.st.game.app.as_deref().unwrap_or("an app"));
-            // A game came to the front: the readout shows for a moment.
-            self.peek_game("a game came to the front");
-        } else {
-            self.apply_fullscreen(clock::mono());
-        }
-        let Some(pid) = pid else { return };
         if self.frames.is_none() && matches!(self.st.game.access, FpsAccess::Unknown | FpsAccess::Ready) {
             match services::frames::Frames::start(pid) {
                 Ok(f) => {
@@ -3917,7 +3750,7 @@ impl App {
     fn sync_aside(&mut self) {
         let r = self.rest_rect();
         let under = self.top_windows.iter().any(|t| t[0] < r.right && t[2] > r.left && t[1] < r.bottom && t[3] > r.top);
-        let aside = self.st.settings.step_aside && !self.fullscreen_on && under;
+        let aside = self.st.settings.step_aside && !self.fullscreen_on && !self.st.game.active && under;
         if aside != self.st.aside {
             self.st.aside = aside;
             let why = if aside { "a window is under the island; it rests out of the way" } else { "nothing under the island; it rests as before" };
@@ -3976,7 +3809,7 @@ impl App {
             Mode::Activity(_) => true,
             _ => false,
         };
-        if liftable && self.hovering && !self.expanded {
+        if liftable && !self.st.game.active && self.hovering && !self.expanded {
             if pill::on(self.st.settings.theme) {
                 // Floating, it swells evenly about its middle and stays a capsule.
                 pill::motion::hover_lift(g)
@@ -3996,8 +3829,27 @@ impl App {
         self.st.unix = clock::unix_now();
     }
 
+    fn volume_keys(&mut self, enabled: bool) {
+        if self.volume_keys == enabled { return; }
+        self.volume_keys = enabled;
+        // Use Core Audio directly for unmodified media keys while the HUD owns them.
+        for vk in 0xAD..=0xAF {
+            unsafe {
+                if enabled {
+                    if let Err(e) = RegisterHotKey(self.helper, vk, HOT_KEY_MODIFIERS(0), vk as u32) {
+                        pwarn!("Volume key {vk} unavailable: {e}");
+                    }
+                } else {
+                    let _ = UnregisterHotKey(self.helper, vk);
+                }
+            }
+        }
+    }
+
     fn tick(&mut self) {
+        self.volume_keys(!self.in_selftest && self.st.settings.hud_volume && !self.locked && !self.display_off && !self.fullscreen_hidden);
         self.sync_dock();
+        self.sync_shortcuts();
         if !self.fork_started && self.selftest.is_none() {
             self.fork_started = true;
             // SAFETY: Registers one shortcut on the helper window.
@@ -4011,10 +3863,18 @@ impl App {
             && ((!self.expanded && !self.st.media.as_ref().is_some_and(|m| m.is_playing())) || (self.expanded && self.st.page == PageKind::Oyenza)) {
             services::weather::refresh_if_due(self.sink.clone());
         }
-        if self.expanded && self.st.page == PageKind::Control {
+        if self.expanded && self.st.page == PageKind::Clipboard && !self.in_selftest && !self.locked && !self.display_off {
+            if !self.st.ui.clips.loaded {
+                self.focus_text();
+                self.st.ui.clips.load(self.sink.clone());
+            }
+        } else {
+            self.st.ui.clips.close();
+        }
+        if self.expanded && self.st.page == PageKind::Search && !self.in_selftest { services::search::start(self.sink.clone()); }
+        if self.expanded && self.st.page == PageKind::Control && !self.in_selftest {
             services::control::start(self.sink.clone());
         }
-        self.check_recorder_alive();
         let now = self.st.now;
         if let Some(h) = &self.st.hud {
             if now >= h.until {
@@ -4026,49 +3886,13 @@ impl App {
                 self.st.notice = None;
             }
         }
-        // A new version's notice (or "Updated to") waits for the island to be
-        // free. The first frame counts (the window shows at its end).
-        let free = !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded && self.st.notice.is_none();
-        if self.updater.as_mut().is_some_and(|u| u.announce(&mut self.st, free)) {
-            self.request_frame();
-        }
-        // The AI tab's heads-up notices wait the same way, one at a time.
-        // Over a game whose readout only peeks they wait for the game to
-        // leave, as held money notices do, not for a peek.
-        let peeks = self.st.game.active && self.st.settings.game_peek;
-        if self.st.show_usage_notice(free && !peeks, self.expanded && self.st.page == PageKind::Ai) {
-            self.request_frame();
-        }
         if let Some(ended) = self.st.pomodoro.tick(now) {
             pages::focus::on_phase_ended(&mut self.st, ended);
         }
-        self.prayer_tick();
-        // Caffeine's reminder before last call waits for the island the same
-        // way, behind a prayer's notice, which doesn't wait. The self-test's
-        // clock jumps between pictures: it shows none.
-        let here = !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded && !peeks;
-        if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
-            self.request_frame();
-        }
-        self.ielts_tick();
-        self.notes_tick();
-        self.script_tick();
-        // Prayer times, System, Health, Stocks, AI usage, IELTS or Downloader switched off: its tab is gone.
-        let gone = match self.st.page {
-            PageKind::Prayer => !self.st.prayer_on(),
-            PageKind::System => !self.st.system_on(),
-            PageKind::Health => !self.st.health_on(),
-            PageKind::Stocks => !self.st.stocks_on(),
-            PageKind::Caffeine => !self.st.caffeine_on(),
-            PageKind::Downloads => !self.st.downloader_on(),
-            PageKind::Notifications => !self.st.notifications_on(),
-            PageKind::Ielts => !self.st.ielts_on(),
-            PageKind::Notes => !self.st.notes_on(),
-            PageKind::Ai => !self.st.ai_usage_on(),
-            _ => false,
-        };
-        if gone {
-            self.st.page = PageKind::Addons;
+        // A tab can be switched off in the separate settings window.
+        if !self.in_selftest && (!PageKind::ALL.contains(&self.st.page)
+            || (matches!(self.st.page, PageKind::System | PageKind::Notifications) && self.st.tab_hidden(self.st.page))) {
+            self.set_page(pages::first_tab(&self.st));
         }
     }
 
@@ -4117,6 +3941,17 @@ impl App {
         let target = self.target_mode();
         let mut retarget = false;
         if target != self.mode {
+            if target == GAME_READOUT || self.mode == GAME_READOUT {
+                if target == GAME_READOUT {
+                    self.cancel_hover();
+                    self.hovering = false;
+                    self.grab = None;
+                    self.dbl_press = false;
+                    self.input = Input::default();
+                    pill::diorama::let_go(&self.st, now);
+                }
+                set_game_click_through(self.hwnd, target == GAME_READOUT);
+            }
             let new_content = activities::content_key(&target) != activities::content_key(&self.mode);
             // A morph turned around mid-fade (the pointer came back while the
             // island closed): the content coming back is the one still fading
@@ -4131,7 +3966,7 @@ impl App {
             }
             if let (Mode::Expanded(a), Mode::Expanded(b)) = (self.mode, target) {
                 if a != b {
-                    let dir = if b.tab_index() > a.tab_index() { 1.0 } else { -1.0 };
+                    let dir = if b.tab_index(&self.st) > a.tab_index(&self.st) { 1.0 } else { -1.0 };
                     self.page_anim = Some((a, now, dir));
                 }
             }
@@ -4142,9 +3977,6 @@ impl App {
             }
             self.mode = target;
             retarget = true;
-            if target == Mode::Expanded(PageKind::Downloads) {
-                self.downloads_page_shown();
-            }
         } else {
             // Size can change within a mode (a page's height, the hover lift); follow it.
             let g = self.geom_for(&self.mode);
@@ -4163,12 +3995,10 @@ impl App {
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
         // Today's tiles need the readings only while they show (signed out it has the sign-in card, signed in the day).
-        self.set_stats(self.mode == Mode::Expanded(PageKind::Today) && pages::today::shows_tiles(&self.st));
+        self.set_stats(self.mode == Mode::Expanded(PageKind::Oyenza) || (self.mode == Mode::Expanded(PageKind::Today) && pages::today::shows_tiles(&self.st)));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
         self.set_oyenza_watch(self.mode == Mode::Expanded(PageKind::Oyenza));
         self.set_today_watch(self.mode == Mode::Expanded(PageKind::Today));
-        self.set_stocks_watch();
-        self.set_usage_watch();
         // The Pill theme floats the island below the top edge.
         self.island.set_floating(pill::on(self.st.settings.theme).then_some(pill::TOP_GAP));
         self.island.step(dt, now);
@@ -4199,6 +4029,10 @@ impl App {
         // Stepping aside, the island flattens into the top edge and goes
         // invisible once there; coming back, it drops from the edge.
         let hidden_idle = self.rests_hidden() && (self.mode != Mode::Aside || self.island.settled());
+        let season = crate::seasonal::Season::of(self.st.settings.theme);
+        let season_live = season != crate::seasonal::Season::None && !hidden_idle
+            && !self.locked && !self.display_off && !self.st.power.saver
+            && !self.expanded && self.mode != GAME_READOUT && body.h <= 60.0;
         let floating = self.island.floating();
         // Software renderer: what of the floating island's hit area isn't
         // drawn (the gap above it) is painted at 1/255 (see hit_mask_for).
@@ -4244,8 +4078,6 @@ impl App {
             && !self.fullscreen_on
             && matches!(self.gfx.renderer(), crate::gfx::Renderer::Gpu { .. });
         self.glass.sync(copy_on, self.hwnd, &self.sink, self.monitor.handle, window_px, &mut self.gfx);
-        self.sync_script_capture(self.st.page == PageKind::Script && (self.expanded || !self.island.settled()));
-        self.sync_recording_capture(self.st.rec_live() && self.st.record_on());
         let mut glass_moving = false;
         let glass = if glass_theme && !hidden_idle {
             let small = !matches!(mode, Mode::Expanded(_));
@@ -4289,8 +4121,8 @@ impl App {
                     let tint = self.st.settings.glow_color.rgb().map_or(self.st.accent, Color::hex);
                     draw_glow(&mut canvas, body, geom.r, floating, self.st.settings.glow, tint, self.st.settings.glow_width.px(), self.st.settings.glow_speed.factor(), now);
                 }
-                if !hidden_idle && self.st.settings.theme == Theme::Sakura && body.h <= 60.0 {
-                    draw_petals(&mut canvas, body, now);
+                if season_live {
+                    season.fall(&mut canvas, body, geom.r, now);
                 }
 
                 // Content scales about the top centre, where the island hangs
@@ -4426,7 +4258,7 @@ impl App {
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
         let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let glow_live = self.shown && (self.st.settings.glow != poni_core::settings::GlowStyle::Off || self.st.settings.theme == Theme::Sakura) && !self.fullscreen_hidden;
+        let glow_live = self.shown && self.st.settings.glow != poni_core::settings::GlowStyle::Off && !self.fullscreen_hidden;
         let drift_live = ambient_ok && (ui_live || glow_live);
         self.glass_moving = glass_moving;
         let moving = !self.island.settled()
@@ -4445,10 +4277,13 @@ impl App {
             1
         } else if eq_live {
             ambient_divisor(hz, 60.0)
+        } else if season_live && !drift_live {
+            // Petals and flakes move less than one DIP per frame at 20 fps.
+            ambient_divisor(hz, 20.0)
         } else {
             ambient_divisor(hz, 30.0)
         });
-        self.clock.set_active(moving || eq_live || drift_live);
+        self.clock.set_active(moving || eq_live || drift_live || season_live);
         self.schedule_wake();
         if !self.log_queue.is_empty() {
             let lines = std::mem::take(&mut self.log_queue);
@@ -4550,13 +4385,6 @@ impl App {
         if let poni_core::pomodoro::RunState::Running { ends_at } = self.st.pomodoro.run {
             consider(ends_at + 0.005);
         }
-        // A recording's time, on the closed island and its page: a frame for
-        // each new second while it records (none while paused), resting while
-        // nobody is at the PC (the lock and display events ask for a frame).
-        let watched_rec = visible && !self.locked && !self.display_off && self.st.record_on();
-        if let Some(b) = self.st.rec_next_second().filter(|_| watched_rec) {
-            consider(now + b + 0.005);
-        }
         // The music pill wakes for every sung line (in every theme), and Pill's
         // pills for their own changes; nobody sees those while the session is
         // locked or the display is off, so they rest then (the lock and
@@ -4564,11 +4392,6 @@ impl App {
         let singing = self.mode == Mode::Activity(activities::Activity::Media);
         let watched = visible && !((pill::on(self.st.settings.theme) || singing) && (self.locked || self.display_off));
         if let Some(t) = activities::next_wake(&self.mode, &self.st).filter(|_| watched) {
-            consider(t);
-        }
-        // Caffeine's reminder comes on its minute, the island asleep or not
-        // (one wake a day at most).
-        if let Some(t) = self.last_call.wake(&self.st) {
             consider(t);
         }
         if let Mode::Expanded(p) = self.mode {
@@ -4596,95 +4419,6 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ new versions
-
-    /// Arm the update file's timer for the next read, or stop it while a
-    /// read runs.
-    fn schedule_update(&mut self) {
-        let secs = self.updater.as_ref().and_then(|u| u.due_in(crate::updates::unix_now()));
-        unsafe {
-            match secs {
-                // SetTimer waits at most about 24 days; reads are an hour apart.
-                Some(s) => {
-                    SetTimer(self.hwnd, TIMER_UPDATE, s.saturating_mul(1000).clamp(1000, 0x7FFF_FFFF) as u32, None);
-                }
-                None => {
-                    let _ = KillTimer(self.hwnd, TIMER_UPDATE);
-                }
-            }
-        }
-    }
-
-    /// The timer fired, or someone came back to the PC: read the update file
-    /// if a read is due and someone is here, not on battery saver. Otherwise
-    /// it waits; the lock, display and power events call this again.
-    fn update_due(&mut self) {
-        let now = crate::updates::unix_now();
-        let away = self.locked || self.display_off || self.st.power.saver;
-        match self.updater.as_ref().and_then(|u| u.due_in(now)) {
-            Some(0) if away => {}
-            Some(0) => self.read_update_file(now),
-            _ => self.schedule_update(),
-        }
-    }
-
-    /// Check for updates… (the menu): read the update file now, even on
-    /// battery saver (someone asked); the answer goes on the island.
-    ///
-    /// Fork: updates are off. The app never reads the original project's
-    /// update file, so a new release of theirs can't replace this build.
-    fn check_for_updates(&mut self) {
-        self.request_frame();
-    }
-
-    /// Read the update file on the add-on thread; the answer comes back as
-    /// `UpdateEvent::Checked`.
-    fn read_update_file(&mut self, now: u64) {
-        // Fork: never reaches the network for updates.
-        if now != u64::MAX {
-            return;
-        }
-        let job = services::update::check_job(self.sink.clone());
-        let started = self.services.as_ref().is_some_and(|s| s.run_job(job));
-        if let Some(u) = self.updater.as_mut() {
-            u.begin();
-            if !started {
-                u.checked(&mut self.st, Err("the add-on thread isn't running".into()), now);
-                self.schedule_update();
-            }
-        }
-    }
-
-    /// The offered version's Setup, once per release, on the add-on thread
-    /// (after a look at the file, and at start for one already offered).
-    fn fetch_setup(&mut self) {
-        let Some((d, path)) = self.updater.as_mut().and_then(|u| u.want_setup(&mut self.st)) else { return };
-        let job = services::update::download_job(self.sink.clone(), d, path);
-        if !self.services.as_ref().is_some_and(|s| s.run_job(job)) && self.updater.as_mut().is_some_and(|u| u.fetched(&mut self.st, Err("the add-on thread isn't running".into()))) {
-            self.expand();
-        }
-    }
-
-    /// Install now (the Update sheet): run the downloaded Setup, which
-    /// closes this copy and opens the new version, and quit (saving, as on
-    /// any quit). Without one it opens the release's page.
-    fn update_now(&mut self) {
-        if let Some((setup, d)) = self.updater.as_ref().and_then(|u| u.ready_setup(&self.st)) {
-            match services::update::install(&setup, &d) {
-                Ok(()) => {
-                    pinfo!("updates: installing {}", d.file_name());
-                    self.quit(0);
-                    return;
-                }
-                Err(e) => pwarn!("updates: couldn't run the Setup ({e}); opening the release page"),
-            }
-        }
-        if let Some(url) = self.updater.as_ref().and_then(|u| u.download_page(&self.st)) {
-            pinfo!("updates: opening {url}");
-            shell::open(&url);
-        }
-    }
-
     /// Run a notice's inline action in place (the island stays collapsed),
     /// then show a check mark in the pill briefly before the notice leaves.
     fn run_inline_action(&mut self, a: InlineAction) {
@@ -4696,18 +4430,10 @@ impl App {
             }
             return;
         }
-        if a == InlineAction::StopAdzan {
-            self.adzan.stop();
-            self.st.prayer.adzan = false;
-        }
         if a == InlineAction::Hide {
             // Gone at once, the way a notice leaves when its time is up.
             if let Some(n) = self.st.notice.as_mut() {
                 n.until = self.st.now;
-            }
-            // A new version's: it doesn't come back.
-            if let Some(u) = self.updater.as_mut() {
-                u.seen(&mut self.st);
             }
             return;
         }
@@ -4743,527 +4469,34 @@ impl App {
         pinfo!("notice: inline action {a:?} done");
     }
 
-    // ------------------------------------------------------------ prayer times
-
-    /// Prayer times' files are in place: read its places, settle the place,
-    /// and ask where the PC is when following the location.
-    fn prayer_ready(&mut self) {
-        let a = &poni_core::addons::PRAYER_TIMES;
-        let path = paths::addons_dir().join(a.id).join(a.tag).join("places.json");
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| PlaceList::parse(&t)) {
-            Ok(list) => {
-                pinfo!("prayer: {} places", list.places.len());
-                self.st.prayer.places = Some(std::sync::Arc::new(list));
-            }
-            Err(e) => {
-                pwarn!("prayer: can't read the places ({e})");
-                return;
-            }
-        }
-        self.resolve_prayer_place();
-        if self.st.settings.prayer.follow_location {
-            self.locate();
-        }
-    }
-
-    /// Prayer times switched off: nothing plays, nothing is kept.
-    fn prayer_off(&mut self) {
-        self.adzan.stop();
-        self.st.prayer = PrayerState::default();
-    }
-
-    /// The place the times are for: the chosen one, or until there is one,
-    /// the one the PC's time zone suggests. A place from the world list is
-    /// kept as it is once settled; at start it comes from the lines settings
-    /// keep of it (nothing online).
-    fn resolve_prayer_place(&mut self) {
-        let Some(list) = self.st.prayer.places.clone() else { return };
-        let chosen = match self.st.settings.prayer.place.as_deref() {
-            Some(id) if self.st.prayer.place.as_ref().is_some_and(|p| p.id == id) => self.st.prayer.place.clone(),
-            Some(id) => poni_core::prayer::find(&list, self.st.settings.prayer.world_place.as_deref(), id),
-            None => None,
-        };
-        let suggested = chosen.is_none();
-        let place = chosen.or_else(|| poni_core::prayer::suggested_place_id(self.utc_offset_min()).and_then(|id| list.find(id)).cloned());
-        let changed = place.as_ref().map(|p| &p.id) != self.st.prayer.place.as_ref().map(|p| &p.id);
-        self.st.prayer.place = place;
-        self.st.prayer.suggested = suggested;
-        if changed {
-            pinfo!("prayer: times for {}", self.st.prayer.place.as_ref().map_or("no place", |p| p.id.as_str()));
-            // A new place: prayer times that passed there don't ring now.
-            self.st.prayer.handled_until = Some(self.st.prayer_now());
-        }
-    }
-
-    /// The PC's UTC offset in minutes, from its clock.
-    fn utc_offset_min(&self) -> i32 {
-        let l = &self.st.local;
-        let local = poni_core::datetime::days_from_civil(l.year, l.month, l.day) * 86_400 + l.hour as i64 * 3600 + l.minute as i64 * 60 + l.second as i64;
-        (((local - self.st.unix) as f64 / 900.0).round() * 15.0) as i32
-    }
-
-    /// Ask Windows where the PC is (the answer: `AppEvent::Located`).
-    fn locate(&mut self) {
-        if self.st.prayer.locate == Locate::Asking || self.selftest.is_some() {
-            return;
-        }
-        self.st.prayer.locate = Locate::Asking;
-        self.st.prayer.located_at = Some(self.st.unix);
-        services::location::locate(self.sink.clone());
-    }
-
-    /// The nearest listed place becomes the place, while following the
-    /// location (`pages::prayer::located`). The point is never saved.
-    fn on_located(&mut self, found: services::location::Located) {
-        use services::location::Located;
-        match found {
-            Located::Denied => self.st.prayer.locate = Locate::Denied,
-            Located::Unknown => self.st.prayer.locate = Locate::Unknown,
-            // Kemenag's places, or the world's cities around it (looked up online).
-            Located::At(lat, lng) => pages::prayer::located(&mut self.st, lat, lng),
-        }
-    }
-
-    /// Each frame (and each minute): the prayer times that just came, and
-    /// asking where the PC is again every 3 hours while following it.
-    fn prayer_tick(&mut self) {
-        if !self.st.prayer_on() {
-            return;
-        }
-        if self.st.settings.prayer.follow_location && self.st.prayer.located_at.is_none_or(|t| self.st.unix - t >= 3 * 3600) {
-            self.locate();
-        }
-        let Some(site) = self.st.prayer_site() else { return };
-        let now = self.st.prayer_now();
-        let Some(from) = self.st.prayer.handled_until else {
-            self.st.prayer.handled_until = Some(now);
-            return;
-        };
-        if now <= from {
-            return;
-        }
-        self.st.prayer.handled_until = Some(now);
-        for m in poni_core::prayer::prayers_between(&site, from, now) {
-            match poni_core::prayer::due(m.at, now) {
-                Due::Ring => self.prayer_moment(m, true),
-                Due::Quiet => self.prayer_moment(m, false),
-                Due::Skip => {}
-            }
-        }
-    }
-
-    /// A prayer's time came: the island says so and plays the chosen sound.
-    /// Quiet when it's late (after a sleep) or a full-screen app hides the island.
-    fn prayer_moment(&mut self, m: PrayerMoment, ring: bool) {
-        let Some(site) = self.st.prayer_site() else { return };
-        let place = self.st.prayer.place.as_ref().map_or(String::new(), |p| p.label.clone());
-        let quiet = !ring || self.fullscreen_hidden;
-        let sound = if quiet { PrayerSound::Silent } else { self.st.settings.prayer.sound };
-        let mut adzan = false;
-        match sound {
-            // The recording isn't Subuh's adzan (no "ash-shalatu khairum minan naum"): Subuh gets the tone.
-            PrayerSound::Adzan if m.prayer != Prayer::Subuh => {
-                adzan = self.play_adzan();
-                if !adzan {
-                    self.st.cmd(Command::Play(crate::commands::Sound::Chime));
-                }
-            }
-            PrayerSound::Adzan | PrayerSound::Tone => self.st.cmd(Command::Play(crate::commands::Sound::Chime)),
-            PrayerSound::Silent => {}
-        }
-        let title = pages::prayer::moment_title(m.prayer);
-        let subtitle = format!("{} \u{b7} {place}", site.hhmm(m.at));
-        let secs = if adzan { 200.0 } else { 60.0 };
-        self.st.notify(Icon::Moon, self.st.accent, title, subtitle, secs, Some(NoticeAction::OpenPage(PageKind::Prayer)));
-        if adzan {
-            self.st.set_notice_inline(InlineAction::StopAdzan);
-        }
-        pinfo!("prayer: {} at {}{}", m.prayer.name(), site.hhmm(m.at), if quiet { ", quietly" } else { "" });
-    }
-
-    /// Start the adzan; music that plays pauses (and stays paused).
-    fn play_adzan(&mut self) -> bool {
-        let a = &poni_core::addons::PRAYER_TIMES;
-        let path = paths::addons_dir().join(a.id).join(a.tag).join("adzan.m4a");
-        match self.adzan.play(&path, &self.sink) {
-            Ok(()) => {
-                self.st.prayer.adzan = true;
-                if self.st.settings.prayer.pause_music && self.st.media.as_ref().is_some_and(|m| m.is_playing()) {
-                    self.st.media_cmd(MediaCmd::PlayPause);
-                }
-                true
-            }
-            Err(e) => {
-                pwarn!("prayer: the adzan didn't play ({e}); the tone instead");
-                false
-            }
-        }
-    }
-
-    /// OK on the countdown before a prayer: the closed island goes back to
-    /// what it would show (the song and its sung line) until the prayer's
-    /// time. Its moment still comes then: `prayer_tick` doesn't look at the
-    /// countdown.
-    fn prayer_countdown_ok(&mut self) {
-        self.refresh_time();
-        if let (Some(m), Some(site)) = (self.st.prayer_countdown_ok(), self.st.prayer_site()) {
-            pinfo!("prayer: countdown put away until {} at {}", m.prayer.name(), site.hhmm(m.at));
-        }
-    }
-
-    // ------------------------------------------------------------ IELTS
-
-    /// The IELTS page's coach, each frame: told when the page comes and goes
-    /// (a tab switch, the island closing, the PC locked or the display off,
-    /// a full-screen app), ticked for its clock, fed the microphone's level.
-    /// The worker goes once the page is closed and nothing is in flight.
-    fn ielts_tick(&mut self) {
-        if !self.ielts_live() {
-            return;
-        }
-        let now = self.st.now;
-        let signed_in = matches!(self.st.oyenza.link, OyenzaLink::Connected { .. });
-        let shown = self.expanded && self.st.page == PageKind::Ielts && self.st.ielts_on() && signed_in && !self.locked && !self.display_off && !self.fullscreen_hidden;
-        if shown != self.ielts_shown {
-            self.ielts_shown = shown;
-            let fx = self.st.ielts.show(shown, now);
-            self.ielts_do(fx);
-        }
-        if shown {
-            let fx = self.st.ielts.tick(now);
-            self.ielts_do(fx);
-        }
-        if self.ielts.recording() {
-            self.st.ielts.meter = self.ielts.level();
-        }
-        self.ielts.retry_deletes();
-        if !shown {
-            self.ielts.rest();
-        }
-        let held = self.st.ielts_holds_island();
-        if self.ielts_held && !held {
-            self.maybe_schedule_collapse();
-        }
-        self.ielts_held = held;
-    }
-
-    /// The self-test pictures the IELTS page from made-up states: the coach
-    /// runs only in the app, and in the self-test's own one-turn run.
-    fn ielts_live(&self) -> bool {
-        !self.in_selftest || self.ielts_turn
-    }
-
-    /// A press on the IELTS page.
-    fn ielts_cmd(&mut self, c: crate::commands::IeltsCmd) {
-        use crate::commands::IeltsCmd;
-        let now = self.st.now;
-        let fx = match c {
-            IeltsCmd::Start => self.st.ielts.start(self.st.settings.ielts_spice),
-            IeltsCmd::Mic => self.st.ielts.tap(now),
-            IeltsCmd::Skip => self.st.ielts.skip(),
-            IeltsCmd::Quit => self.st.ielts.quit(now),
-            IeltsCmd::Retry => self.st.ielts.retry(now),
-        };
-        if c == IeltsCmd::Start && self.st.ielts.phase == poni_core::ielts::Phase::Starting {
-            // A new session: whatever an earlier one left behind goes first.
-            self.ielts.voice.stop();
-            services::ielts::clear_files();
-        }
-        self.ielts_do(fx);
-    }
-
-    /// Carry out what the coach asked for, in order; what an effect brings
-    /// back from the coach (a clip that won't play, a recording that
-    /// stopped) runs before the rest.
-    fn ielts_do(&mut self, fx: Vec<poni_core::ielts::Effect>) {
-        use poni_core::ielts::Effect;
-        if !self.ielts_live() {
-            // The self-test's made-up states ask for nothing.
-            return;
-        }
-        let mut todo: std::collections::VecDeque<Effect> = fx.into();
-        while let Some(e) = todo.pop_front() {
-            let now = self.st.now;
-            let more = match e {
-                Effect::Call(c) => {
-                    self.ielts.call(c, &self.sink);
-                    Vec::new()
-                }
-                Effect::Play(path) => match self.ielts.voice.play(&path, &self.sink) {
-                    Ok(()) => Vec::new(),
-                    Err(err) => {
-                        pwarn!("ielts: a clip didn't play ({err})");
-                        self.st.ielts.voice_failed(now)
-                    }
-                },
-                Effect::StopVoice => {
-                    self.ielts.voice.stop();
-                    Vec::new()
-                }
-                Effect::Record => match self.ielts.record(&self.sink) {
-                    Ok(()) => Vec::new(),
-                    Err(issue) => self.st.ielts.mic_failed(issue),
-                },
-                Effect::StopRecord => match self.ielts.stop_record() {
-                    Ok((wav, secs)) => self.st.ielts.recorded(wav, secs, now),
-                    Err(issue) => self.st.ielts.mic_failed(issue),
-                },
-                Effect::DropRecord => {
-                    self.ielts.drop_record();
-                    Vec::new()
-                }
-                Effect::Delete(path) => {
-                    self.ielts.delete(path);
-                    Vec::new()
-                }
-                Effect::PauseMusic => {
-                    // Once a session, like the adzan: music played back by hand stays playing.
-                    if !self.ielts_music && self.st.media.as_ref().is_some_and(|m| m.is_playing()) {
-                        self.st.media_cmd(MediaCmd::PlayPause);
-                        self.ielts_music = true;
-                    }
-                    Vec::new()
-                }
-                Effect::ResumeMusic => {
-                    if std::mem::take(&mut self.ielts_music) && self.st.media.as_ref().is_some_and(|m| !m.is_playing()) {
-                        self.st.media_cmd(MediaCmd::PlayPause);
-                    }
-                    Vec::new()
-                }
-            };
-            for m in more.into_iter().rev() {
-                todo.push_front(m);
-            }
-        }
-    }
-
-    /// The add-on switched off, or signed out: the session ends (the server
-    /// is told), nothing of it keeps running, and its files go.
-    fn ielts_off(&mut self) {
-        use poni_core::ielts::{Call, Effect};
-        let now = self.st.now;
-        // Everything Udahan does but read the ladder again.
-        let fx = self.st.ielts.quit(now).into_iter().filter(|e| *e != Effect::Call(Call::Me)).collect();
-        self.ielts_do(fx);
-        self.ielts.close();
-        self.st.ielts = Default::default();
-        self.ielts_shown = false;
-    }
-
-    // ------------------------------------------------------------ Meeting notes
-
-    /// Each frame while a meeting is recorded: how loud each source is, for
-    /// Oyen's head and the page's bars.
-    fn notes_tick(&mut self) {
-        if let Some(r) = &self.notes_rec {
-            (self.st.notes.mic, self.st.notes.pc) = r.levels();
-        }
-        if let Some((state, words)) = self.notes_live.as_mut().and_then(|l| l.changed()) {
-            (self.st.notes.live, self.st.notes.words) = (Some(state), words);
-        }
-    }
-
-    /// A press on the Notes page.
-    fn notes_cmd(&mut self, c: crate::commands::NotesCmd) {
-        use crate::commands::NotesCmd;
-        let now = self.st.now;
-        match c {
-            NotesCmd::Start => self.notes_start(),
-            NotesCmd::Stop => self.notes_stop(),
-            NotesCmd::Retry => self.notes_send(None),
-            NotesCmd::Discard => {
-                self.notes_take = None;
-                self.st.ui.notes_kept = false;
-                services::notes::clear_audio(None);
-                self.st.notes.reset();
-                pinfo!("notes: the kept recording was thrown away");
-            }
-            NotesCmd::Done => self.st.notes.reset(),
-            NotesCmd::Live(on) => {
-                self.st.settings.notes_live = on;
-                self.save_settings();
-            }
-            NotesCmd::Open => {
-                if let Some(last) = &self.st.notes.last {
-                    crate::shell::open(&last.file);
-                }
-            }
-            NotesCmd::Folder => {
-                let dir = crate::paths::notes_dir();
-                let _ = std::fs::create_dir_all(&dir);
-                crate::shell::open(&dir.to_string_lossy());
-            }
-            NotesCmd::Copy => {
-                if let Some(last) = &self.st.notes.last {
-                    let md = poni_core::notes::markdown(&last.notes, &last.started, false);
-                    services::clipboard::set_text(self.hwnd, &md);
-                    self.st.ui.notes_note = Some(("Copied".into(), now + 2.0));
-                }
-            }
-        }
-    }
-
-    /// Take notes: the microphone and the PC's sound start recording.
-    fn notes_start(&mut self) {
-        // Studio Pro only: the page shows its Pro card instead of the button.
-        if self.notes_rec.is_some() || self.st.notes.live() || self.notes_take.is_some() || self.st.studio_pro() == Some(false) {
-            return;
-        }
-        // Whatever an earlier meeting left (the app closed on it) goes first.
-        services::notes::clear_audio(None);
-        let now = self.st.now;
-        let started = self.st.local;
-        match services::notes::Recording::start(&crate::paths::notes_audio_dir(), &started, &self.sink) {
-            Ok((rec, mic, pc)) => {
-                pinfo!("notes: listening (microphone {}, the PC's sound {})", if mic { "on" } else { "off" }, if pc { "on" } else { "off" });
-                self.notes_started = started;
-                self.st.notes.started(now, mic, pc);
-                // Live words, when the person turned them on: the server says whether they're offered.
-                if self.st.settings.notes_live {
-                    self.notes_live = services::notes_live::LiveWords::start(services::notes_live::Setup::new(self.notes_api.clone(), poni_core::notes::Lang::Auto));
-                    if let Some(l) = &self.notes_live {
-                        rec.feed(l.feed());
-                        self.st.notes.live = Some(Default::default());
-                    }
-                }
-                self.notes_rec = Some(rec);
-            }
-            Err(issue) => {
-                pwarn!("notes: no recording ({issue:?})");
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(poni_core::notes::Problem::Capture(issue));
-            }
-        }
-    }
-
-    /// Stop: the meeting is over, its notes get written.
-    fn notes_stop(&mut self) {
-        use poni_core::notes::{CaptureIssue, Problem};
-        let Some(rec) = self.notes_rec.take() else { return };
-        // Thrown away below unless the meeting is handed over.
-        let live = self.notes_live.take();
-        match rec.stop() {
-            Ok(take) if take.secs >= 1.0 && !take.parts.is_empty() => {
-                self.notes_take = Some(take);
-                self.st.ui.notes_kept = true;
-                self.notes_send(live);
-            }
-            Ok(take) => {
-                let _ = std::fs::remove_dir_all(&take.dir);
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(Problem::NothingHeard);
-            }
-            Err(issue) => {
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(Problem::Capture(if issue == CaptureIssue::MicDenied { issue } else { CaptureIssue::Failed }));
-            }
-        }
-    }
-
-    /// Hand the kept meeting over (again, for Try again: as audio), with its
-    /// live words when it had them.
-    fn notes_send(&mut self, live: Option<services::notes_live::LiveWords>) {
-        let Some(take) = self.notes_take.clone() else { return };
-        self.st.notes.stopped(take.parts.len() as u32, take.secs);
-        // Heard live: nothing to send but the words, so Oyen is writing already
-        // (if the words turn out not to be whole, the parts going up show instead).
-        if live.is_some() {
-            self.st.notes.reply(poni_core::notes::Reply::Writing, self.st.now);
-        }
-        let job = services::notes::Job { take, started: self.notes_started, lang: poni_core::notes::Lang::Auto, api: self.notes_api.clone(), out: crate::paths::notes_dir(), live };
-        services::notes::send(job, &self.sink);
-    }
-
-    /// The meeting on its way: how far, the notes saved, or what went wrong.
-    /// With the island closed, the end of it shows as a notice.
-    fn notes_reply(&mut self, r: poni_core::notes::Reply) {
-        use poni_core::notes::Reply;
-        if !self.st.notes_on() {
-            return;
-        }
-        let now = self.st.now;
-        let end = match &r {
-            Reply::Saved(s) => Some(("Your notes are ready".to_string(), s.notes.title.clone(), true)),
-            Reply::Failed(p) => Some((p.title().to_string(), "Open Notes to try again".to_string(), false)),
-            _ => None,
-        };
-        let saved = matches!(r, Reply::Saved(_));
-        self.st.notes.reply(r, now);
-        if saved {
-            self.notes_take = None;
-            self.st.ui.notes_kept = false;
-            self.st.ui.notes_saved_at = now;
-        }
-        if let Some((title, subtitle, good)) = end {
-            if !(self.expanded && self.st.page == PageKind::Notes) {
-                let color = if good { crate::oyen::ORANGE } else { palette::TEXT_DIM };
-                self.st.notify(Icon::Notes, color, title, subtitle, 8.0, Some(crate::state::NoticeAction::OpenPage(PageKind::Notes)));
-            }
-        }
-    }
-
-    /// A meeting the app closed on before its notes were saved: its
-    /// recording waits on the page for Write it up or Throw away.
-    fn notes_restore(&mut self) {
-        if let Some((take, started)) = services::notes::kept() {
-            pinfo!("notes: a meeting of {:.0} s from before wasn't written up; it's kept", take.secs);
-            self.notes_started = started;
-            self.st.notes.secs = take.secs;
-            self.notes_take = Some(take);
-            self.st.ui.notes_kept = true;
-            self.st.notes.failed(poni_core::notes::Problem::Unfinished);
-        }
-    }
-
-    /// The add-on switched off: a recording stops, its audio goes, and the
-    /// page forgets the meeting.
-    fn notes_off(&mut self) {
-        drop(self.notes_live.take());
-        drop(self.notes_rec.take());
-        self.notes_take = None;
-        services::notes::clear_audio(None);
-        self.st.notes = Default::default();
-        self.st.ui.notes_kept = false;
-    }
-
-    fn adzan_ended(&mut self) {
-        self.adzan.stop();
-        self.st.prayer.adzan = false;
-        // The notice leaves soon after the adzan.
-        let soon = self.st.now + 4.0;
-        if let Some(n) = self.st.notice.as_mut().filter(|n| n.inline == Some(InlineAction::StopAdzan)) {
-            n.until = n.until.min(soon);
-        }
-    }
-
     fn set_page(&mut self, p: PageKind) {
+        if !PageKind::ALL.contains(&p) { return; }
         if p != self.st.page {
             self.st.page = p;
-            self.st.ui.addon_about = None;
             // Settings is never where the island opens next time.
             if p != PageKind::Settings {
                 self.st.update.sheet = false;
                 self.st.update.said = None;
-                self.st.store.last_page = p.key().to_string();
+                if p != PageKind::Clipboard { self.st.store.last_page = p.key().to_string(); }
                 unsafe {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 }
             } else {
                 crate::autostart::report(self.sink.clone(), None);
             }
-            self.set_stats(p == PageKind::Today && self.expanded);
+            self.set_stats(matches!(p, PageKind::Today | PageKind::Oyenza) && self.expanded);
             self.set_sysmon(p == PageKind::System && self.expanded);
             if self.text_focus {
                 self.blur_text();
             }
-            if p == PageKind::Oyenza {
+            if p == PageKind::Search && !self.in_selftest {
+                services::search::start(self.sink.clone());
+                self.st.ui.search_focus = true;
+                self.focus_text();
+            } else if p == PageKind::Oyenza {
                 self.oyenza(OyenzaCmd::Refresh);
-            } else if p == PageKind::Health {
-                self.oyenza(OyenzaCmd::RefreshHealth);
             } else if p == PageKind::Notifications {
                 self.notify_cmd(NotifyCmd::Check);
-            } else if matches!(p, PageKind::Notes | PageKind::Ielts | PageKind::Addons | PageKind::Ai) {
-                self.oyenza(OyenzaCmd::CheckPro);
             }
         }
     }
@@ -5301,29 +4534,8 @@ impl App {
                 }
                 Command::FocusText => self.focus_text(),
                 Command::BlurText => self.blur_text(),
-                Command::RecordScreen => services::recorder::record_screen(self.hwnd),
-                Command::Record => {
-                    let rec = self.st.settings.record;
-                    services::recorder::record(self.hwnd, rec.target, rec.inputs());
-                    self.st.rec.opening_until = self.st.now + REC_OPENING_S;
-                    self.st.rec.error = None;
-                    // A window or an area is picked on the recorder's overlay:
-                    // the open island would sit over it.
-                    if rec.target != poni_core::recorder::Target::Screen {
-                        self.collapse();
-                    }
-                }
-                Command::RecordPause => services::recorder::pause(),
-                Command::RecordResume => services::recorder::resume(),
-                Command::RecordStop => services::recorder::stop(),
-                Command::ScriptPaste => {
-                    // Read here, not through the text field path: that one drops line breaks.
-                    let text = services::clipboard::read_text(self.hwnd).map(|t| poni_core::script::clean(&t)).filter(|t| !t.is_empty());
-                    match text {
-                        Some(text) => pages::script::set_text(&mut self.st, text),
-                        None => pages::script::note(&mut self.st, "Copy your script first"),
-                    }
-                }
+                Command::RecordScreen | Command::Record | Command::RecordPause | Command::RecordResume
+                | Command::RecordStop | Command::ScriptPaste => {}
                 Command::SaveSettings => {
                     let before = self.saved_settings.clone();
                     self.settings_changed(&before);
@@ -5359,6 +4571,21 @@ impl App {
                         self.maybe_schedule_collapse();
                     }
                 }
+                Command::PasteHistory(item) => {
+                    use windows::ApplicationModel::DataTransfer::{Clipboard, SetHistoryItemAsContentStatus};
+                    if !self.locked && self.expanded && self.st.page == PageKind::Clipboard {
+                        if Clipboard::SetHistoryItemAsContent(&item).ok() == Some(SetHistoryItemAsContentStatus::Success) {
+                            let target = self.prev_foreground;
+                            self.collapse();
+                            if !target.is_invalid() && target != self.hwnd && unsafe { GetForegroundWindow() } == target {
+                                crate::dock_keys::paste();
+                            }
+                        } else {
+                            self.st.ui.clips.close();
+                        }
+                        self.request_frame();
+                    }
+                }
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
@@ -5367,13 +4594,8 @@ impl App {
                     self.st.await_pro();
                     self.oyenza(OyenzaCmd::AccountOpened);
                 }
-                Command::Update => self.update_now(),
-                Command::CheckForUpdates => self.check_for_updates(),
-                Command::InstallOnNextStart => {
-                    if let Some(u) = self.updater.as_mut() {
-                        u.install_on_next_start(&mut self.st);
-                    }
-                }
+                Command::Update | Command::CheckForUpdates => shell::open(&crate::version::notes_url()),
+                Command::InstallOnNextStart => {}
                 Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
@@ -5382,16 +4604,7 @@ impl App {
                 Command::Phone(c) => self.phone_cmd(c),
                 Command::Pair(c) => self.pair_cmd(c),
                 Command::Oyenza(c) => self.oyenza(c),
-                Command::Usage(c) => self.usage_cmd(c),
-                Command::Ielts(c) => self.ielts_cmd(c),
-                Command::Notes(c) => self.notes_cmd(c),
-                // The self-test's pictures use the files it seeds (none from the website).
-                Command::GetCities(file) => {
-                    if self.selftest.is_none() {
-                        services::cities::fetch(file, self.sink.clone());
-                    }
-                }
-                Command::Download(c) => self.download_cmd(c),
+                Command::Usage(_) | Command::Ielts(_) | Command::Notes(_) | Command::GetCities(_) | Command::Download(_) => {}
                 Command::Notify(c) => self.notify_cmd(c),
             }
         }
@@ -5413,6 +4626,7 @@ impl App {
     /// Off: stop listening (dropping the listener stops it).
     fn stop_notify(&mut self) {
         self.notify = None;
+        self.st.recent_notifications.clear();
         self.dock_badges.clear();
         self.dock_badges_waiting = false;
         self.dock_badges_touched.clear();
@@ -5446,6 +4660,7 @@ impl App {
                     self.dock_badges_waiting = true;
                     self.dock_badges_touched.clear();
                 } else if a != NotifyAccess::Allowed && a != NotifyAccess::Asking {
+                    self.st.recent_notifications.clear();
                     self.dock_badges.clear();
                     self.dock_badges_waiting = false;
                     self.dock_badges_touched.clear();
@@ -5469,7 +4684,10 @@ impl App {
             NotifyEvent::Badge { id, app } => {
                 if self.dock_badges_waiting { self.dock_badges_touched.insert(id); }
                 if let Some(app) = app { self.dock_badges.insert(id, app); }
-                else { self.dock_badges.remove(&id); }
+                else {
+                    self.dock_badges.remove(&id);
+                    self.st.recent_notifications.retain(|entry| entry.0 != id);
+                }
                 self.update_dock_badges();
             }
             NotifyEvent::Apps(apps) => {
@@ -5481,7 +4699,21 @@ impl App {
                     self.st.cmd(Command::SaveSettings);
                 }
             }
-            NotifyEvent::Seen(seen) => {
+            NotifyEvent::Recent(entries) => {
+                if !self.dock_badges_waiting { return; }
+                for entry in entries {
+                    if !self.dock_badges_touched.contains(&entry.0) && self.st.recent_notifications.len() < 5 {
+                        self.st.recent_notifications.push(entry);
+                    }
+                }
+            }
+            NotifyEvent::Seen(id, seen, image) => {
+                if self.st.notify_access != NotifyAccess::Allowed { return; }
+                self.st.recent_notifications.retain(|entry| entry.0 != id);
+                let image = image.or_else(|| crate::services::search::shortcut(&seen.app)
+                    .and_then(|target| crate::dock_host::app_icon(&target)));
+                self.st.recent_notifications.insert(0, (id, seen.clone(), image));
+                self.st.recent_notifications.truncate(5);
                 let (shows, changed) = self.st.settings.notifications.remember(&seen.app_id, &seen.app);
                 if changed {
                     self.st.cmd(Command::SaveSettings);
@@ -5866,72 +5098,6 @@ impl App {
         }
     }
 
-    /// Self-test, the IELTS turn: calls go to `base` with `key`, the
-    /// recording is `stand_in`, and the IELTS page is open, signed in.
-    pub fn selftest_ielts_begin(&mut self, base: String, key: String, stand_in: PathBuf) {
-        // A kit of its own: no worker from before, and calls go to the run's server.
-        self.ielts = Default::default();
-        self.ielts_turn = true;
-        self.ielts.api = Some((base, key));
-        self.ielts.stand_in = Some(stand_in);
-        self.st.ielts = Default::default();
-        self.st.oyenza = Default::default();
-        self.st.oyenza.link = OyenzaLink::Connected { account: "s\u{2022}\u{2022}\u{2022}@example.com".into() };
-        self.st.settings.set_addon(poni_core::addons::IELTS.id, true);
-        self.st.addons.insert(poni_core::addons::IELTS.id, AddonStatus::Ready);
-        self.st.notice = None;
-        self.st.hud = None;
-        self.st.page = PageKind::Ielts;
-        self.ielts_shown = false;
-        self.selftest_set_expanded(true);
-    }
-
-    /// Self-test, the IELTS turn: a press on the page.
-    pub fn selftest_ielts(&mut self, c: crate::commands::IeltsCmd) {
-        self.st.now = clock::mono();
-        self.ielts_cmd(c);
-        self.request_frame();
-    }
-
-    /// Self-test, the IELTS turn: the files its session left (none, once
-    /// every clip and answer was used and deleted).
-    pub fn selftest_ielts_files(&mut self) -> usize {
-        self.ielts.retry_deletes();
-        std::fs::read_dir(paths::ielts_dir()).map(|d| d.count()).unwrap_or(0)
-    }
-
-    /// Self-test, the IELTS turn is over: nothing of it stays.
-    /// The self-test's notes turn: a made-up meeting (`take`) handed over to
-    /// the run's own server with its own key.
-    pub fn selftest_notes_begin(&mut self, base: String, key: String, take: services::notes::Take) {
-        self.notes_api = Some((base, key));
-        self.st.settings.set_addon(poni_core::addons::MEETING_NOTES.id, true);
-        self.st.addons.insert(poni_core::addons::MEETING_NOTES.id, AddonStatus::Ready);
-        self.st.notes = Default::default();
-        self.notes_started = poni_core::datetime::LocalDateTime { year: 2026, month: 10, day: 29, hour: 14, minute: 5, second: 0 };
-        self.notes_take = Some(take);
-        self.st.ui.notes_kept = true;
-        self.notes_send(None);
-    }
-
-    pub fn selftest_notes_end(&mut self) {
-        self.notes_off();
-        self.notes_api = None;
-        self.st.settings.set_addon(poni_core::addons::MEETING_NOTES.id, false);
-        self.st.addons.insert(poni_core::addons::MEETING_NOTES.id, AddonStatus::Off);
-    }
-
-    pub fn selftest_ielts_end(&mut self) {
-        self.ielts_off();
-        self.ielts_turn = false;
-        self.ielts = Default::default();
-        self.st.settings.set_addon(poni_core::addons::IELTS.id, false);
-        self.st.addons.insert(poni_core::addons::IELTS.id, AddonStatus::Off);
-        self.st.oyenza = Default::default();
-        self.st.page = PageKind::ALL[0];
-    }
-
-    /// At rest: outline settled, mode current, no page switch or outgoing fade.
     /// The Settings window is open.
     pub fn settings_window_open(&self) -> bool {
         self.settings_win.is_some()
@@ -6173,8 +5339,10 @@ fn theme_accent(theme: Theme) -> Color {
         oyen::ORANGE
     } else if theme == Theme::Diorama {
         poni_core::look::DIORAMA_ACCENT
+    } else if theme == Theme::Noel {
+        poni_core::look::NOEL_ACCENT
     } else if theme == Theme::Sakura {
-        Color::hex(0xF4A7BC)
+        poni_core::look::SAKURA_ACCENT
     } else if theme == Theme::Minimal {
         Color::hex(0xD4D4DA)
     } else if theme == Theme::Glass {
@@ -6280,8 +5448,6 @@ fn files_label(n: usize) -> String {
 }
 
 // The Downloads page's commands and yt-dlp's reports.
-#[path = "app_downloads.rs"]
-mod downloads;
 
 #[cfg(test)]
 mod tests {
@@ -6305,6 +5471,38 @@ mod tests {
     /// The pixel centre `over_shadow` tests for the pixel at (x, y) px.
     fn px_centre(x: i32, y: i32, s: f32) -> Point {
         pt((x as f32 + 0.5) / s, (y as f32 + 0.5) / s)
+    }
+
+    #[test]
+    fn game_mouse_blocks_both_buttons_only_on_the_readout() {
+        assert_eq!(game_mouse_reply(GAME_READOUT, WM_NCHITTEST), Some(LRESULT(HTTRANSPARENT as isize)));
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU] {
+            assert_eq!(game_mouse_reply(GAME_READOUT, msg), Some(LRESULT(0)));
+            for mode in [Mode::Idle, Mode::Expanded(PageKind::System), Mode::Activity(activities::Activity::Recording)] {
+                assert_eq!(game_mouse_reply(mode, msg), None);
+            }
+        }
+        assert_eq!(game_mouse_reply(GAME_READOUT, WM_APP_FRAME), None);
+    }
+
+    #[test]
+    #[ignore = "requires a Windows desktop, creates a hidden layered window"]
+    fn game_mouse_releases_capture_and_restores_the_window_style() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""),
+                WS_POPUP, 0, 0, 1, 1, None, None, None, None,
+            ).unwrap();
+            let initial = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetCapture(hwnd);
+            assert_eq!(GetCapture(), hwnd);
+            set_game_click_through(hwnd, true);
+            assert_ne!(GetCapture(), hwnd);
+            assert_eq!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE), initial | WS_EX_TRANSPARENT.0 as isize);
+            set_game_click_through(hwnd, false);
+            assert_eq!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE), initial);
+            DestroyWindow(hwnd).unwrap();
+        }
     }
 
     #[test]
@@ -6564,25 +5762,5 @@ fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, radius: f32, float
                 }
             }
         }
-    }
-}
-
-/// Sakura: a few small petals drifting down inside the closed island, slow
-/// and faint, fading in and out so none ever appears or vanishes suddenly.
-/// Only the compact island gets them; open pages stay clean.
-fn draw_petals(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, now: f64) {
-    // (start, fall speed, sway phase, size)
-    const PETALS: [(f64, f64, f64, f32); 5] = [(0.05, 0.085, 0.0, 3.0), (0.31, 0.070, 1.7, 2.4), (0.52, 0.095, 3.1, 3.2), (0.74, 0.075, 4.4, 2.6), (0.93, 0.090, 5.6, 2.8)];
-    let pink = Color::hex(0xF4A7BC);
-    let pale = Color::hex(0xFFD6E2);
-    for (i, (start, speed, phase, size)) in PETALS.into_iter().enumerate() {
-        let fall = (now * speed + start * 3.0 + i as f64 * 0.37).rem_euclid(1.0);
-        let sway = (now * 0.7 + phase).sin() * 0.025;
-        let x = body.x + 14.0 + ((start + sway).rem_euclid(1.0) as f32) * (body.w - 28.0);
-        let y = body.y + 3.0 + fall as f32 * (body.h - 9.0);
-        let fade = (std::f64::consts::PI * fall).sin() as f32;
-        let mut c = if i % 2 == 0 { pink } else { pale };
-        c.a = 0.30 * fade;
-        canvas.fill_rrect(Rect::new(x - size, y - size * 0.6, size * 2.0, size * 1.2), size * 0.6, c);
     }
 }

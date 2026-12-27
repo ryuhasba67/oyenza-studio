@@ -1,6 +1,4 @@
-//! Search (fork): the apps in the Start menu and the Settings pages, found
-//! from a small index built when search first opens, opened or uninstalled from the
-//! island's Search page (Alt+Space).
+//! Share an app index between Start and the island. Only the island also looks up settings and files.
 
 use std::path::Path;
 use std::sync::{RwLock, Mutex, OnceLock};
@@ -11,6 +9,7 @@ pub enum Kind {
     App,
     Setting,
     File,
+    ThisPc,
 }
 
 #[derive(Clone, Debug)]
@@ -28,7 +27,40 @@ static SINK: OnceLock<EventSink> = OnceLock::new();
 struct FileSearch { requested: String, completed: String, results: Vec<Entry>, working: bool }
 static FILES: Mutex<FileSearch> = Mutex::new(FileSearch { requested: String::new(), completed: String::new(), results: Vec::new(), working: false });
 
-const SETTINGS: [(&str, &str); 22] = [
+const SETTINGS: &[(&str, &str)] = &[
+    ("Settings", "ms-settings:"),
+    ("Accounts · Your info", "ms-settings:yourinfo"),
+    ("Sign-in options", "ms-settings:signinoptions"),
+    ("Email & accounts", "ms-settings:emailandaccounts"),
+    ("Clipboard history", "ms-settings:clipboard"),
+    ("Windows Security", "ms-settings:windowsdefender"),
+    ("Windows Search", "ms-settings:search"),
+    ("Printers & scanners", "ms-settings:printers"),
+    ("Camera privacy", "ms-settings:privacy-webcam"),
+    ("Microphone privacy", "ms-settings:privacy-microphone"),
+    ("Location", "ms-settings:privacy-location"),
+    ("Background wallpaper", "ms-settings:personalization-background"),
+    ("Themes", "ms-settings:themes"),
+    ("Colors", "ms-settings:colors"),
+    ("Lock screen", "ms-settings:lockscreen"),
+    ("Start menu", "ms-settings:personalization-start"),
+    ("Multitasking", "ms-settings:multitasking"),
+    ("Remote Desktop", "ms-settings:remotedesktop"),
+    ("Recovery", "ms-settings:recovery"),
+    ("Activation", "ms-settings:activation"),
+    ("Windows Update history", "ms-settings:windowsupdate-history"),
+    ("VPN", "ms-settings:network-vpn"),
+    ("Proxy", "ms-settings:network-proxy"),
+    ("Ethernet", "ms-settings:network-ethernet"),
+    ("Mobile hotspot", "ms-settings:network-mobilehotspot"),
+    ("Game Mode", "ms-settings:gaming-gamemode"),
+    ("Fonts", "ms-settings:fonts"),
+    ("Touchpad", "ms-settings:devices-touchpad"),
+    ("Accessibility", "ms-settings:easeofaccess"),
+    ("Magnifier", "ms-settings:easeofaccess-magnifier"),
+    ("Narrator", "ms-settings:easeofaccess-narrator"),
+    ("Graphics", "ms-settings:display-advancedgraphics"),
+    ("Advanced display", "ms-settings:display-advanced"),
     ("Display", "ms-settings:display"),
     ("Sound", "ms-settings:sound"),
     ("Bluetooth & devices", "ms-settings:bluetooth"),
@@ -57,23 +89,29 @@ const SETTINGS: [(&str, &str); 22] = [
 pub fn start(sink: EventSink) {
     if SINK.set(sink).is_err() { return; }
     let _ = std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
-        let mut found: Vec<Entry> = Vec::new();
-        for var in ["ProgramData", "APPDATA"] {
-            if let Some(base) = std::env::var_os(var) {
-                let dir = Path::new(&base).join("Microsoft").join("Windows").join("Start Menu").join("Programs");
-                scan(&dir, 0, &mut found);
-            }
-        }
+        let _com = crate::services::http::MtaGuard::new();
+        let mut found = shortcuts();
+        found.extend(crate::dock_pins::installed_apps());
         found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         found.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
-        for (name, target) in SETTINGS {
+        for &(name, target) in SETTINGS {
             found.push(Entry { name: name.to_owned(), kind: Kind::Setting, target: target.to_owned() });
         }
         if let Ok(mut index) = INDEX.write() {
             *index = found;
         }
-        if let Some(sink) = SINK.get() { sink.send(AppEvent::SearchReady); }
+        if let Some(sink) = SINK.get() { sink.send(AppEvent::AppsReady); }
     });
+}
+
+pub(crate) fn shortcuts() -> Vec<Entry> {
+    let mut found = Vec::new();
+    for var in ["ProgramData", "APPDATA"] {
+        if let Some(base) = std::env::var_os(var) {
+            scan(&Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs"), 0, &mut found);
+        }
+    }
+    found
 }
 
 fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
@@ -95,8 +133,35 @@ fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
     }
 }
 
+/// Use only an already indexed shortcut when Windows supplies no notification logo.
+pub fn shortcut(name: &str) -> Option<String> {
+    INDEX.read().ok()?.iter()
+        .find(|e| e.kind == Kind::App && e.name.eq_ignore_ascii_case(name))
+        .map(|e| e.target.clone())
+}
+
+#[cfg(test)]
+pub(crate) fn seed_test_apps() {
+    let mut index = INDEX.write().unwrap();
+    *index = ["Calculator", "Calendar", "Camera", "Mail", "Notes", "Paint", "Photos"].map(|name| Entry {
+        name: name.into(), target: format!("{name}.lnk"), kind: Kind::App,
+    }).to_vec();
+    index.push(Entry { name: "Clipboard history".into(), target: "ms-settings:clipboard".into(), kind: Kind::Setting });
+    drop(index);
+    assert_eq!(apps("C").len(), 3);
+    assert_eq!(query("C", 10).len(), 5);
+}
+
+pub fn apps(text: &str) -> Vec<Entry> {
+    let q = text.trim().to_lowercase();
+    INDEX.read().map(|items| items.iter()
+        .filter(|e| e.kind == Kind::App && e.name.to_lowercase().contains(&q))
+        .cloned().collect()).unwrap_or_default()
+}
+
 /// The best matches, names that begin with the text first.
 pub fn query(text: &str, limit: usize) -> Vec<Entry> {
+    if limit == 0 { return Vec::new(); }
     let q = text.trim().to_lowercase();
     if q.is_empty() {
         return HISTORY.lock().map(|items| items.iter().take(limit).cloned().collect()).unwrap_or_default();
@@ -119,19 +184,23 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
             } else {
                 return None;
             };
-            Some((rank + if e.kind == Kind::Setting { 3 } else { 0 }, n.len(), e))
+            Some((rank, n.len(), e))
         })
         .collect();
     hits.sort_by_key(|(rank, len, _)| (*rank, *len));
+    let limit = limit.saturating_sub(1);
     let mut entries: Vec<_> = hits.into_iter().take(limit).map(|(_, _, e)| e.clone()).collect();
     if let Ok(files) = FILES.lock() {
         if files.completed == q {
+            // Leave room for files even when many app names match the same prefix.
+            entries.truncate(limit.saturating_sub(files.results.len().min(limit / 3)));
             for file in &files.results {
                 if entries.len() == limit { break; }
                 entries.push(file.clone());
             }
         }
     }
+    entries.push(Entry { name: "Search this PC in File Explorer".into(), target: raw.into(), kind: Kind::ThisPc });
     entries
 }
 
@@ -139,7 +208,7 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
 /// query worker exists; while it runs, later keystrokes replace its pending
 /// query. No recursive file scan or polling while the page is closed.
 pub fn files(text: &str) {
-    let text = text.trim().to_ascii_lowercase();
+    let text = text.trim().to_lowercase();
     if text.len() < 2 || Path::new(&text).is_absolute() { return; }
     let Ok(mut state) = FILES.lock() else { return };
     if state.requested == text { return; }
@@ -166,13 +235,22 @@ pub fn files(text: &str) {
     }
 }
 
+fn search_uri(query: &str) -> String {
+    let encoded: String = query.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("search-ms:query={encoded}")
+}
+
+#[test]
+fn explorer_scope_cannot_be_overridden_by_query() {
+    assert_eq!(search_uri("a &b"), "search-ms:query=a%20%26b");
+}
+
 fn indexed_files(query: &str) -> Vec<Entry> {
     use windows::core::HSTRING;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, IShellItem, IEnumShellItems, BHID_EnumItems, SIGDN_FILESYSPATH};
-    let encoded: String = query.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     unsafe {
-        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(format!("search-ms:query={encoded}")), None) else { return Vec::new() };
+        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(search_uri(query)), None) else { return Vec::new() };
         let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return Vec::new() };
         let mut out = Vec::new();
         for _ in 0..8 {
@@ -205,12 +283,19 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
 
 /// Open an app or a Settings page the way Explorer would.
 pub fn open(entry: &Entry) {
+    if entry.kind == Kind::ThisPc {
+        // An explicit search may traverse locations outside the Windows index.
+        let uri = format!("{}&crumb=location:shell%3AMyComputerFolder,include,recursive", search_uri(&entry.target));
+        let _ = std::process::Command::new("explorer.exe").arg(uri).spawn();
+        return;
+    }
     if let Ok(mut history) = HISTORY.lock() {
         history.retain(|item| item.target != entry.target);
         history.insert(0, entry.clone());
         history.truncate(10);
     }
     if entry.kind == Kind::Setting { let _ = std::process::Command::new("explorer.exe").arg(&entry.target).spawn(); }
+    else if let Some(id) = crate::dock_pins::app_id(&entry.target) { crate::shell::open_app(id); }
     else { crate::shell::open(&entry.target); }
 }
 

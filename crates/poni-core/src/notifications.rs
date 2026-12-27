@@ -4,7 +4,7 @@
 //! Windows tells the app about each new notification: the app that sent it
 //! (its AppUserModelID and name) and its lines of text. This module decides
 //! which apps the island shows (the person's picks on the Notifications
-//! page; WhatsApp, Telegram and Phone Link are on until they say otherwise)
+//! page; all senders start on)
 //! and what the notice says: who it's from, then the message, either of which
 //! can wait for a click on Show, as a sum does in a Money in notice. Nothing
 //! is kept: the words live in the notice for its few seconds.
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 /// The longest line a notice keeps, in characters: a long message is cut.
 pub const LINE_CHARS: usize = 160;
-/// Apps the page remembers; past this the oldest one switched off goes.
+/// Apps the page remembers; past this the oldest enabled sender may be forgotten.
 pub const MAX_APPS: usize = 24;
 /// How long a notice shows, in seconds (as long as a Money in notice).
 pub const NOTICE_S: f64 = 8.0;
@@ -68,7 +68,7 @@ impl Default for NotificationSettings {
 
 impl NotificationSettings {
     /// Whether the island shows `app_id`'s notifications. An app it hasn't
-    /// seen joins the list (on for the chat apps, off for the rest); one it
+    /// seen joins the list enabled; one it
     /// has keeps its switch and takes a new name. Returns (shows, list changed).
     pub fn remember(&mut self, app_id: &str, app: &str) -> (bool, bool) {
         let name = clean(app);
@@ -79,12 +79,13 @@ impl NotificationSettings {
             }
             return (a.on, renamed);
         }
-        let on = starts_on(app_id, app);
+        let on = true;
         let name = if name.is_empty() { app_id.to_string() } else { name };
         self.apps.push(AppChoice { id: app_id.to_string(), name, on });
         if self.apps.len() > MAX_APPS {
-            let i = self.apps.iter().position(|a| !a.on).unwrap_or(0);
-            self.apps.remove(i);
+            if let Some(i) = self.apps[..self.apps.len()-1].iter().position(|a| a.on) {
+                self.apps.remove(i);
+            }
         }
         (on, true)
     }
@@ -112,8 +113,8 @@ fn chat(app_id: &str, app: &str) -> Option<Color> {
     }
 }
 
-/// On the list from its first notification: WhatsApp, Telegram, Phone Link.
-pub fn starts_on(app_id: &str, app: &str) -> bool {
+/// Used when migrating choices saved before every sender started enabled.
+pub(crate) fn previously_enabled(app_id: &str, app: &str) -> bool {
     chat(app_id, app).is_some()
 }
 
@@ -222,14 +223,14 @@ mod tests {
     }
 
     #[test]
-    fn chat_apps_start_on_and_others_off() {
-        assert!(starts_on(WA, "WhatsApp"));
-        assert!(starts_on(TG, "Telegram Desktop"));
-        assert!(starts_on("TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm!Telegram.TelegramDesktop.Store", "Telegram"));
-        assert!(starts_on(PL, "Phone Link"));
-        assert!(starts_on("Some.Id", "WhatsApp Beta"), "found by its name too");
-        assert!(!starts_on(OUTLOOK, "Outlook"));
-        assert!(!starts_on("Windows.SystemToast.SecurityAndMaintenance", "Security and Maintenance"));
+    fn legacy_defaults_and_app_colors() {
+        assert!(previously_enabled(WA, "WhatsApp"));
+        assert!(previously_enabled(TG, "Telegram Desktop"));
+        assert!(previously_enabled("TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm!Telegram.TelegramDesktop.Store", "Telegram"));
+        assert!(previously_enabled(PL, "Phone Link"));
+        assert!(previously_enabled("Some.Id", "WhatsApp Beta"), "found by its name too");
+        assert!(!previously_enabled(OUTLOOK, "Outlook"));
+        assert!(!previously_enabled("Windows.SystemToast.SecurityAndMaintenance", "Security and Maintenance"));
         assert_eq!(color(WA, "WhatsApp"), Some(WHATSAPP));
         assert_eq!(color(TG, "Telegram"), Some(TELEGRAM));
         assert_eq!(color(PL, "Phone Link"), Some(PHONE_LINK));
@@ -240,28 +241,29 @@ mod tests {
     fn apps_are_remembered_once_with_their_switch() {
         let mut s = NotificationSettings::default();
         assert_eq!(s.remember(WA, "WhatsApp"), (true, true), "a chat app joins, on");
-        assert_eq!(s.remember(OUTLOOK, "Outlook"), (false, true), "another app joins, off");
+        assert_eq!(s.remember(OUTLOOK, "Outlook"), (true, true), "every new sender joins enabled");
         assert_eq!(s.remember(WA, "WhatsApp"), (true, false), "seen before: nothing changes");
         s.set(WA, false);
         assert_eq!(s.remember(WA, "WhatsApp"), (false, false), "switched off by hand stays off");
         assert_eq!(s.remember(WA, "WhatsApp Beta"), (false, true), "a new name is kept");
         assert_eq!(s.apps[0].name, "WhatsApp Beta");
-        assert_eq!(s.remember(OUTLOOK, ""), (false, false), "no name: the old one stays");
+        assert_eq!(s.remember(OUTLOOK, ""), (true, false), "no name: the old one stays");
         assert_eq!(s.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [WA, OUTLOOK], "in the order they came");
         s.remember("No.Name", " ");
         assert_eq!(s.apps[2].name, "No.Name", "an app without a name shows its id");
     }
 
     #[test]
-    fn a_long_list_forgets_the_oldest_app_switched_off() {
+    fn a_long_list_preserves_disabled_senders() {
         let mut s = NotificationSettings::default();
         s.remember(WA, "WhatsApp");
+        s.set(WA, false);
         for i in 0..MAX_APPS {
             s.remember(&format!("App.{i}"), &format!("App {i}"));
         }
         assert_eq!(s.apps.len(), MAX_APPS);
-        assert_eq!(s.apps[0].id, WA, "the chat app that's on stays");
-        assert!(s.apps.iter().all(|a| a.id != "App.0"), "the oldest one switched off went");
+        assert_eq!(s.apps[0].id, WA, "the muted sender stays");
+        assert!(s.apps.iter().all(|a| a.id != "App.0"), "the oldest enabled sender went");
     }
 
     #[test]

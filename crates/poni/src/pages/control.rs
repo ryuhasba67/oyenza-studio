@@ -4,44 +4,38 @@ use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::services::control::{send, Cmd};
 use crate::state::AppState;
-use crate::ui::{wid, wid_n, PillStyle, Ui};
+use crate::ui::{wid, wid_n, Ui};
 use poni_core::geom::{palette, Rect};
 use std::cell::Cell;
 
-const ROW_H: f32 = 34.0;
-const DEVICE_H: f32 = 30.0;
-const GAP: f32 = 10.0;
-const LABEL_H: f32 = 18.0;
-const MAX_DEVICES: usize = 5;
+const ROW_H: f32 = 40.0;
+const MAX_DEVICES: usize = 4;
 /// The device list is read again this often while the tab is open.
 const REFRESH_S: f64 = 4.0;
 
 thread_local! {
+    static OUTPUT_PAGE: Cell<usize> = const { Cell::new(0) };
+    static OFFSET: Cell<usize> = const { Cell::new(0) };
     static LAST_REFRESH: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
 }
 
-fn shown(st: &AppState) -> usize {
-    st.control.devices.len().min(MAX_DEVICES)
-}
+pub fn height(_st: &AppState) -> f32 { 244.0 }
 
-pub fn height(st: &AppState) -> f32 {
-    let devices = shown(st) as f32;
-    ROW_H + GAP + ROW_H + GAP + LABEL_H + devices.max(1.0) * DEVICE_H
-}
-
-pub fn next_wake(_st: &AppState) -> Option<f64> {
-    None
+pub fn next_wake(st: &AppState) -> Option<f64> {
+    (!st.power.saver).then(|| LAST_REFRESH.with(Cell::get) + REFRESH_S)
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    if ui.now - LAST_REFRESH.with(Cell::get) > REFRESH_S {
+    if !st.power.saver && ui.now - LAST_REFRESH.with(Cell::get) >= REFRESH_S {
         LAST_REFRESH.with(|l| l.set(ui.now));
         send(Cmd::Refresh);
     }
     let accent = st.accent;
 
     // ---- Volume: mute button, bar, percent.
-    let row = Rect::new(area.x, area.y, area.w, ROW_H);
+    let master = Rect::new(area.x, area.y, area.w, 50.0);
+    ui.c.fill_rrect(master, 14.0, accent.with_alpha(0.13));
+    let row = master.inset(7.0, 5.0);
     let mute = Rect::new(row.x, row.y, ROW_H, ROW_H);
     let level = st.volume.level.clamp(0.0, 1.0);
     let icon = if st.volume.muted || level <= 0.0 {
@@ -54,52 +48,99 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if ui.icon_button(wid("ctl.mute"), mute, icon, palette::TEXT, 18.0).clicked {
         send(Cmd::ToggleMute);
     }
-    let bar = Rect::new(mute.right() + 8.0, row.center().y - 3.0, row.w - ROW_H - 8.0 - 52.0, 6.0);
+    let bar = Rect::new(mute.right() + 8.0, row.center().y - 3.0, row.w - ROW_H - 8.0 - 92.0, 6.0);
     let shown_level = if st.volume.muted { 0.0 } else { level };
     let scrub = ui.progress_bar(wid("ctl.volume"), bar, shown_level, accent, true);
-    if let Some(p) = scrub.held {
+    if let Some(p) = scrub.held.filter(|p| (*p - level).abs() > 0.001) {
         send(Cmd::SetVolume(p));
     }
     let percent = format!("{:.0}%", scrub.held.unwrap_or(shown_level) * 100.0);
     ui.c.text(&percent, Rect::new(bar.right() + 8.0, row.y, 44.0, row.h), &TextStyle::footnote().weight(Weight::Semibold).tabular().right());
 
-    // ---- Radios.
-    let y = row.bottom() + GAP;
-    let half = (area.w - GAP) / 2.0;
-    let radios = [("Wi-Fi", st.control.wifi, Cmd::ToggleWifi, "ctl.wifi"), ("Bluetooth", st.control.bluetooth, Cmd::ToggleBluetooth, "ctl.bt")];
-    for (i, (label, on, cmd, id)) in radios.into_iter().enumerate() {
-        let r = Rect::new(area.x + i as f32 * (half + GAP), y, half, ROW_H);
-        let (text, style) = match on {
-            Some(true) => (format!("{label} · On"), PillStyle::Primary(accent)),
-            Some(false) => (format!("{label} · Off"), PillStyle::Utility),
-            None => (format!("{label} · n/a"), PillStyle::Utility),
-        };
-        let icon = (label == "Bluetooth").then_some(Icon::Bluetooth);
-        if ui.pill(wid(id), r, &text, icon, style).clicked && on.is_some() {
-            send(cmd);
-        }
+    let display = Rect::new(row.right() - 34.0, row.y, 34.0, row.h);
+    if ui.icon_button(wid("ctl.display"), display, Icon::Screen, palette::TEXT, 17.0).clicked {
+        let _ = std::process::Command::new("explorer.exe").arg("ms-settings:display").spawn();
     }
 
-    // ---- Output devices.
-    let y = y + ROW_H + GAP;
-    ui.c.text("Output", Rect::new(area.x + 2.0, y, area.w, LABEL_H), &TextStyle::footnote().color(palette::TEXT_DIM));
-    let mut y = y + LABEL_H;
-    if st.control.devices.is_empty() {
-        ui.c.text("Looking for sound devices…", Rect::new(area.x + 2.0, y, area.w, DEVICE_H), &TextStyle::footnote().color(palette::TEXT_FAINT));
-        return;
+    let width = (area.w - 10.0) * 0.45;
+    let left = Rect::new(area.x, master.bottom() + 8.0, width, 134.0);
+    let right = Rect::new(left.right() + 10.0, left.y, area.w - width - 10.0, left.h);
+    let devices = &st.control.devices;
+    let sessions = &st.control.sessions;
+    for (panel, title, icon, count, page) in [
+        (left, "Output", Icon::Headphones, devices.len(), &OUTPUT_PAGE),
+        (right, "App mixer", Icon::Sliders, sessions.len(), &OFFSET),
+    ] {
+        ui.c.fill_rrect(panel, 14.0, palette::SURFACE_HOVER);
+        ui.c.icon(icon, Rect::new(panel.x + 12.0, panel.y + 8.0, 16.0, 16.0), accent);
+        ui.c.text(title, Rect::new(panel.x + 36.0, panel.y, panel.w - 94.0, 32.0), &TextStyle::body().weight(Weight::Semibold));
+        let pages = count.div_ceil(MAX_DEVICES).max(1);
+        let current = page.with(Cell::get) % pages;
+        if pages > 1 {
+            let next = Rect::new(panel.right() - 57.0, panel.y + 3.0, 52.0, 26.0);
+            if ui.button(wid(title), next).clicked { page.with(|p| p.set((current + 1) % pages)); }
+            ui.c.text(&format!("{}/{} ›", current + 1, pages), next, &TextStyle::footnote().center().color(accent));
+        }
+        if count == 0 {
+            let empty = if title == "Output" { "No active output" } else { "Play audio to see apps here" };
+            ui.c.text(empty, Rect::new(panel.x + 8.0, panel.y + 36.0, panel.w - 16.0, 76.0), &TextStyle::footnote().center().color(palette::TEXT_DIM));
+        }
     }
-    for (i, d) in st.control.devices.iter().take(MAX_DEVICES).enumerate() {
-        let r = Rect::new(area.x, y, area.w, DEVICE_H);
-        let resp = ui.button(wid_n("ctl.dev", i as u64), r);
-        if resp.hovered || d.current {
-            ui.c.fill_rrect(r, 8.0, palette::SURFACE_HOVER);
+    let row_at = |panel: Rect, index: usize| Rect::new(panel.x + 6.0, panel.y + 30.0 + (index % MAX_DEVICES) as f32 * 25.0, panel.w - 12.0, 24.0);
+    let start = OUTPUT_PAGE.with(Cell::get) % devices.len().div_ceil(MAX_DEVICES).max(1) * MAX_DEVICES;
+    for (i, dev) in devices.iter().enumerate().skip(start).take(MAX_DEVICES) {
+        let r = row_at(left, i);
+        let response = ui.button(wid_n("ctl.dev", i as u64), r);
+        if dev.current || response.hovered { ui.c.fill_rrect(r, 8.0, accent.with_alpha(if dev.current { 0.18 } else { 0.09 })); }
+        if dev.current { ui.c.icon(Icon::Check, Rect::new(r.right() - 22.0, r.y + 5.0, 14.0, 14.0), accent); }
+        ui.c.text(&dev.name, Rect::new(r.x + 8.0, r.y, r.w - 32.0, r.h), &TextStyle::footnote().color(if dev.current { accent } else { palette::TEXT }));
+        if response.clicked && !dev.current { send(Cmd::SetDevice(dev.id.clone())); }
+    }
+    let start = OFFSET.with(Cell::get) % sessions.len().div_ceil(MAX_DEVICES).max(1) * MAX_DEVICES;
+    for (i, session) in sessions.iter().enumerate().skip(start).take(MAX_DEVICES) {
+        let r = row_at(right, i);
+        let icon = if session.muted { Icon::VolumeMute } else { Icon::Volume };
+        if ui.icon_button(wid_n("ctl.session.mute", i as u64), Rect::new(r.x, r.y, 24.0, r.h), icon, accent, 14.0).clicked {
+            send(Cmd::Mix(session.id.clone(), None));
         }
-        let ink = if d.current { accent } else { palette::TEXT };
-        ui.c.icon(if d.current { Icon::Headphones } else { Icon::Volume }, Rect::new(r.x + 10.0, r.center().y - 8.0, 16.0, 16.0), ink);
-        ui.c.text(&d.name, Rect::new(r.x + 34.0, r.y, r.w - 44.0, r.h), &TextStyle::footnote().weight(Weight::Semibold).color(ink));
-        if resp.clicked && !d.current {
-            send(Cmd::SetDevice(d.id.clone()));
+        ui.c.text(&session.name, Rect::new(r.x + 28.0, r.y, r.w * 0.45 - 34.0, r.h), &TextStyle::footnote());
+        let bar = Rect::new(r.x + r.w * 0.45, r.center().y - 2.5, r.w * 0.55 - 48.0, 5.0);
+        let drag = ui.progress_bar(wid_n("ctl.session", i as u64), bar, session.level, if session.muted { palette::TEXT_DIM } else { accent }, true);
+        if let Some(v) = drag.held.filter(|v| (*v - session.level).abs() > 0.001) { send(Cmd::Mix(session.id.clone(), Some(v))); }
+        ui.c.text(&format!("{:.0}%", drag.held.unwrap_or(session.level) * 100.0), Rect::new(r.right() - 44.0, r.y, 38.0, r.h), &TextStyle::caption().tabular().right());
+    }
+
+    // The separate chevron opens the Windows picker for credentials and pairing.
+    let quick = [
+        ("Wi-Fi", Icon::Gauge, st.control.wifi, Cmd::ToggleWifi, "ms-availablenetworks:"),
+        ("Bluetooth", Icon::Bluetooth, st.control.bluetooth, Cmd::ToggleBluetooth, "ms-settings:bluetooth"),
+        ("Mic", Icon::Mic, st.control.mic_muted.map(|m| !m), Cmd::ToggleMic, "ms-settings:sound"),
+    ];
+    let w = (area.w - 16.0) / 3.0;
+    for (i, (name, icon, on, cmd, uri)) in quick.into_iter().enumerate() {
+        let r = Rect::new(area.x + i as f32 * (w + 8.0), area.y + 200.0, w, 44.0);
+        let active = on == Some(true);
+        let ink = if active { accent } else { palette::TEXT_DIM };
+        ui.c.fill_rrect(r, 12.0, if active { accent.with_alpha(0.16) } else { palette::SURFACE_HOVER });
+        let toggle = Rect { w: w - 36.0, ..r };
+        let select = Rect::new(toggle.right(), r.y, 36.0, r.h);
+        if matches!(cmd, Cmd::ToggleWifi) {
+            let dot = poni_core::geom::Point::new(r.x + 20.0, r.y + 28.0);
+            ui.c.fill_circle(dot, 1.6, ink);
+            for radius in [5.0, 8.5, 12.0] {
+                ui.c.arc(dot, radius, 0.875, 0.25, ink, 1.5);
+            }
+        } else {
+            ui.c.icon(icon, Rect::new(r.x + 11.0, r.y + 13.0, 18.0, 18.0), ink);
         }
-        y += DEVICE_H;
+        ui.c.text(name, Rect::new(r.x + 36.0, r.y + 4.0, w - 73.0, 19.0), &TextStyle::footnote().weight(Weight::Semibold));
+        let status = match on { Some(true) => "On", Some(false) => "Off", None => "Unavailable" };
+        ui.c.text(status, Rect::new(r.x + 36.0, r.y + 22.0, w - 73.0, 16.0), &TextStyle::caption().color(ink));
+        ui.c.fill_rect(Rect::new(select.x, r.y + 10.0, 1.0, 24.0), ink.with_alpha(0.25));
+        ui.c.text("›", select, &TextStyle::headline().center().color(ink));
+        if ui.button(wid_n("ctl.quick", i as u64), toggle).clicked && on.is_some() { send(cmd); }
+        if ui.button(wid_n("ctl.choose", i as u64), select).clicked {
+            let _ = std::process::Command::new("explorer.exe").arg(uri).spawn();
+        }
     }
 }

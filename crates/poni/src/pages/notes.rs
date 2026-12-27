@@ -58,8 +58,6 @@ const MIC_SETTINGS: &str =
     if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" } else { "ms-settings:privacy-microphone" };
 /// What the computer's own sound is called on this one.
 const OWN_SOUND: &str = if cfg!(target_os = "macos") { "the Mac's sound" } else { "the PC's sound" };
-const SIGN_IN_TITLE: &str = "Meeting notes by Oyen";
-const SIGN_IN_BODY: &str = "One click and Oyen listens to your meeting, Meet, Zoom, Teams or in the room, then writes the notes and the transcript. Sign in to Oyenza to start.";
 
 pub fn height(st: &AppState) -> f32 {
     if signed_in(st) || st.notes.live() {
@@ -81,7 +79,7 @@ fn signed_in(st: &AppState) -> bool {
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if !signed_in(st) && !st.notes.live() {
         let card = Rect::new(area.x, area.y, area.w, SIGNED_OUT_H);
-        super::oyenza::sign_in_card(ui, st, card, SIGN_IN_TITLE, SIGN_IN_BODY, "notes.sign-in");
+        ui.c.text("Meeting notes are unavailable in this build.", card, &TextStyle::body().center());
         return;
     }
     // Without Pro nothing records (a meeting under way, or kept, still finishes:

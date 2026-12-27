@@ -81,11 +81,12 @@ impl<I: Clone> TrayStore<I> {
             }
             (NIM_SETFOCUS, _) => (true, false),
             (NIM_SETVERSION, Some(i)) => {
+                let changed = self.icons[i].version != m.version;
                 self.icons[i] = TrayIcon {
                     version: m.version,
                     ..self.icons[i].clone()
                 };
-                (true, false)
+                (true, changed)
             }
             _ => (false, false),
         }
@@ -158,8 +159,9 @@ fn updated<I>(t: TrayIcon<I>, m: &TrayMsg, icon: Option<I>) -> TrayIcon<I> {
     TrayIcon {
         // A GUID icon may move to another window.
         hwnd: if m.guid.is_some() && m.hwnd != 0 { m.hwnd } else { t.hwnd },
+        uid: if m.guid.is_some() && m.hwnd != 0 { m.uid } else { t.uid },
         callback: if has(NIF_MESSAGE) { m.callback } else { t.callback },
-        icon: if has(NIF_ICON) { icon } else { t.icon },
+        icon: if has(NIF_ICON) { icon.or(t.icon) } else { t.icon },
         tip: if has(NIF_TIP) { m.tip.clone() } else { t.tip },
         hidden: if has(NIF_STATE) && m.state_mask & NIS_HIDDEN != 0 {
             m.state & NIS_HIDDEN != 0
@@ -200,6 +202,11 @@ mod tests {
             (t.tip.as_str(), t.callback, t.icon, t.exe.as_str()),
             ("second", 0x401, Some(3), "x.exe")
         );
+        let replace = TrayMsg { flags: NIF_ICON, ..tip_only };
+        s.apply(&replace, None, "");
+        assert_eq!(s.icons()[0].icon, Some(3));
+        s.apply(&replace, Some(8), "");
+        assert_eq!(s.icons()[0].icon, Some(8));
     }
 
     #[test]

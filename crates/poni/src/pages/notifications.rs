@@ -1,16 +1,5 @@
-//! Notifications page, the bell tab while Notifications is on (Windows'
-//! Store copy, on by default): other apps' notifications on the island
-//! (`poni_core::notifications`, read by `services::notifications`).
-//!
-//! First a bell and what Windows allows, with Allow while Windows hasn't
-//! been asked and Windows settings once it said no there. Under a line, two
-//! columns: the apps that have sent a notification since it came on,
-//! each with a switch (WhatsApp, Telegram and Phone Link start on), and what
-//! the island shows of a message: who it's from, and the message itself
-//! (either off, it waits for Show). A change saves at once
-//! (`Command::SaveSettings`). The page keeps no notifications: they come and
-//! go on the closed island.
-
+//! The bell shows the five most recent Windows notifications in memory.
+//! Advanced settings owns listener permissions and pop-up filters.
 use crate::commands::{Command, NotifyCmd};
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
@@ -31,7 +20,6 @@ const ROW_H: f32 = 28.0;
 const COL_GAP: f32 = 24.0;
 /// The apps listed at most: with the rows above, the page stays shorter than
 /// the System page (256), so the window keeps its size.
-pub const MAX_ROWS: usize = 6;
 /// Rows the right column takes (who it's from, the message), and the note
 /// that stands in for an empty list.
 const MIN_ROWS: usize = 2;
@@ -54,8 +42,8 @@ pub fn message_notice(seen: &Seen, choices: &NotificationSettings, accent: Color
     })
 }
 
-pub fn height(st: &AppState) -> f32 {
-    ROWS_Y + st.settings.notifications.apps.len().clamp(MIN_ROWS, MAX_ROWS) as f32 * ROW_H
+pub fn settings_height(st: &AppState) -> f32 {
+    ROWS_Y + st.settings.notifications.apps.len().max(MIN_ROWS) as f32 * ROW_H
 }
 
 /// A button beside the line: its label, what it asks for, and whether it
@@ -78,13 +66,65 @@ fn access_look(access: NotifyAccess) -> (&'static str, Vec<Button>) {
     }
 }
 
+pub fn notice_icon(st: &AppState, notice: &Notice) -> Option<crate::gfx::Image> {
+    let Some(NoticeAction::OpenApp(id)) = &notice.action else { return None };
+    app_icon(st, id)
+}
+
+fn app_icon(st: &AppState, id: &str) -> Option<crate::gfx::Image> {
+    st.recent_notifications.iter().find_map(|(_, seen, image)| {
+        if seen.app_id == id { image.clone() } else { None }
+    }).or_else(|| crate::dock_host::app_icon(&format!("shell:AppsFolder\\{id}")))
+}
+
+pub fn height(st: &AppState) -> f32 {
+    48.0 * st.recent_notifications.len().clamp(2, 5) as f32
+}
+
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    if st.recent_notifications.is_empty() {
+        let hint = if !st.notify_can { "Install the Notifications edition (MSIX) to receive messages." }
+            else if st.notify_access != NotifyAccess::Allowed { "Allow access in Advanced settings → Notifications." }
+            else { "No recent notifications" };
+        ui.c.icon(Icon::Bell, Rect::new(area.center().x - 11.0, area.y + 18.0, 22.0, 22.0), st.accent);
+        ui.c.text(hint, Rect::new(area.x, area.y + 46.0, area.w, 30.0), &TextStyle::footnote().center().color(palette::TEXT_DIM));
+    }
+    let choices = &st.settings.notifications;
+    for (i, (id, seen, _)) in st.recent_notifications.iter().take(5).enumerate() {
+        let r = Rect::new(area.x, area.y + i as f32 * 48.0, area.w, 44.0);
+        let resp = ui.button(wid_n("recent", *id as u64), r);
+        ui.c.fill_rrect(r, 11.0, if resp.hovered { st.accent.with_alpha(0.15) } else { palette::SURFACE_HOVER });
+        let icon = Rect::new(r.x + 10.0, r.y + 8.0, 28.0, 28.0);
+        if let Some(image) = app_icon(st, &seen.app_id) { ui.c.image(&image, icon, 6.0); }
+        else { ui.c.icon(Icon::Message, icon.inset(4.0, 4.0), st.accent); }
+        let said = notifications::compose(seen, choices.who, choices.text);
+        let title = match &said {
+            Some(s) if !s.title_dim.is_empty() => format!("{}  ·  {}", s.title, s.title_dim),
+            Some(s) => s.title.clone(),
+            None => seen.app.clone(),
+        };
+        let body = said.as_ref().map_or("", |s| s.subtitle.as_str());
+        ui.c.text(&title, Rect::new(r.x + 50.0, r.y + 3.0, r.w - 64.0, 20.0), &TextStyle::body().weight(Weight::Semibold));
+        ui.c.text(body, Rect::new(r.x + 50.0, r.y + 23.0, r.w - 64.0, 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
+        if resp.clicked { crate::shell::open_app(&seen.app_id); }
+    }
+}
+
+pub fn draw_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let accent = st.accent;
     let head = Rect::new(area.x, area.y, area.w, HEAD_H);
     let cy = head.center().y;
     let c = Point::new(head.x + DISC / 2.0, cy);
     ui.c.fill_circle(c, DISC / 2.0, accent.with_alpha(0.22));
     ui.c.icon(Icon::Bell, Rect::from_center(c, 20.0, 20.0), accent);
+    if !st.notify_can {
+        ui.c.text("Notifications", Rect::new(head.x + TEXT_X, head.y, head.w - TEXT_X, head.h), &TextStyle::headline());
+        ui.c.text("Install the Notifications edition (MSIX) and allow notification access to see messages and app badges here.", Rect::new(area.x, head.bottom() + 8.0, area.w, 44.0), &TextStyle::body().color(palette::TEXT_DIM).wrap());
+        if ui.pill(wid("notify.windows"), Rect::new(area.x, head.bottom() + 60.0, 174.0, 30.0), "Windows notifications", None, PillStyle::Utility).clicked {
+            let _ = std::process::Command::new("explorer.exe").arg("ms-settings:notifications").spawn();
+        }
+        return;
+    }
     let (line, buttons) = access_look(st.notify_access);
     let mut right = head.right();
     for (i, (label, cmd, primary)) in buttons.into_iter().enumerate() {
@@ -117,14 +157,20 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     // The apps, in the order they first sent one.
     let row = |i: usize, col: usize| Rect::new(cols[col], area.y + ROWS_Y + i as f32 * ROW_H, col_w, ROW_H);
     let apps: Vec<(String, String, bool)> =
-        st.settings.notifications.apps.iter().take(MAX_ROWS).map(|a| (a.id.clone(), a.name.clone(), a.on)).collect();
+        st.settings.notifications.apps.iter().map(|a| (a.id.clone(), a.name.clone(), a.on)).collect();
     if apps.is_empty() {
-        let note = "Apps show up here after their first notification. WhatsApp, Telegram and Phone Link start on.";
+        let note = "Notifications appear automatically. Turn off individual apps here.";
         let r = Rect::new(cols[0], area.y + ROWS_Y + 4.0, col_w, MIN_ROWS as f32 * ROW_H - 4.0);
         ui.c.text(note, r, &TextStyle::footnote().color(palette::TEXT_DIM).wrap().top());
     }
     for (i, (id, name, on)) in apps.iter().enumerate() {
-        if switch_row(ui, wid_n("notify.app", i as u64), row(i, 0), name, Some(*on), accent) {
+        let mut r = row(i, 0);
+        if let Some(img) = app_icon(st, id) {
+            ui.c.image(&img, Rect::new(r.x, r.y + 4.0, 20.0, 20.0), 4.0);
+            r.x += 26.0;
+            r.w -= 26.0;
+        }
+        if switch_row(ui, wid_n("notify.app", i as u64), r, name, Some(*on), accent) {
             st.settings.notifications.set(id, !on);
             st.cmd(Command::SaveSettings);
         }
@@ -148,15 +194,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_grows_with_its_apps_up_to_six_rows() {
+    fn bell_is_bounded_and_settings_fit_all_senders() {
         let mut st = AppState::new(Default::default(), Default::default());
-        let empty = height(&st);
-        assert_eq!(empty, ROWS_Y + MIN_ROWS as f32 * ROW_H, "room for the note and the two switches");
+        assert_eq!(settings_height(&st), ROWS_Y + MIN_ROWS as f32 * ROW_H);
         for i in 0..10 {
             st.settings.notifications.remember(&format!("App.{i}"), &format!("App {i}"));
+            st.recent_notifications.push((i, Seen { app_id: i.to_string(), app: "Test".into(), lines: vec![] }, None));
         }
-        assert_eq!(height(&st), ROWS_Y + MAX_ROWS as f32 * ROW_H);
-        assert!(height(&st) <= 256.0, "shorter than the System page");
+        assert_eq!(settings_height(&st), ROWS_Y + 10.0 * ROW_H);
+        assert_eq!(height(&st), 240.0);
     }
 
     #[test]

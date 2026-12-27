@@ -45,8 +45,10 @@ pub enum Theme {
     Diorama,
     /// Minimal (fork): a soft graphite island, thin edge, quiet grey accent.
     Minimal,
-    /// Sakura (fork): a dark plum island with cherry-blossom pink.
+    /// Sakura (fork): a rosewood island with falling cherry blossoms.
     Sakura,
+    /// A winter night with falling snow and a snow-capped dock.
+    Noel,
 }
 
 /// How sure the app must be that a full-screen window is a game (fork).
@@ -169,7 +171,7 @@ pub enum MonitorChoice {
 }
 
 /// Bumped when defaults change in a way existing files should pick up.
-pub const SETTINGS_VERSION: u32 = 6;
+pub const SETTINGS_VERSION: u32 = 8;
 
 fn version_zero() -> u32 {
     0
@@ -201,7 +203,12 @@ pub enum DockMonitors { #[default] All, Primary, Island }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DockHide { #[default] Never, Maximized, Always }
+pub enum DockHide {
+    Never,
+    #[default]
+    #[serde(alias = "always")]
+    Maximized,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -244,6 +251,8 @@ pub struct DockOptions {
     pub hide_fullscreen: bool,
     pub replace_windows: bool,
     pub tray: DockTray,
+    pub tray_pins: Vec<String>,
+    pub height: u32,
     pub tray_order: Vec<String>,
     pub status_order: Vec<String>,
     pub badges: bool,
@@ -255,6 +264,7 @@ pub struct DockOptions {
     pub quick: DockQuick,
     pub battery: DockBattery,
     pub language: bool,
+    pub start_cat: bool,
     pub start_logo: DockStartLogo,
     pub wheel_volume: bool,
     pub icon_scale: u32,
@@ -264,6 +274,8 @@ pub struct DockOptions {
     pub reserve_space: bool,
     pub previews: bool,
     pub number_keys: bool,
+    pub win_v: bool,
+    pub alt_tab: bool,
     pub start: bool,
     pub search: bool,
     pub sound: bool,
@@ -272,20 +284,26 @@ pub struct DockOptions {
     pub gap: u32,
     pub pins: Option<Vec<String>>,
     pub windows_pins: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed_recommendations: Vec<String>,
+    /// Pins hidden only in Oyenza when Windows refuses an unpin request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_start_pins: Vec<String>,
     pub sync_windows_pins: bool,
 }
 
 impl Default for DockOptions {
     fn default() -> Self {
         Self {
-            edge: DockEdge::Bottom, monitors: DockMonitors::All, hide: DockHide::Never, monitor_apps: false, apps: DockApps::All, floating: true,
-            full_width: false, zoom: true, speed: DockSpeed::Normal, vertical_align: DockAlign::Centre, hide_fullscreen: true, replace_windows: false, tray: DockTray::Primary, tray_order: Vec::new(), status_order: Vec::new(),
+            edge: DockEdge::Bottom, monitors: DockMonitors::All, hide: DockHide::Maximized, monitor_apps: false, apps: DockApps::All, floating: true,
+            full_width: false, zoom: true, speed: DockSpeed::Normal, vertical_align: DockAlign::Centre, hide_fullscreen: true, replace_windows: false, tray: DockTray::Primary, tray_pins: Vec::new(), height: 0, tray_order: Vec::new(), status_order: Vec::new(),
             badges: true, desktop: false, desktop_line: true, mic: true,
             network: true, net_speed: false, quick: DockQuick::Auto, battery: DockBattery::Control,
-            language: true, start_logo: DockStartLogo::Accent, wheel_volume: false,
-            icon_scale: 100, opacity: 86, glass_blur: true, follow_theme: true, reserve_space: false, previews: true, number_keys: true,
+            language: true, start_cat: true, start_logo: DockStartLogo::Accent, wheel_volume: false,
+            icon_scale: 100, opacity: 86, glass_blur: true, follow_theme: true, reserve_space: false, previews: true, number_keys: true, win_v: true, alt_tab: true,
             start: true, search: true, sound: true, clock: false,
-            size: 48, gap: 8, pins: None, windows_pins: None, sync_windows_pins: true,
+            size: 48, gap: 8, pins: None, windows_pins: None, removed_recommendations: Vec::new(),
+            hidden_start_pins: Vec::new(), sync_windows_pins: true,
         }
     }
 }
@@ -353,13 +371,15 @@ pub struct Settings {
     /// while its key is here. Keys this version doesn't know are kept, so a
     /// newer Studio's choices survive a save.
     pub hidden_tabs: Vec<String>,
+    /// Header order by stable page keys, including temporarily hidden tabs.
+    pub tab_order: Vec<String>,
     pub pomodoro: PomodoroConfig,
     /// Oyenza (once signed in): show sums and senders on the island straight
     /// away. Off: they wait for a click on Show, so a shared screen shows none.
     pub oyenza_show_amounts: bool,
     /// Keep the System page's charts going while it's closed (a light reading
     /// of the kernel counters once a second), so they're full when it opens.
-    /// Only while the System add-on is on ([`Settings::system_history_on`]).
+    /// Only while the System tab is on ([`Settings::system_history_on`]).
     pub system_history: bool,
     /// Add-ons switched on, by id (`poni_core::addons`). Ids this version
     /// doesn't know are kept, so a newer Poni's choices survive a save.
@@ -372,13 +392,12 @@ pub struct Settings {
     /// shows its frame rate, the GPU's load and temperature and the CPU's
     /// load. Turning it on also keeps the island on top of full-screen apps.
     pub game_stats: bool,
-    /// Show over games, readout only for a few seconds (when the game comes
-    /// to the front, when the frame rate drops sharply, on Alt+Shift+F),
-    /// then the island hides and Windows sends the game's frames straight to
-    /// the screen. Off (the default), the readout stays while the game is in
-    /// front. Its own name: the corner test build wrote `game_readout`
-    /// ("peek" as its default) into the files of the people who tried it.
-    pub game_peek: bool,
+    pub game_fps: bool,
+    pub game_gpu: bool,
+    pub game_temp: bool,
+    pub game_cpu: bool,
+    pub game_cpu_temp: bool,
+    pub game_ram: bool,
     /// The AI tab's choices (its readers are the `studio-usage` crate).
     pub usage: UsageSettings,
     /// The Record page's choices (Oyenza Studio Recorder).
@@ -538,7 +557,8 @@ impl Default for Settings {
             sounds: true,
             start_page: "media".into(),
             remember_page: true,
-            hidden_tabs: Vec::new(),
+            hidden_tabs: vec!["system".into()],
+            tab_order: Vec::new(),
             pomodoro: PomodoroConfig::default(),
             oyenza_show_amounts: false,
             system_history: true,
@@ -546,7 +566,7 @@ impl Default for Settings {
             prayer: PrayerSettings::default(),
             caffeine: crate::caffeine::Prefs::default(),
             game_stats: true,
-            game_peek: false,
+            game_fps: true, game_gpu: true, game_temp: true, game_cpu: true, game_cpu_temp: false, game_ram: false,
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
@@ -585,7 +605,7 @@ impl Settings {
 
     /// The System add-on is on: the System tab shows.
     pub fn system_on(&self) -> bool {
-        self.addon_on(crate::addons::SYSTEM.id)
+        !self.hidden_tabs.iter().any(|tab| tab == "system")
     }
 
     /// The System page's readings go on while it's closed: its history
@@ -651,6 +671,23 @@ impl Settings {
             }
             if self.game_detect == GameDetect::Strict { self.game_detect = GameDetect::Normal; }
         }
+        if self.settings_version < 7 {
+            // Older files did not distinguish an automatic off from a manual
+            // off. Enable the old default-off senders once on upgrade.
+            for sender in &mut self.notifications.apps {
+                if !crate::notifications::previously_enabled(&sender.id, &sender.name) {
+                    sender.on = true;
+                }
+            }
+        }
+        // System used to be opt-in under Add-ons. After migration the Tabs
+        // switch is authoritative, even when an old add-on key is still set.
+        if self.settings_version < 8 {
+            self.hidden_tabs.retain(|tab| tab != "system" && tab != "addons");
+            if !self.addon_on("system") {
+                self.hidden_tabs.push("system".into());
+            }
+        }
         self.settings_version = self.settings_version.max(SETTINGS_VERSION);
         self.dock_options.size = self.dock_options.size.clamp(32, 72);
         self.dock_options.gap = self.dock_options.gap.min(24);
@@ -686,13 +723,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hidden_start_pins_are_optional_and_independent_of_the_taskbar() {
+        let mut dock: DockOptions = serde_json::from_str("{}").unwrap();
+        assert!(dock.hidden_start_pins.is_empty());
+        assert!(!serde_json::to_string(&dock).unwrap().contains("hidden_start_pins"));
+        dock.hidden_start_pins.push("App.lnk".into());
+        let saved = serde_json::to_string(&dock).unwrap();
+        let loaded: DockOptions = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.hidden_start_pins, ["App.lnk"]);
+        assert_eq!(loaded.pins, None);
+        assert!(loaded.removed_recommendations.is_empty());
+    }
+
+    #[test]
+    fn dock_auto_hide_respects_desktop_in_old_profiles() {
+        let old: DockOptions = serde_json::from_str(r#"{"hide":"always"}"#).unwrap();
+        assert_eq!(old.hide, DockHide::Maximized);
+        let off: DockOptions = serde_json::from_str(r#"{"hide":"never"}"#).unwrap();
+        assert_eq!(off.hide, DockHide::Never);
+    }
+
+    #[test]
     fn old_dock_switch_loads_new_defaults_and_clamps_user_sizes() {
         let old: Settings = serde_json::from_str(r#"{"dock":true,"hidden_tabs":["discord","media"]}"#).unwrap();
         let mut settings = old.sanitized();
         assert!(settings.dock);
         assert!(settings.game_stats && !settings.hide_in_fullscreen);
         assert!(!settings.dock_options.replace_windows);
-        assert_eq!(settings.hidden_tabs, vec!["media"]);
+        assert_eq!(settings.hidden_tabs, vec!["media", "system"]);
         settings.dock_options.size = 1000;
         settings.dock_options.gap = 100;
         settings.dock_options.icon_scale = 0;
@@ -779,8 +837,9 @@ mod tests {
             Theme::Diorama => "diorama",
             Theme::Minimal => "minimal",
             Theme::Sakura => "sakura",
+            Theme::Noel => "noel",
         };
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura] {
+        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura, Theme::Noel] {
             let s = Settings { theme, ..Settings::default() };
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains(&format!(r#""theme":"{}""#, name(theme))), "{theme:?}: {j}");
@@ -827,12 +886,31 @@ mod tests {
     }
 
     #[test]
+    fn system_migrates_once_without_changing_other_tabs() {
+        for on in [false, true] {
+            let mut old = Settings { settings_version: 7, hidden_tabs: vec!["media".into(), "addons".into()], ..Settings::default() };
+            old.set_addon("system", on);
+            let mut current = old.sanitized();
+            assert_eq!(current.system_on(), on);
+            assert_eq!(current.system_history_on(), on);
+            assert!(current.hidden_tabs.iter().any(|t| t == "media"));
+            assert!(!current.hidden_tabs.iter().any(|t| t == "addons"));
+            if on {
+                current.hidden_tabs.push("system".into());
+            } else {
+                current.hidden_tabs.retain(|t| t != "system");
+            }
+            assert_eq!(current.sanitized().system_on(), !on);
+        }
+    }
+
+    #[test]
     fn system_history_counts_only_while_system_is_on() {
         // Off by default, so nothing reads the counters at rest; its history
         // switch keeps its default for when it is switched on.
         let mut s = Settings::default();
         assert!(!s.system_on() && s.system_history && !s.system_history_on());
-        s.set_addon(crate::addons::SYSTEM.id, true);
+        s.hidden_tabs.retain(|tab| tab != "system");
         assert!(s.system_on() && s.system_history_on());
         s.system_history = false;
         assert!(!s.system_history_on());
@@ -887,15 +965,12 @@ mod tests {
     }
 
     #[test]
-    fn the_readout_stays_unless_peeks_are_picked() {
-        // Files from 0.2.0 and before, and from the corner test build (its
-        // "peek" was its default, not a choice), get the readout that stays.
-        for old in [r#"{"game_stats":true}"#, r#"{"game_stats":true,"game_readout":"peek"}"#, r#"{"game_readout":"corner"}"#] {
+    fn obsolete_peek_settings_do_not_change_the_game_overlay() {
+        for old in [r#"{"game_stats":true,"game_peek":true}"#, r#"{"game_stats":true,"game_readout":"peek"}"#] {
             let s: Settings = serde_json::from_str(old).unwrap();
-            assert!(!s.game_peek, "{old}");
+            assert!(s.game_stats);
+            assert!(serde_json::to_value(s).unwrap().get("game_peek").is_none());
         }
-        let s: Settings = serde_json::from_str(r#"{"game_stats":true,"game_peek":true}"#).unwrap();
-        assert!(s.game_peek);
     }
 
     #[test]
@@ -938,25 +1013,25 @@ mod tests {
         // Until 0.2.24 Notifications was an add-on, off by default. One switched
         // off by hand stays off, as a hidden tab.
         let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"addons":{"notifications":false,"sholat":true}}"#).unwrap().sanitized();
-        assert_eq!(s.hidden_tabs, ["notifications"]);
+        assert_eq!(s.hidden_tabs, ["notifications", "system"]);
         assert!(s.addon_on("sholat"));
         // Switched on, or never touched: on, like everyone's now.
         for file in [r#"{"settings_version":4,"addons":{"notifications":true}}"#, r#"{"settings_version":4}"#] {
             let s = serde_json::from_str::<Settings>(file).unwrap().sanitized();
-            assert!(s.hidden_tabs.is_empty(), "{file}");
+            assert_eq!(s.hidden_tabs, ["system"], "{file}");
         }
         // Once only: after that, the tabs row is its switch.
         let s = serde_json::from_str::<Settings>(r#"{"settings_version":5,"addons":{"notifications":false}}"#).unwrap().sanitized();
-        assert!(s.hidden_tabs.is_empty());
+        assert_eq!(s.hidden_tabs, ["system"]);
     }
 
     #[test]
     fn every_tab_shows_until_hidden() {
-        assert!(Settings::default().hidden_tabs.is_empty());
+        assert_eq!(Settings::default().hidden_tabs, ["system"]);
         // Files from before, and a newer Studio's tab, which stays hidden
         // when this one saves the file.
         let old: Settings = serde_json::from_str(r#"{"settings_version":4}"#).unwrap();
-        assert!(old.hidden_tabs.is_empty());
+        assert_eq!(old.hidden_tabs, ["system"]);
         let s: Settings = serde_json::from_str(r#"{"hidden_tabs":["today","future"]}"#).unwrap();
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.hidden_tabs, ["today", "future"]);

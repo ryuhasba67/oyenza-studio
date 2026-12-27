@@ -23,14 +23,27 @@ pub struct Device {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ControlState {
+    pub mic_muted: Option<bool>,
+    pub sessions: Vec<Session>,
     pub devices: Vec<Device>,
     /// `None`: this PC has no such radio, or Windows would not say.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub id: String,
+    pub name: String,
+    pub level: f32,
+    pub muted: bool,
+}
+
 #[derive(Clone, Debug)]
 pub enum Cmd {
+    Step(bool),
+    ToggleMic,
+    Mix(String, Option<f32>),
     Refresh,
     SetVolume(f32),
     ToggleMute,
@@ -72,13 +85,21 @@ pub fn send(cmd: Cmd) {
                     }
                 }
             };
-            if let Cmd::SetVolume(_) = cmd {
-                while let Ok(next) = rx.try_recv() {
-                    if matches!(next, Cmd::SetVolume(_)) { cmd = next; }
-                    else { let _ = run(&cmd); cmd = next; break; }
+            // Keep the newest slider position without discarding another session's command.
+            while matches!(cmd, Cmd::SetVolume(_) | Cmd::Mix(_, Some(_))) {
+                let Ok(next) = rx.try_recv() else { break };
+                let same = match (&cmd, &next) {
+                    (Cmd::SetVolume(_), Cmd::SetVolume(_)) => true,
+                    (Cmd::Mix(a, Some(_)), Cmd::Mix(b, Some(_))) => a == b,
+                    _ => false,
+                };
+                if !same {
+                    if let Err(e) = run(&cmd) { crate::pwarn!("control: {e}"); }
+                    if matches!(cmd, Cmd::Mix(..)) { sink.send(AppEvent::Control(state())); }
                 }
+                cmd = next;
             }
-            let quiet = matches!(cmd, Cmd::SetVolume(_) | Cmd::ToggleMute);
+            let quiet = matches!(cmd, Cmd::SetVolume(_) | Cmd::ToggleMute | Cmd::Step(_));
             if let Err(e) = run(&cmd) { crate::pwarn!("control: {e}"); }
             if !quiet { sink.send(AppEvent::Control(state())); }
         }
@@ -88,6 +109,30 @@ pub fn send(cmd: Cmd) {
 fn run(cmd: &Cmd) -> windows::core::Result<()> {
     match cmd {
         Cmd::Refresh => {}
+        Cmd::Step(up) => unsafe {
+            let e = endpoint()?;
+            if *up { e.VolumeStepUp(std::ptr::null())?; }
+            else { e.VolumeStepDown(std::ptr::null())?; }
+            if e.GetMute()?.as_bool() { e.SetMute(false, std::ptr::null())?; }
+        },
+        Cmd::ToggleMic => unsafe {
+            let mic = microphone()?;
+            mic.SetMute(!mic.GetMute()?.as_bool(), std::ptr::null())?;
+        },
+        Cmd::Mix(id, level) => {
+            for (key, _, volume) in sessions()? {
+                if key != *id { continue; }
+                unsafe {
+                    if let Some(v) = level {
+                        volume.SetMasterVolume(v.clamp(0.0, 1.0), std::ptr::null())?;
+                        volume.SetMute(false, std::ptr::null())?;
+                    } else {
+                        volume.SetMute(!volume.GetMute()?.as_bool(), std::ptr::null())?;
+                    }
+                }
+                break;
+            }
+        }
         Cmd::SetVolume(v) => {
             let e = endpoint()?;
             // SAFETY: A null event context is allowed.
@@ -212,6 +257,41 @@ fn radio_on(kind: RadioKind) -> Option<bool> {
     mine.next().map(|r| r.State().is_ok_and(|s| s == RadioState::On))
 }
 
+fn microphone() -> windows::core::Result<IAudioEndpointVolume> {
+    unsafe {
+        enumerator()?.GetDefaultAudioEndpoint(windows::Win32::Media::Audio::eCapture, eConsole)?.Activate(CLSCTX_ALL, None)
+    }
+}
+
+// Keep COM objects on the worker. Session IDs distinguish streams from the same process.
+fn sessions() -> windows::core::Result<Vec<(String, u32, windows::Win32::Media::Audio::ISimpleAudioVolume)>> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{IAudioSessionControl2, IAudioSessionManager2, AudioSessionStateExpired};
+    unsafe {
+        let device = enumerator()?.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let list = manager.GetSessionEnumerator()?;
+        let mut result = Vec::new();
+        for i in 0..list.GetCount()? {
+            let Ok(session) = list.GetSession(i) else { continue };
+            if session.GetState().ok() == Some(AudioSessionStateExpired) { continue; }
+            let Ok(control) = session.cast::<IAudioSessionControl2>() else { continue };
+            let Ok(raw) = control.GetSessionInstanceIdentifier() else { continue };
+            let id = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            if let (Ok(id), Ok(pid), Ok(volume)) = (id, control.GetProcessId(), session.cast()) {
+                result.push((id, pid, volume));
+            }
+        }
+        Ok(result)
+    }
+}
+
 fn state() -> ControlState {
-    ControlState { devices: devices(), wifi: radio_on(RadioKind::WiFi), bluetooth: radio_on(RadioKind::Bluetooth) }
+    let mic_muted = microphone().ok().and_then(|m| unsafe { m.GetMute().ok() }).map(|v| v.as_bool());
+    let sessions = sessions().unwrap_or_default().into_iter().filter_map(|(id, pid, volume)| {
+        let name = if pid == 0 { "System sounds".into() } else { super::sysmon::app_name(pid).unwrap_or_else(|| format!("App {pid}")) };
+        unsafe { Some(Session { id, name, level: volume.GetMasterVolume().ok()?, muted: volume.GetMute().ok()?.as_bool() }) }
+    }).collect();
+    ControlState { mic_muted, sessions, devices: devices(), wifi: radio_on(RadioKind::WiFi), bluetooth: radio_on(RadioKind::Bluetooth) }
 }

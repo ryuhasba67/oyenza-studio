@@ -64,6 +64,7 @@ struct Shared {
     rects: Mutex<Vec<(TrayId, RectI)>>,
     /// Set by `stop`; any other `WM_CLOSE` is not ours to act on.
     stopping: AtomicBool,
+    recovering: AtomicBool,
     tx: EventSink,
 }
 
@@ -99,6 +100,7 @@ impl TrayHost {
             store: Mutex::new(TrayStore::default()),
             rects: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
+            recovering: AtomicBool::new(false),
             tx,
         });
         let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, String>>();
@@ -137,15 +139,25 @@ impl TrayHost {
     /// ones only Windows' taskbar has (see `held`), and asks their apps where
     /// the clicks go.
     pub fn adopt_missing_later(&self) {
+        if self.shared.recovering.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let (shared, hwnd) = (self.shared.clone(), self.hwnd);
-        let _ = std::thread::Builder::new().name("poni-tray-held".into()).spawn(move || {
-            if !shared.stopping.load(Ordering::SeqCst) {
-                adopt_missing(&shared);
+        if std::thread::Builder::new()
+            .name("poni-tray-held".into())
+            .spawn(move || {
                 if !shared.stopping.load(Ordering::SeqCst) {
-                    ask_silent(&shared, HWND(hwnd as *mut _));
+                    adopt_missing(&shared);
+                    if !shared.stopping.load(Ordering::SeqCst) {
+                        ask_silent(&shared, HWND(hwnd as *mut _));
+                    }
                 }
-            }
-        });
+                shared.recovering.store(false, Ordering::Release);
+            })
+            .is_err()
+        {
+            self.shared.recovering.store(false, Ordering::Release);
+        }
     }
 
     /// Asks the apps of icons that can't be clicked yet once more.
@@ -186,9 +198,13 @@ impl TrayHost {
     }
 
     /// Puts ours back in front if Windows' taskbar came above it.
-    pub fn ensure_first(&self) {
-        link_band(self.hwnd());
-        come_first(self.hwnd());
+    pub fn ensure_first(&self) -> bool {
+        if come_first(self.hwnd()) {
+            link_band(self.hwnd());
+            true
+        } else {
+            false
+        }
     }
 
     /// Drops the icons of a window that is gone; whether there were any.
@@ -220,11 +236,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn come_first(hwnd: HWND) {
-    let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
-    if first != Some(hwnd) {
-        bring_to_front(hwnd);
+fn come_first(hwnd: HWND) -> bool {
+    if unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok() == Some(hwnd) {
+        return false;
     }
+    bring_to_front(hwnd);
+    true
 }
 
 fn bring_to_front(hwnd: HWND) {
@@ -441,11 +458,19 @@ fn on_icon(m: &TrayMsg, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let Some((accepted, changed)) = SHARED.with_borrow(|s| s.as_ref().map(|s| lock(&s.store).apply(m, icon, &exe))) else {
         return forward(WM_COPYDATA, wp, lp);
     };
-    forward(WM_COPYDATA, wp, lp);
+    let explorer = forward(WM_COPYDATA, wp, lp);
+    if !accepted && m.op == super::parse::NIM_MODIFY && explorer.0 != 0 {
+        // Explorer saw the original add. Recover the callback as well as the image.
+        SHARED.with_borrow(|s| s.iter().for_each(|s| s.tx.send(AppEvent::DockTrayMissed)));
+    }
     if changed {
         SHARED.with_borrow(|s| s.iter().for_each(|s| s.tx.send(AppEvent::DockTrayChanged)));
     }
-    LRESULT(accepted as isize)
+    if accepted {
+        LRESULT(1)
+    } else {
+        explorer
+    }
 }
 
 fn copy_icon(v: u32) -> Option<Arc<OwnedIcon>> {
@@ -512,6 +537,38 @@ mod tests {
         assert_eq!(rect_answer(QUERY_SIZE, Some(r)), (30 | (32 << 16)) as isize);
         assert_eq!(rect_answer(QUERY_POS, None), 0);
         assert_eq!(rect_answer(7, Some(r)), 0);
+    }
+
+    #[test]
+    #[ignore = "requires VKey running on a Windows test desktop, switches mode twice"]
+    fn live_vkey_switches_picture() {
+        use super::super::click::{post_click, TrayClick};
+        let vk = unsafe { FindWindowW(w!("VKeyTrayClass"), PCWSTR::null()) }.unwrap();
+        assert!(exe_of(vk.0 as usize as u32).to_ascii_lowercase().ends_with(r"\vkey.exe"));
+        let (send, _rx) = std::sync::mpsc::channel();
+        let host = TrayHost::start(EventSink::new(send, crate::events::SendHwnd::new(HWND::default()))).unwrap();
+        host.ensure_first();
+        assert_eq!(unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap(), host.hwnd());
+        held::ask_again(&[vk.0 as usize as u32]);
+        let read = || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            host.snapshot()
+                .into_iter()
+                .find(|i| i.hwnd == vk.0 as usize as u32)
+                .expect("VKey re-registered")
+        };
+        let a = read();
+        println!("callback {}, version {}, tip {}", a.callback, a.version, a.tip);
+        assert!(a.callback != 0 && a.icon.is_some());
+        host.ensure_first();
+        post_click(&a, TrayClick::Left, (0, 0));
+        let b = read();
+        host.ensure_first();
+        post_click(&b, TrayClick::Left, (0, 0));
+        let c = read();
+        println!("after switch {}, restored {}", b.tip, c.tip);
+        assert_ne!(a.icon.unwrap().handle(), b.icon.unwrap().handle());
+        assert_eq!(a.tip, c.tip);
     }
 
     /// Live check (run with --ignored): running apps re-add their icons to

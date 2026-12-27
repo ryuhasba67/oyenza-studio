@@ -173,6 +173,7 @@ mod tests {
         let mut s = Settings::default();
         s.set_addon(poni_core::addons::CAFFEINE.id, true);
         let mut st = AppState::new(s, Store::default());
+        st.addons.insert(poni_core::addons::CAFFEINE.id, poni_core::addons::Status::Ready);
         st.store.caffeine.add(Drink { id: 0, at: at(8, 30), kind: Kind::Americano, amount: 2, bean: Some(Bean::Arabica), mg: 150.0, name: String::new() });
         set_clock(&mut st, at(9, 0), 0);
         st

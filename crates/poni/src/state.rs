@@ -107,6 +107,7 @@ pub struct PowerState {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SysStats {
     pub valid: bool,
+    pub cpu_ready: bool,
     /// 0..=1
     pub cpu: f32,
     pub mem_used: u64,
@@ -322,8 +323,11 @@ impl PhoneDrop {
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
     pub task_input: String,
+    #[cfg(windows)]
+    pub clips: crate::pages::clips::History,
     pub search_input: String,
     pub search_focus: bool,
+    pub search_selection: Option<(crate::services::search::Kind, String)>,
     pub search_arm: Option<String>,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
@@ -331,6 +335,7 @@ pub struct PageUiState {
     /// in its grid (days since 1970-01-01), and when it was last drawn (mono
     /// time; a page drawn again after a while starts at today).
     pub today_scroll: f32,
+    pub today_motion: crate::pages::ScrollMotion,
     pub today_pick: Option<i64>,
     /// The next draw scrolls the list to `today_pick` (or back to today).
     pub today_jump: bool,
@@ -410,16 +415,23 @@ pub enum FpsAccess {
 /// (`activities::Activity::Game`) and the System page's Games view.
 #[derive(Clone, Debug, Default)]
 pub struct GameState {
-    /// The readout is on screen: Show over games is on and a full-screen
-    /// app is in front.
+    /// Show over games is on and a detected game is in front.
     pub active: bool,
-    /// The full-screen app ("cs2.exe").
+    /// Sampling pauses at rest without changing the layout.
+    pub reading: bool,
+    /// The foreground game ("cs2.exe").
     pub app: Option<String>,
     /// Its frame rate, while it draws and the frames can be read.
     pub rate: Option<poni_core::frames::FrameRate>,
     /// Frames per second over the last minute in front.
     pub history: poni_core::sysmon::Series,
     pub access: FpsAccess,
+}
+
+impl GameState {
+    pub fn should_read(&self, rest: poni_core::sysmon::Rest) -> bool {
+        self.active && !rest.away && !rest.saver
+    }
 }
 
 /// Oyenza sign-in, as the island sees it.
@@ -846,6 +858,7 @@ pub struct AppState {
     /// The recorder's recording, as it last told the island.
     pub rec: RecView,
     /// Whether Windows lets the island read notifications.
+    pub recent_notifications: Vec<(u32, poni_core::notifications::Seen, Option<crate::gfx::Image>)>,
     pub notify_access: NotifyAccess,
     /// This copy can read other apps' notifications: Windows lets only an app
     /// with a package identity, the Microsoft Store copy, do it. The download
@@ -937,6 +950,7 @@ impl AppState {
             downloads: poni_core::downloads::Jobs::default(),
             downloader_offered: false,
             rec: RecView::default(),
+            recent_notifications: Vec::new(),
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),
@@ -944,35 +958,9 @@ impl AppState {
             notes: Default::default(),
             cmds: Vec::new(),
         };
-        // A list from a hand-edited file keeps to codes, each once, ten at most.
-        st.store.stocks.tidy();
-        // Drinks in time order, each with its own id (old ones go when one is
-        // added, with the real time).
-        st.store.caffeine.mend();
-        // On ones start by checking their files (the worker reports back);
-        // one without files is ready at once.
-        for a in poni_core::addons::ALL {
-            let on = st.settings.addon_on(a.id);
-            st.addons.insert(a.id, if !on { AddonStatus::Off } else if a.downloads() { AddonStatus::Checking } else { AddonStatus::Ready });
-        }
-        // Last open on the Script, System, Health, Stocks, IELTS or Notes
-        // page, since switched off, or on a tab since hidden: open on the
-        // first tab.
-        let off = match st.page {
-            PageKind::Script => !st.script_on(),
-            PageKind::System => !st.system_on(),
-            PageKind::Health => !st.health_on(),
-            PageKind::Stocks => !st.stocks_on(),
-            PageKind::Caffeine => !st.caffeine_on(),
-            PageKind::Downloads => !st.downloader_on(),
-            PageKind::Record => !st.record_on(),
-            PageKind::Notifications => !st.notifications_on(),
-            PageKind::Ielts => !st.ielts_on(),
-            PageKind::Notes => !st.notes_on(),
-            PageKind::Ai => !st.ai_usage_on(),
-            p => st.tab_hidden(p),
-        };
-        if off {
+        // Legacy add-on preferences remain in the file, but no longer
+        // initialise add-on services or tabs. System uses hidden_tabs.
+        if st.tab_hidden(st.page) {
             st.page = crate::pages::first_tab(&st);
         }
         st
@@ -1023,7 +1011,7 @@ impl AppState {
 
     /// The System add-on is on: the System tab shows.
     pub fn system_on(&self) -> bool {
-        self.addon(poni_core::addons::SYSTEM.id) == AddonStatus::Ready
+        self.settings.system_on()
     }
 
     /// The Health add-on is on: the Health tab shows and the steps are asked for.

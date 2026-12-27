@@ -10,6 +10,7 @@
 //! cursor, the night), never an amount of money.
 
 use crate::gfx::Canvas;
+use crate::seasonal::Season;
 use poni_core::geom::{Color, Point, Rect};
 use poni_core::oyen::{self, Affine, Element, Frame, Input, Mood, Paint, Path, Place};
 use poni_core::settings::Theme;
@@ -219,6 +220,28 @@ fn glyph(pair: bool) -> &'static [Seg] {
 /// pill), inside `clip`. `left` dims the ones on his left, where a new
 /// track's title passes.
 pub fn notes(c: &mut Canvas, notes: &Notes, now: f64, cx: f32, bar_y: f32, clip: Rect, left: f32) {
+    draw_notes(c, notes, now, cx, bar_y, clip, left, false);
+}
+
+/// The same headset and controller on the island and the Start button.
+pub fn gaming(c: &mut Canvas, frame: &Frame, center: Point, accent: Color, season: Season) {
+    let (cx, cy) = (center.x, center.y);
+    c.stroke_circle(Point::new(cx, cy - 2.0), 13.0, accent, 2.0);
+    peek(c, frame, cx, cy + 8.0, 24.0, cy - 16.0, season);
+    for dx in [-13.0, 13.0] {
+        c.fill_rrect(Rect::new(cx + dx - 2.5, cy - 5.0, 5.0, 10.0), 2.5, accent);
+    }
+    c.fill_rrect(Rect::new(cx - 10.0, cy + 5.0, 20.0, 10.0), 4.0, Color::hex(0x282638));
+    c.icon(crate::icons::Icon::Gamepad, Rect::new(cx - 9.0, cy + 2.0, 18.0, 16.0), poni_core::geom::palette::ORANGE);
+}
+
+/// A compact flight path keeps both sides visible beside the clock and in Start.
+pub fn singing(c: &mut Canvas, notes: &Notes, now: f64, center: Point, area: Rect, width: f32, season: Season) {
+    draw_notes(c, notes, now, center.x, center.y, area, 1.0, true);
+    peek(c, &music(now, true, None), center.x, center.y, width, area.y, season);
+}
+
+fn draw_notes(c: &mut Canvas, notes: &Notes, now: f64, cx: f32, bar_y: f32, clip: Rect, left: f32, compact: bool) {
     if !notes.flying() {
         return;
     }
@@ -234,7 +257,12 @@ pub fn notes(c: &mut Canvas, notes: &Notes, now: f64, cx: f32, bar_y: f32, clip:
         // Off quickly, slowing as it climbs; a little sway and spin all the way.
         let rise = 1.0 - (1.0 - u).powf(1.6);
         let turn = TAU * (u * 1.1 + f.phase);
-        let at = Point::new(cx + f.x + f.drift * rise + 1.4 * turn.sin(), bar_y - NOTE_START - NOTE_RISE * rise);
+        let mut x = f.x + f.drift * rise + 1.4 * turn.sin();
+        if compact {
+            let room = (if x < 0.0 { cx - clip.x } else { clip.right() - cx } - 4.0).max(0.0);
+            x = x.signum() * (x.abs().min(room) - 1.2 * turn.cos());
+        }
+        let at = Point::new(cx + x, bar_y - NOTE_START - NOTE_RISE * rise);
         let spin = f.x.signum() * 9.0 + 12.0 * (0.85 * turn + 0.6).sin();
         let size = if f.deep { 0.8 } else { 0.72 } * (0.4 + 0.6 * back_out((age / POP) as f32)) * (1.0 - 0.15 * u);
         let color = if f.deep { FOLD } else { ORANGE };
@@ -290,12 +318,59 @@ fn back_out(x: f32) -> f32 {
 
 /// Oyen peeking over the line at `bar_y`, his head `w` DIPs wide and centred
 /// on `cx`. Only what is above the line shows (nothing above `top` either).
-pub fn peek(c: &mut Canvas, frame: &Frame, cx: f32, bar_y: f32, w: f32, top: f32) {
-    let k = w / MARK_W;
+pub fn peek(c: &mut Canvas, frame: &Frame, cx: f32, bar_y: f32, w: f32, top: f32, season: Season) {
+    // Allow room for the Santa hat even in the shorter clock and media pills.
+    let k = if season == Season::Snow { (w / MARK_W).min((bar_y - top).max(0.0) / 122.0) } else { w / MARK_W };
     let origin = Point::new(cx, bar_y - BAR_TOP * k);
     c.clip(Rect::new(cx - w, top, 2.0 * w, (bar_y - top).max(0.0)));
     draw(c, frame, origin, k);
+    if season != Season::None {
+        let map = |x, y| {
+            let p = frame.head.apply(oyen::Point::new(x, y));
+            Point::new(origin.x + p.x as f32 * k, origin.y + p.y as f32 * k)
+        };
+        c.unthemed(|c| match season {
+            Season::Snow => santa_hat(c, map, k),
+            Season::Blossom => crate::seasonal::sprig(c, map, k),
+            Season::None => {}
+        });
+    }
     c.unclip();
+}
+
+// In the same local coordinates as the head, so the trim stays on the
+// forehead through the music bounce, tilt, sleep and the Start hover wiggle.
+fn santa_hat(c: &mut Canvas, map: impl Fn(f64, f64) -> Point, k: f32) {
+    use Seg::{Close, CubicTo, MoveTo};
+    let start = |p: Point| MoveTo(p.x, p.y);
+    let curve = |a: Point, b: Point, p: Point| CubicTo(a.x, a.y, b.x, b.y, p.x, p.y);
+    let white = Color::hex(0xFFF9F3);
+    let crown = [
+        start(map(-41.0, -42.0)),
+        curve(map(-44.0, -55.0), map(-42.0, -63.0), map(-40.0, -69.0)),
+        curve(map(-50.0, -67.0), map(-52.0, -60.0), map(-56.0, -54.0)),
+        curve(map(-59.0, -90.0), map(-22.0, -104.0), map(1.0, -82.0)),
+        curve(map(12.0, -71.0), map(18.0, -54.0), map(23.0, -39.0)),
+        Close,
+    ];
+    c.path(&crown, Some(Color::hex(0xF53246)), None);
+    let fold = [
+        start(map(-42.0, -44.0)),
+        curve(map(-44.0, -54.0), map(-42.0, -68.0), map(-32.0, -76.0)),
+        curve(map(-35.0, -60.0), map(-24.0, -53.0), map(-4.0, -49.0)),
+        Close,
+    ];
+    c.path(&fold, Some(Color::hex(0xBD1435)), None);
+    let trim = [
+        start(map(-48.0, -43.0)),
+        curve(map(-47.0, -59.0), map(2.0, -61.0), map(24.0, -45.0)),
+        curve(map(34.0, -38.0), map(26.0, -25.0), map(17.0, -29.0)),
+        curve(map(-2.0, -38.0), map(-20.0, -38.0), map(-37.0, -33.0)),
+        curve(map(-44.0, -31.0), map(-50.0, -36.0), map(-48.0, -43.0)),
+        Close,
+    ];
+    c.path(&trim, Some(white), None);
+    c.fill_circle(map(-55.0, -55.0), 12.5 * k, white);
 }
 
 // ---------------------------------------------------------------- the Oyenza tab

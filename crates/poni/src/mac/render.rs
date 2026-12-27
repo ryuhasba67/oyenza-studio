@@ -475,6 +475,8 @@ pub fn run(dir: &str, args: &[String]) -> i32 {
         Some("glass") => Theme::Glass,
         Some("pill") => Theme::Pill,
         Some("diorama") => Theme::Diorama,
+        Some("sakura") => Theme::Sakura,
+        Some("noel") => Theme::Noel,
         _ => Theme::Classic,
     };
     let notch = args.iter().any(|a| a == "--notch").then_some(Notch::MACBOOK);
@@ -484,6 +486,9 @@ pub fn run(dir: &str, args: &[String]) -> i32 {
         Theme::Glass => "-glass",
         Theme::Pill => "-pill",
         Theme::Diorama => "-diorama",
+        Theme::Minimal => "-minimal",
+        Theme::Sakura => "-sakura",
+        Theme::Noel => "-noel",
     };
     let suffix = format!("{name}{}", if notch.is_some() { "-notch" } else { "" });
     // A home of its own, so add-ons on this Mac don't change the pictures.
@@ -1000,11 +1005,13 @@ fn base_state(theme: Theme) -> AppState {
     st.accent = match theme {
         Theme::Oyen => crate::oyen::ORANGE,
         Theme::Diorama => poni_core::look::DIORAMA_ACCENT,
+        Theme::Sakura => poni_core::look::SAKURA_ACCENT,
+        Theme::Noel => poni_core::look::NOEL_ACCENT,
         _ => palette::BLUE,
     };
     st.volume = VolumeState { level: 0.64, muted: false, known: true };
     st.power = PowerState { has_battery: true, percent: 76, charging: false, on_ac: false, saver: false };
-    st.stats = SysStats { valid: true, cpu: 0.23, mem_used: 9 << 30, mem_total: 16 << 30, disk_free: 212 << 30, disk_total: 476 << 30, uptime_s: 3 * 86_400 + 4 * 3600 };
+    st.stats = SysStats { cpu_ready: true, valid: true, cpu: 0.23, mem_used: 9 << 30, mem_total: 16 << 30, disk_free: 212 << 30, disk_total: 476 << 30, uptime_s: 3 * 86_400 + 4 * 3600 };
     // Oyen in the Oyenza tab long since arrived: at rest in every picture.
     st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
     seed(&mut st);
@@ -1644,6 +1651,9 @@ fn render_scene(gfx: &mut Gfx, scene: Scene, theme: Theme, notch: Option<Notch>,
             } else {
                 c.notch(body, g.r, shoulder, palette::ISLAND, border);
             }
+        }
+        if body.h <= 60.0 {
+            crate::seasonal::Season::of(theme).fall(&mut c, body, g.r, NOW_MONO);
         }
         let mut input = Input::default();
         if hovering {

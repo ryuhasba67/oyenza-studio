@@ -116,7 +116,6 @@ enum Side {
 /// The card beside the weeks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
-    SignIn,
     /// Signing in: the code is on the Oyenza tab.
     Code,
     /// Signed in with no app switched on for Today.
@@ -127,7 +126,7 @@ enum Ask {
 
 fn side(st: &AppState) -> Side {
     match st.oyenza.link {
-        OyenzaLink::Off => Side::Card(Ask::SignIn),
+        OyenzaLink::Off => Side::Tiles,
         OyenzaLink::Connecting { .. } => Side::Card(Ask::Code),
         OyenzaLink::Connected { .. } => {
             let o = &st.oyenza;
@@ -193,14 +192,13 @@ fn draw_ask(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f32)>, 
     super::card::fill_box(ui, card, r, TILE_RADIUS, palette::SURFACE);
     let inner = r.inset(16.0, 16.0);
     let (title, body) = match ask {
-        Ask::SignIn => ("Your weeks, right here", "Your meetings from Google Calendar and flights from Gmail, today and the next five weeks, through your Oyenza account."),
         Ask::Code => ("Your weeks, right here", "Approve the sign-in code in oyenza.app, then your days show here."),
         Ask::NoApps => ("Pick what Today shows", "Switch on Google Calendar or Gmail in oyenza.app, under Connected apps › Oyenza Studio."),
         Ask::Waiting => ("Getting your days…", "From the apps you switched on in oyenza.app."),
         Ask::Failed => ("Couldn't get your days", "Check the connection, then try again."),
     };
     let mut y = inner.y;
-    if matches!(ask, Ask::SignIn | Ask::Code | Ask::NoApps) {
+    if matches!(ask, Ask::Code | Ask::NoApps) {
         let mut x = inner.x;
         for m in [Mark::Calendar, Mark::Gmail] {
             if let Some(img) = logo(m) {
@@ -219,7 +217,6 @@ fn draw_ask(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f32)>, 
     ui.c.text(body, Rect::new(inner.x, y, inner.w, body_h + 1.0), &body_st);
     y += body_h + 10.0;
     let button = match ask {
-        Ask::SignIn => Some(("Sign in with Oyenza", None, PillStyle::Primary(palette::ORANGE))),
         Ask::Code => Some(("Show the sign-in code", None, PillStyle::Primary(palette::ORANGE))),
         Ask::NoApps => Some(("Open oyenza.app", Some(Icon::Open), PillStyle::Primary(palette::ORANGE))),
         Ask::Failed => Some(("Try again", None, PillStyle::Utility)),
@@ -233,10 +230,6 @@ fn draw_ask(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f32)>, 
         return;
     }
     match ask {
-        Ask::SignIn => {
-            st.oyenza.from_today = true;
-            st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-        }
         Ask::Code => st.cmd(Command::SetPage(PageKind::Oyenza)),
         Ask::NoApps => st.cmd(Command::OpenUrl(APPS_URL.into())),
         Ask::Failed => st.cmd(Command::Oyenza(OyenzaCmd::RefreshDay)),
@@ -452,7 +445,8 @@ fn top_day(lines: &[Placed], scroll: f32) -> Option<i64> {
 fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bool) {
     let Some(answer) = st.oyenza.agenda.clone() else { return };
     // Opened again after a while: from today (a jump just asked for, by a click or a self-test, goes ahead).
-    if !st.ui.today_jump && st.now - st.ui.today_drawn > STALE_S {
+    let stale = st.now - st.ui.today_drawn > STALE_S;
+    if !st.ui.today_jump && stale {
         st.ui.today_scroll = 0.0;
         st.ui.today_pick = None;
         st.ui.today_jump = false;
@@ -463,25 +457,26 @@ fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bo
     let w = agenda::weeks(&answer, &st.oyenza.bills, &st.oyenza.bills_today, &st.day_key(), now_min, show, st.ui.today_pick);
     let lines = lay_out(&w, &answer);
     let max = max_scroll(&lines, st.ui.today_pick);
-    if std::mem::take(&mut st.ui.today_jump) {
+    let jump = std::mem::take(&mut st.ui.today_jump);
+    if jump {
         st.ui.today_scroll = st.ui.today_pick.and_then(|p| heading_y(&lines, p)).unwrap_or(0.0);
     }
     let notches = ui.wheel_in(list);
     st.ui.today_scroll = (st.ui.today_scroll - notches * WHEEL_STEP).clamp(0.0, max);
 
+    let scroll = st.ui.today_motion.offset(ui, st.ui.today_scroll, max, jump || (stale && notches == 0.0));
     if !compact {
-        let ring = top_day(&lines, st.ui.today_scroll).filter(|d| *d != w.today);
+        let ring = top_day(&lines, scroll).filter(|d| *d != w.today);
         if let Some(day) = draw_weeks_grid(ui, st, left, Some((&w, answer.apps)), ring) {
             // Today goes back to the top; another date starts the list (from the next frame, which the click asks for).
             st.ui.today_pick = (day != w.today).then_some(day);
             st.ui.today_jump = true;
         }
     }
-    draw_list(ui, st, list, &w, &lines, max);
+    draw_list(ui, st, list, &w, &lines, max, scroll);
 }
 
-fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Placed], max: f32) {
-    let scroll = st.ui.today_scroll;
+fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Placed], max: f32, scroll: f32) {
     ui.c.clip(view);
     for (i, l) in lines.iter().enumerate() {
         let r = Rect::new(view.x, view.y + l.y - scroll, view.w, l.h);

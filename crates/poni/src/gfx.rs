@@ -337,13 +337,13 @@ impl SoftTarget {
 
     /// Push the DIB to the window at (`x`, `y`), size `w`×`h`. With `dirty`,
     /// only that rectangle is copied (unless the window moved or resized).
-    unsafe fn push(&mut self, hwnd: HWND, x: i32, y: i32, w: i32, h: i32, dirty: Option<RECT>) -> Result<()> {
+    unsafe fn push(&mut self, hwnd: HWND, x: i32, y: i32, w: i32, h: i32, dirty: Option<RECT>, opacity: u8) -> Result<()> {
         let same = self.shown == Some((x, y, w, h));
         let dirty = dirty.filter(|_| same).map(|d| RECT { left: d.left.clamp(0, w), top: d.top.clamp(0, h), right: d.right.clamp(0, w), bottom: d.bottom.clamp(0, h) });
         if dirty.is_some_and(|d| d.right <= d.left || d.bottom <= d.top) {
             return Ok(());
         }
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: opacity, AlphaFormat: AC_SRC_ALPHA as u8 };
         let (dst, size, src) = (POINT { x, y }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
         let info = UPDATELAYEREDWINDOWINFO {
             cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
@@ -1315,6 +1315,13 @@ impl Gfx {
         r
     }
 
+    /// Copy software-drawn chrome into a normal window so DWM can overlay live thumbnails.
+    pub fn blit(&self, dc: HDC, area: RECT) -> Result<()> {
+        debug_assert!(!self.gpu_allowed);
+        unsafe { BitBlt(dc, area.left, area.top, area.right - area.left, area.bottom - area.top,
+            self.soft.mem_dc, area.left, area.top, SRCCOPY) }
+    }
+
     /// Show the frame. The window sits at (`x`, `y`) screen pixels.
     pub fn present(&mut self, x: i32, y: i32) -> Result<()> {
         if self.gpu.is_some() {
@@ -1332,11 +1339,19 @@ impl Gfx {
             return Ok(());
         }
         let dirty = std::mem::take(&mut self.dirty);
-        let r = unsafe { self.soft.push(self.hwnd, x, y, self.surf_w, self.surf_h, (!self.soft_full).then_some(dirty)) };
+        let r = unsafe { self.soft.push(self.hwnd, x, y, self.surf_w, self.surf_h, (!self.soft_full).then_some(dirty), 255) };
         if r.is_ok() {
             self.soft_full = false;
         }
         r
+    }
+
+    /// Move and fade an already rendered software flyout without redrawing its contents.
+    pub fn present_layered(&mut self, x: i32, y: i32, opacity: u8) -> Result<()> {
+        debug_assert!(self.gpu.is_none());
+        unsafe { self.soft.push(self.hwnd, x, y, self.surf_w, self.surf_h, None, opacity)?; }
+        self.soft_full = false;
+        Ok(())
     }
 
     /// GPU renderer: put the visual window where the island's window is,
@@ -1406,7 +1421,7 @@ impl Gfx {
             rt.PopAxisAlignedClip();
             rt.EndDraw(None, None)?;
             let full_push = self.soft_full || prev.is_none();
-            self.soft.push(self.hwnd, x, y, w, h, (!full_push).then_some(dirty))?;
+            self.soft.push(self.hwnd, x, y, w, h, (!full_push).then_some(dirty), 255)?;
         }
         self.soft_full = false;
         Ok(())

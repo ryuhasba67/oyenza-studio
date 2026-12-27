@@ -37,7 +37,13 @@ fn trays(class: PCWSTR) -> Vec<HWND> {
 }
 
 pub fn main_tray() -> Option<HWND> {
-    trays(w!("Shell_TrayWnd")).first().copied()
+    let mut shell = 0;
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell)); }
+    trays(w!("Shell_TrayWnd")).into_iter().find(|&h| {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+        pid != 0 && pid == shell
+    })
 }
 
 fn all_trays() -> Vec<HWND> {

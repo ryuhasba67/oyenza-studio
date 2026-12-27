@@ -29,10 +29,10 @@
 //! signed out, the sign-in Pro comes with. With Pro, the intro's row says
 //! so, with its last day where it has one (`AppState::pro_line`).
 
-use crate::commands::{Command, OyenzaCmd};
+use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::state::{AppState, OyenzaLink};
+use crate::state::AppState;
 use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_GAP, PILL_SMALL};
 use poni_core::addons::{self, Addon, Status};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -196,27 +196,10 @@ fn draw_about(ui: &mut Ui, st: &mut AppState, area: Rect, a: &Addon) {
     if ui.pill(wid("addons.about.see"), Rect::new(x, y, see_w, PILL_SMALL), see, None, PillStyle::Primary(accent)).clicked {
         st.cmd(Command::OpenUrl(PRICING_URL.to_string()));
     }
-    let voucher_x = x + see_w + PILL_GAP;
-    let voucher_w = ui.pill_width(VOUCHER, true, true);
-    if ui.pill(wid("addons.about.voucher"), Rect::new(voucher_x, y, voucher_w, PILL_SMALL), VOUCHER, Some(Icon::Open), PillStyle::Neutral).clicked {
-        st.cmd(Command::OpenAccount);
-    }
     let back = "Back";
     let back_w = ui.pill_width(back, false, true);
-    if ui.pill(wid("addons.about.back"), Rect::new(voucher_x + voucher_w + PILL_GAP, y, back_w, PILL_SMALL), back, None, PillStyle::Neutral).clicked {
+    if ui.pill(wid("addons.about.back"), Rect::new(x + see_w + PILL_GAP, y, back_w, PILL_SMALL), back, None, PillStyle::Neutral).clicked {
         st.ui.addon_about = None;
-    }
-    if st.oyenza.link == OyenzaLink::Off {
-        let y = y + PILL_SMALL + 10.0;
-        let line = "Pro comes with your Oyenza account.";
-        let style = TextStyle::footnote().color(palette::TEXT_DIM);
-        let line_w = ui.c.measure(line, &style, w.max(1.0)).0.ceil();
-        ui.c.text(line, Rect::new(x, y, line_w + 1.0, PILL_SMALL), &style);
-        let sign_in = "Sign in with Oyenza";
-        let sign_in_w = ui.pill_width(sign_in, false, true);
-        if ui.pill(wid("addons.about.sign-in"), Rect::new(x + line_w + 12.0, y, sign_in_w, PILL_SMALL), sign_in, None, PillStyle::Utility).clicked {
-            st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-        }
     }
 }
 

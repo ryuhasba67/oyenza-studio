@@ -1072,6 +1072,16 @@ fn read_caps(info: &PlaybackInfo) -> Caps {
 }
 
 /// Read a thumbnail stream to bytes with a DataReader.
+pub(super) fn notification_logo(info: &windows::ApplicationModel::AppInfo) -> Option<crate::gfx::Image> {
+    let size = windows::Foundation::Size { Width: 48.0, Height: 48.0 };
+    let logo = info.DisplayInfo().ok()?.GetLogo(size).ok()?.cast().ok()?;
+    super::imaging::decode_bytes(&read_stream_bytes(&logo).ok()?, 48).ok()
+}
+
+pub(crate) fn preview_bitmap(r: &IRandomAccessStreamReference) -> Option<crate::gfx::Image> {
+    crate::services::imaging::decode_bytes(&read_stream_bytes(r).ok()?, 96).ok()
+}
+
 fn read_stream_bytes(r: &IRandomAccessStreamReference) -> Result<Vec<u8>, OpErr> {
     let stream = wait(&r.OpenReadAsync()?, OP_TIMEOUT)?;
     let size = stream.Size().unwrap_or(0);

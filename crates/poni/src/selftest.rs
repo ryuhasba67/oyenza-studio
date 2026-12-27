@@ -43,9 +43,6 @@
 //! PONI_SELFTEST_PRAYER_AT=HH:MM shows the Prayer page at that time of the
 //! day (the other Prayer scenes stay 8 minutes before Ashar).
 //!
-//! PONI_SELFTEST_ADDONS=download also downloads the Prayer times add-on's
-//! files from their release while the scenes run and checks each one
-//! (`addon-download`; Windows CI only, it needs github.com).
 
 use crate::activities::{HudTag, Mode};
 use crate::app::App;
@@ -59,11 +56,10 @@ use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AgendaState, AppState, CityFile, FpsAccess, GameState, Hud, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
-    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, PrayerState, SysStats, VolumeState,
+    AgendaState, AppState, FpsAccess, GameState, Hud, HudKind, InlineAction, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
+    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, SysStats, VolumeState,
 };
 use crate::ui::wid;
-use poni_core::addons::{Status as AddonStatus, CAFFEINE, DOWNLOADER, HEALTH, IELTS, JAPANESE_READINGS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, STOCKS, SYSTEM};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -71,10 +67,9 @@ use poni_core::health::{HealthDay, HealthSnapshot, HealthSource};
 use poni_core::lrc::{parse_lrc, Lyrics};
 use poni_core::oyenza::{Activity, Bill, Day, DayPick, Saved, Seen, Txn, WalletRef};
 use poni_core::phonedrop::QrMatrix;
-use poni_core::prayer::{PlaceList, World};
 use poni_core::pomodoro::{Phase as PomoPhase, RunState};
 use poni_core::power::{PowerReading, PsuReading, Rail};
-use poni_core::settings::{IdleStyle, PrayerFollow, Theme};
+use poni_core::settings::{IdleStyle, Theme};
 use poni_core::shelf::ShelfItem;
 use poni_core::frames::FrameRate;
 use poni_core::sysmon::{
@@ -85,8 +80,6 @@ use poni_core::timeline::Timeline;
 use serde::Serialize;
 use std::cell::Cell;
 use std::fs;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -410,6 +403,7 @@ fn fake_game(scene: Scene, system: &mut Monitor) -> GameState {
     }
     GameState {
         active: in_front,
+        reading: in_front,
         app: in_front.then(|| "Harbor Racers".to_string()),
         rate: (allowed && in_front).then_some(FrameRate { fps: 144.2, frame_ms: 6.93, worst_ms: 9.4 }),
         history,
@@ -589,6 +583,7 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
 
 fn fake_stats() -> SysStats {
     SysStats {
+        cpu_ready: true,
         valid: true,
         cpu: 0.23,
         mem_used: GIB * 96 / 10,
@@ -762,6 +757,17 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
         Scene::Page(PageKind::Notifications) | Scene::MessageNotice | Scene::MessageHidden => NotifyAccess::Allowed,
         _ => NotifyAccess::Unknown,
     };
+    st.recent_notifications.clear();
+    if scene == Scene::Page(PageKind::Control) {
+        use crate::services::control::{Device, Session};
+        st.control.wifi = Some(true);
+        st.control.bluetooth = Some(false);
+        st.control.mic_muted = Some(false);
+        st.control.devices = ["Headphones", "Speakers", "Monitor"].into_iter().enumerate()
+            .map(|(i, name)| Device { id: name.into(), name: name.into(), current: i == 0 }).collect();
+        st.control.sessions = ["Music", "Browser", "Discord", "System"].into_iter().enumerate()
+            .map(|(i, name)| Session { id: name.into(), name: name.into(), level: 0.85 - 0.2 * i as f32, muted: i == 3 }).collect();
+    }
     let n = &mut st.settings.notifications;
     *n = NotificationSettings::default();
     if scene == Scene::Page(PageKind::Notifications) {
@@ -772,302 +778,12 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
             ("Microsoft.Office.OUTLOOK.EXE.15", "Outlook"),
         ] {
             n.remember(id, name);
+            let seen = poni_core::notifications::Seen { app_id: id.into(), app: name.into(), ..sample_message() };
+            st.recent_notifications.push((st.recent_notifications.len() as u32, seen, None));
         }
         n.set("Microsoft.YourPhone_8wekyb3d8bbwe!App", false);
     }
 }
-
-/// The Stocks page's scenes on a made-up market (`pages::stocks::picture`);
-/// every other scene: the list as it starts, nothing loaded.
-fn seed_stocks(st: &mut AppState, scene: Scene, now: f64) {
-    use crate::pages::stocks::{picture, Picture};
-    let shows = match scene {
-        Scene::Page(PageKind::Stocks) => Picture::Day,
-        Scene::StocksPicked => Picture::Year,
-        Scene::StocksSearch => Picture::Search,
-        Scene::StocksEdit => Picture::Edit,
-        _ => {
-            st.store.stocks = poni_core::stocks::Watchlist::default();
-            st.stocks = crate::state::StocksState::default();
-            st.ui.stocks = crate::pages::stocks::StocksUi::default();
-            return;
-        }
-    };
-    picture(st, shows, now);
-}
-
-/// The Caffeine page's scenes on made-up days (`pages::caffeine::picture`),
-/// the clock held at the picture's time; every other scene: no drinks, and
-/// the PC's own clock.
-fn seed_caffeine(st: &mut AppState, scene: Scene) {
-    match scene.caffeine() {
-        Some(shows) => {
-            crate::pages::caffeine::picture(st, shows);
-            clock::hold_local(Some(st.local));
-        }
-        None => {
-            st.store.caffeine = poni_core::caffeine::Log::default();
-            st.ui.caffeine = crate::pages::caffeine::CaffeineUi::default();
-            clock::hold_local(None);
-        }
-    }
-}
-
-/// The Downloads page's list for its scenes, newest first: a YouTube link
-/// whose puzzle QuickJS is solving, a film coming in from PeerTube, a
-/// private video that failed and a finished film, moved along by yt-dlp's
-/// lines as the app moves them (`poni_core::downloads::Jobs`), so the bar and
-/// the island's pill count the bytes as they do for real; every other scene:
-/// none. No pictures, so nothing is fetched, and the self-test starts no
-/// downloader.
-fn seed_downloads(st: &mut AppState, scene: Scene) {
-    use poni_core::downloads::{Jobs, State};
-    use poni_core::ytdlp::{Line, Mode};
-    let ui = &mut st.ui.downloads;
-    ui.link.clear();
-    ui.mode = Mode::Video;
-    ui.scroll = 0.0;
-    ui.offer = None;
-    ui.note = None;
-    if !matches!(scene, Scene::Page(PageKind::Downloads) | Scene::DownloadActivity) {
-        st.downloads = Jobs::default();
-        return;
-    }
-    let unix = st.unix;
-    let info = |title: &str, site: &str| Line::Info { title: title.into(), site: site.into(), thumbnail: None, duration_s: None };
-    let mut jobs = Jobs::default();
-    // Oldest first: each one goes on top of the list.
-    let bunny = jobs.add("https://archive.org/details/BigBuckBunny_124".into(), Mode::Video, unix - 25 * 60);
-    jobs.starting(bunny);
-    jobs.apply(bunny, info("Big Buck Bunny", "Internet Archive"));
-    jobs.apply(bunny, Line::Done { path: "C:\\Users\\Sample\\Downloads\\Big Buck Bunny.mp4".into() });
-    jobs.set_size(bunny, 332_000_000);
-    let private = jobs.add("https://video.blender.org/w/4e0c1f7a-93b2-4d58-a6e1-2f8b9c3d7a51".into(), Mode::Video, unix - 4 * 60);
-    // yt-dlp's private video (`ytdlp::Problem::Private`), in the page's words.
-    if let Some(job) = jobs.list.iter_mut().find(|j| j.id == private) {
-        job.state = State::Failed("This video is private".into());
-    }
-    let film = jobs.add("https://video.blender.org/w/b29290cc-dc51-4a12-bcb2-2aa5fece7605".into(), Mode::Video, unix - 50);
-    jobs.starting(film);
-    jobs.apply(film, info("OVERGROWN: a feature film project by Blender Studio", "PeerTube"));
-    jobs.apply(film, Line::Progress { done: 8_600_000, total: Some(23_300_000), speed: Some(2_100_000.0), eta_s: Some(7) });
-    let youtube = jobs.add("https://www.youtube.com/watch?v=aqz-KE-bpKQ".into(), Mode::Video, unix - 20);
-    jobs.starting(youtube);
-    jobs.apply(youtube, Line::Solving);
-    st.downloads = jobs;
-}
-
-/// The AI tab's scenes on made-up readings, every glide at its end
-/// (`pages::usage::picture`); every other scene: nothing read yet and the
-/// notices off, as on a first start (nothing reads it there, and no key
-/// typed in one scene stays for the next).
-fn seed_ai(st: &mut AppState, scene: Scene, now: f64) {
-    if let Scene::Ai(p) = scene {
-        pages::usage::picture(st, p, now);
-    } else {
-        st.usage = crate::state::UsageState::default();
-        st.settings.usage = poni_core::settings::UsageSettings::default();
-        st.ui.usage = pages::usage::UsageUi::default();
-    }
-}
-
-/// The IELTS page's scenes in made-up states (`ielts::Coach::sample`); every
-/// other scene: the coach as it starts.
-fn seed_ielts(st: &mut AppState, scene: Scene, now: f64) {
-    use poni_core::ielts::{Coach, Sample};
-    let shows = match scene {
-        Scene::Page(PageKind::Ielts) | Scene::IeltsSignedOut => Sample::Home,
-        Scene::IeltsTalking => Sample::Talking,
-        Scene::IeltsRecording => Sample::Recording,
-        Scene::IeltsCueCard => Sample::CueCard,
-        Scene::IeltsResult => Sample::Result,
-        // Stuck, as with the microphone, on the server's "no Studio Pro" (set below).
-        Scene::IeltsMicDenied | Scene::IeltsProRequired => Sample::MicDenied,
-        _ => {
-            st.ielts = Coach::default();
-            return;
-        }
-    };
-    st.ielts = Coach::sample(shows, now);
-    if scene == Scene::IeltsProRequired {
-        st.ielts.problem = Some(poni_core::ielts::Problem::ProRequired);
-    }
-}
-
-/// The Notes page's scenes in made-up states (nothing records and no live
-/// line is opened: the levels and the words hold still, and the time sits
-/// half a second into its second so the picture doesn't catch it turning);
-/// every other scene: no meeting, Live words switched off.
-fn seed_notes(st: &mut AppState, scene: Scene, now: f64) {
-    use poni_core::notes::{Phase, Reply, Taker};
-    st.notes = Taker::default();
-    st.ui.notes_kept = false;
-    st.ui.notes_note = None;
-    // Studio Pro, as the server would say: on for the notes' and IELTS' own scenes.
-    if st.oyenza.link != crate::state::OyenzaLink::Off {
-        st.oyenza.pro = Some(matches!(scene.page(), Some(PageKind::Notes | PageKind::Ielts)) && scene != Scene::NotesPro);
-    }
-    // Live words: the person's switch, on in its own scenes only.
-    st.settings.notes_live = matches!(scene, Scene::NotesLive | Scene::NotesLiveAgain | Scene::NotesLiveSwitch);
-    match scene {
-        Scene::Page(PageKind::Notes) | Scene::NotesLiveSwitch => st.notes.last = Some(sample_notes()),
-        Scene::NotesListening | Scene::NotesActivity => {
-            let secs = if scene == Scene::NotesListening { 42.5 } else { 754.5 };
-            st.notes.started(now - secs, true, true);
-            (st.notes.mic, st.notes.pc) = (0.32, 0.55);
-        }
-        Scene::NotesLive | Scene::NotesLiveAgain => {
-            use poni_core::notes_live::State as LiveState;
-            st.notes.started(now - 187.5, true, true);
-            (st.notes.mic, st.notes.pc) = (0.32, 0.55);
-            // After `started`, which clears them: the words on, or their
-            // line down with the words kept. No line is opened.
-            st.notes.live = Some(if scene == Scene::NotesLive { LiveState::On } else { LiveState::Again });
-            st.notes.words = live_words();
-        }
-        Scene::NotesWriting => {
-            st.notes.stopped(4, 1834.0);
-            st.notes.phase = Phase::Writing { since: now - 38.5 };
-        }
-        Scene::NotesProRequired => {
-            // The meeting went up and the server said no: the recording waits here.
-            st.notes.stopped(4, 1834.0);
-            st.notes.failed(poni_core::notes::Problem::ProRequired);
-            st.ui.notes_kept = true;
-        }
-        Scene::NotesReady => {
-            st.notes.reply(Reply::Saved(Box::new(sample_notes())), now);
-            // Oyen's tick long since drawn: at rest in the picture.
-            st.ui.notes_saved_at = f64::NEG_INFINITY;
-        }
-        _ => {}
-    }
-}
-
-/// A made-up meeting's live words, as on the Mac (`mac/render.rs`): three
-/// turns about a launch, in Indonesian and English, and the words that may
-/// still change (grey) at the end of the last. Speaker labels, no names.
-fn live_words() -> poni_core::notes_live::Shown {
-    poni_core::notes_live::Shown {
-        turns: vec![
-            "Speaker 1: Jadi rilisnya hari Jumat, ya? Undangannya sudah dikirim.".into(),
-            "Speaker 2: Oke. I'll send the deck to the team by Thursday.".into(),
-            "Speaker 1: Satu lagi, soal halaman harga,".into(),
-        ],
-        grey: "kita perlu cek".into(),
-    }
-}
-
-/// A made-up meeting's notes (no real names).
-fn sample_notes() -> poni_core::notes::Saved {
-    use poni_core::notes::{Action, Line, Notes, Saved, Topic};
-    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let notes = Notes {
-        title: "Studio launch plan".into(),
-        lang: "en".into(),
-        summary: s(&[
-            "The launch moves to 14 Nov so the Windows build is signed first.",
-            "Pro stays at Rp49rb a month; the student price waits for December.",
-            "Dimas takes the store listing, Rina the landing page and the video.",
-        ]),
-        decisions: s(&["Launch on 14 Nov", "No student price at launch"]),
-        actions: vec![
-            Action { who: "Dimas".into(), what: "Send the store listing for review".into(), when: "Friday".into() },
-            Action { who: "Rina".into(), what: "Cut the 30 s launch video".into(), when: "next Tuesday".into() },
-            Action { who: "".into(), what: "Ask two campuses about the student price".into(), when: "".into() },
-        ],
-        topics: vec![Topic { title: "Timing".into(), points: s(&["Signing takes a week", "14 Nov is a Friday"]) }],
-        transcript: vec![Line { t: 3.0, who: "Rina".into(), text: "Okay, let's start with the date.".into() }],
-        secs: 1834,
-    };
-    let started = poni_core::datetime::LocalDateTime { year: 2026, month: 10, day: 29, hour: 14, minute: 5, second: 0 };
-    Saved { notes, file: "2026-10-29 14.05 Studio launch plan.md".into(), started }
-}
-
-/// Prayer times for its scenes: on, in Kota Jakarta (Edinburgh, picked by
-/// hand, for `PrayerWorld`), its clock 8 minutes before today's Ashar (the
-/// real lists arrive with the add-on's download; these few places are
-/// copied from them).
-fn seed_prayer(st: &mut AppState, scene: Scene, until: f64) {
-    let on = matches!(
-        scene,
-        Scene::Page(PageKind::Prayer)
-            | Scene::PrayerPicker
-            | Scene::PrayerCountdown
-            | Scene::PrayerNotice
-            | Scene::PrayerPickerWorld
-            | Scene::PrayerWorld
-            | Scene::PrayerOk
-            | Scene::PrayerMuhammadiyah
-            | Scene::PrayerPickerFollow
-    );
-    if !on {
-        st.prayer = PrayerState::default();
-        return;
-    }
-    st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-    if st.prayer.places.is_none() {
-        let list = PlaceList::parse(SAMPLE_PLACES).expect("sample places");
-        st.prayer.places = Some(std::sync::Arc::new(list));
-    }
-    let world = World::parse(poni_core::prayer::world::SAMPLE.into()).expect("sample world places");
-    let list = st.prayer.places.clone().expect("places");
-    st.prayer.place = if scene == Scene::PrayerWorld { world.place(0) } else { list.find("jakarta").cloned() };
-    st.settings.prayer.world_place = st.prayer.place.as_ref().and_then(|p| p.world_lines.clone());
-    // The website's "ed" file, as if it had come.
-    st.prayer.cities = [("ed".to_string(), CityFile::Here(std::sync::Arc::new(world)))].into();
-    st.prayer.found = None;
-    st.settings.prayer.follow_location = scene != Scene::PrayerWorld;
-    st.prayer.suggested = false;
-    st.prayer.locate = Locate::Found { km: 2.0 };
-    st.prayer.located_at = Some(st.unix);
-    st.settings.prayer.follow = if scene == Scene::PrayerMuhammadiyah { PrayerFollow::Muhammadiyah } else { PrayerFollow::Kemenag };
-    st.prayer.picking = matches!(scene, Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerPickerFollow);
-    st.prayer.query = match scene {
-        Scene::PrayerPicker => "band".into(),
-        Scene::PrayerPickerWorld => "edin".into(),
-        _ => String::new(),
-    };
-    let site = st.prayer_site().expect("the place's site");
-    let today = site.local_day(st.unix);
-    let ashar = poni_core::prayer::day_times(&site, today).expect("today's times").ashar;
-    // PONI_SELFTEST_PRAYER_AT=HH:MM: the Prayer page at that time of
-    // Jakarta's day instead (pictures of the night side: the moon on the arc).
-    let at = std::env::var("PONI_SELFTEST_PRAYER_AT").ok().filter(|_| scene == Scene::Page(PageKind::Prayer)).and_then(|v| {
-        let (h, m) = v.trim().split_once(':')?;
-        Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
-    });
-    st.prayer.clock_shift = match at {
-        Some(secs) => site.midnight(today) + secs - st.unix,
-        None => ashar - 8 * 60 - st.unix,
-    };
-    st.prayer.handled_until = Some(st.prayer_now());
-    st.prayer.adzan = scene == Scene::PrayerNotice;
-    if scene == Scene::PrayerNotice {
-        let place = st.prayer.place.as_ref().map_or(String::new(), |p| p.label.clone());
-        st.notice = Some(Notice {
-            icon: Icon::Moon,
-            color: st.accent,
-            title: crate::pages::prayer::moment_title(poni_core::prayer::Prayer::Ashar),
-            title_dim: String::new(),
-            subtitle: format!("{} \u{b7} {place}", site.hhmm(ashar)),
-            until,
-            action: Some(NoticeAction::OpenPage(PageKind::Prayer)),
-            inline: Some(InlineAction::StopAdzan),
-            reveal: None,
-        });
-    }
-}
-
-const SAMPLE_PLACES: &str = r#"{"places":[
-    {"id":"jakarta","label":"Kota Jakarta","kind":"kota","prov":"DKI Jakarta","lat":-6.1833,"lng":106.8333,"tz":"Asia/Jakarta"},
-    {"id":"banda-aceh","label":"Kota Banda Aceh","kind":"kota","prov":"Aceh","lat":5.55,"lng":95.3167,"tz":"Asia/Jakarta"},
-    {"id":"bandar-lampung","label":"Kota Bandar Lampung","kind":"kota","prov":"Lampung","lat":-5.4167,"lng":105.2667,"tz":"Asia/Jakarta"},
-    {"id":"kab-bandung","label":"Kab. Bandung","kind":"kab","prov":"Jawa Barat","lat":-7.0167,"lng":107.5333,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"bandung","label":"Kota Bandung","kind":"kota","prov":"Jawa Barat","lat":-6.9,"lng":107.6167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"kab-bandung-barat","label":"Kab. Bandung Barat","kind":"kab","prov":"Jawa Barat","lat":-6.85,"lng":107.5167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"makkah","label":"Makkah","kind":"abroad","prov":"Arab Saudi","lat":21.4225,"lng":39.8261,"tz":"Asia/Riyadh","method":"ummalqura"}
-]}"#;
 
 fn fake_power(plugged: bool) -> PowerState {
     PowerState { has_battery: true, percent: 76, charging: plugged, on_ac: plugged, saver: false }
@@ -1435,12 +1151,8 @@ fn under_wine() -> bool {
     unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some()) }
 }
 
-/// What the Script page reads in its self-test scenes.
-const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll show you the Shelf, and how to send a file to your phone.\n\n\
-Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
-No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
-
-const SCENES: [Scene; 151] = [
+/// Screens reachable in the local build.
+const SCENES: &[Scene] = &[
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1449,10 +1161,8 @@ const SCENES: [Scene; 151] = [
     Scene::VolumeHud,
     Scene::ChargingHud,
     Scene::BluetoothHud,
-    Scene::HealthNotice,
     Scene::Page(PageKind::Media),
     Scene::Page(PageKind::Focus),
-    Scene::Page(PageKind::Health),
     Scene::Page(PageKind::Shelf),
     Scene::ShelfDrop,
     Scene::ShelfPhone,
@@ -1465,14 +1175,12 @@ const SCENES: [Scene; 151] = [
     Scene::OyenzaSignedOut,
     Scene::Page(PageKind::Today),
     Scene::TabClick,
-    Scene::HealthSignedOut,
     Scene::OyenzaMoney,
     Scene::OyenzaMoneyShown,
     Scene::OyenzaBill,
     Scene::Page(PageKind::Oyenza),
     Scene::OyenzaSignIn,
     Scene::OyenzaSaved,
-    Scene::HealthSignedIn,
     Scene::GearClick,
     Scene::SettingsSigningIn,
     Scene::SettingsSignedIn,
@@ -1490,19 +1198,6 @@ const SCENES: [Scene; 151] = [
     Scene::ShelfPairedPhones,
     Scene::PairedNotice,
     Scene::SystemGpu,
-    // The Add-ons page: off (the "+" tab), then each state of a download.
-    Scene::Page(PageKind::Addons),
-    Scene::AddonsDownloading,
-    Scene::AddonsOn,
-    Scene::AddonsOffline,
-    Scene::AddonsFailed,
-    // Prayer times on, its clock 8 minutes before today's Ashar in Jakarta.
-    Scene::Page(PageKind::Prayer),
-    Scene::PrayerPicker,
-    Scene::PrayerCountdown,
-    Scene::PrayerNotice,
-    Scene::PrayerPickerWorld,
-    Scene::PrayerWorld,
     Scene::OyenzaYesterday,
     Scene::OyenzaTomorrow,
     Scene::OyenzaMoneyOut,
@@ -1510,19 +1205,11 @@ const SCENES: [Scene; 151] = [
     Scene::GameStatsAllow,
     Scene::SystemGames,
     Scene::SystemGamesAllow,
-    Scene::JaOffer,
-    Scene::JaGetting,
     // Appended so the numbers above stay. Every theme runs them; the Pill
     // theme draws the first two its own way.
     Scene::IdleStatus,
     Scene::MediaLyric,
     Scene::LowBatteryHud,
-    // The Script page: empty, then partway through a reading.
-    Scene::Page(PageKind::Script),
-    Scene::ScriptReading,
-    Scene::HealthStale,
-    // ...and with the recorder installed (Record by Paste).
-    Scene::ScriptRecorder,
     // The whole PC's power: read from the power supply, then estimated.
     Scene::SystemPower,
     Scene::SystemPowerEstimate,
@@ -1533,13 +1220,6 @@ const SCENES: [Scene; 151] = [
     Scene::AsidePeek,
     Scene::AsideHud,
     Scene::SettingsAsideStay,
-    // New versions: the island's notice, "Updated to", Settings offering
-    // one, and the Update sheet before and after the Setup is in.
-    Scene::UpdateNotice,
-    Scene::UpdatedNotice,
-    Scene::SettingsUpdate,
-    Scene::UpdateSheet,
-    Scene::UpdateReady,
     // The Today page signed in: the day, no app switched on, and a server
     // without the day (signed out, `Page(Today)` above shows the sign-in card).
     Scene::TodayDay,
@@ -1547,104 +1227,22 @@ const SCENES: [Scene; 151] = [
     Scene::TodayTiles,
     Scene::TodayOff,
     Scene::TodayPicked,
-    // The Stocks add-on: the IHSG's day, a stock's year, the search and
-    // edit mode, all on a made-up market (`stocks::sample`).
-    Scene::Page(PageKind::Stocks),
-    Scene::StocksPicked,
-    Scene::StocksSearch,
-    Scene::StocksEdit,
-    // Oyenza Studio Recorder installed: the Record page's choices and the
-    // recording, the closed island while it records and while paused, and
-    // the Add-ons page with Screen recorder's row.
-    Scene::Page(PageKind::Record),
-    Scene::RecordLive,
-    Scene::RecordActivity,
-    Scene::RecordPaused,
-    Scene::AddonsRecorder,
-    // The Downloader: the Downloads page with a download running, one
-    // waiting, one done and one failed, then empty; the Add-ons page with
-    // its row; and the closed island while it downloads.
-    Scene::Page(PageKind::Downloads),
-    Scene::DownloadsEmpty,
-    Scene::AddonsDownloader,
-    Scene::DownloadActivity,
-    // The prayer countdown's OK, pressed: the closed island sings again.
-    Scene::PrayerOk,
     // Notifications (the Store copy): a message on the closed island (shown,
     // and waiting for Show), then its page once Windows allows it, before
     // Windows was asked, and with no package.
     Scene::MessageNotice,
     Scene::MessageHidden,
+    Scene::Page(PageKind::Control),
     Scene::Page(PageKind::Notifications),
     Scene::NotifyAsk,
     Scene::NotifyNoPackage,
-    // The AI tab, with Studio Pro after Focus, in every picture the page has
-    // (`AiPicture::ALL`): plans, troubles, nothing found, the first look,
-    // Oyenza Inference connecting and connected, the Services list and a
-    // key being typed there.
-    Scene::Ai(AiPicture::Plans),
-    Scene::Ai(AiPicture::Troubles),
-    Scene::Ai(AiPicture::Empty),
-    Scene::Ai(AiPicture::Looking),
-    Scene::Ai(AiPicture::Connect),
-    Scene::Ai(AiPicture::Inference),
-    Scene::Ai(AiPicture::Services),
-    Scene::Ai(AiPicture::Key),
-    // Its heads-up notices on the closed island.
-    Scene::AiNotice,
-    Scene::AiNoticeOut,
-    // The IELTS add-on: signed out, the ladder, Oyen talking, an answer
-    // recording, Part 2's card, the result and a blocked microphone, all
-    // made up (`ielts::Coach::sample`).
-    Scene::IeltsSignedOut,
-    Scene::Page(PageKind::Ielts),
-    Scene::IeltsTalking,
-    Scene::IeltsRecording,
-    Scene::IeltsCueCard,
-    Scene::IeltsResult,
-    Scene::IeltsMicDenied,
     // Settings' tabs row with two of the island's pages off the row, then in
     // the Store copy, with Notifications' chip.
     Scene::SettingsTabs,
     Scene::SettingsTabsStore,
-    // Meeting notes: the page before a meeting (the notes saved last), Oyen
-    // listening, writing, the notes, and the closed island while he listens,
-    // all made up (`seed_notes`).
-    Scene::Page(PageKind::Notes),
-    Scene::NotesListening,
-    Scene::NotesWriting,
-    Scene::NotesReady,
-    Scene::NotesActivity,
-    Scene::NotesPro,
-    Scene::NotesProRequired,
-    // The Add-ons page signed out, without Pro: no Downloader row.
-    Scene::AddonsPro,
     // The island dragged along the top edge, closed, then open at the edge.
     Scene::IslandDrag,
     Scene::IslandOpenAtEdge,
-    Scene::AddonsAbout,
-    Scene::AddonsAboutSignedIn,
-    Scene::AddonsProUntil,
-    Scene::IeltsProRequired,
-    // Prayer times following Muhammadiyah (its times and the KHGT date), and
-    // the place picker before anything is typed: the Kemenag / Muhammadiyah row.
-    Scene::PrayerMuhammadiyah,
-    Scene::PrayerPickerFollow,
-    // The Caffeine add-on on made-up days, each on a clock held at its own
-    // time (`caffeine::picture`): a day at 15:42 with its last call passed,
-    // Add a drink's kinds and a 2-shot es kopi susu, an empty morning and
-    // a late day over the limit.
-    Scene::Page(PageKind::Caffeine),
-    Scene::CaffeineKinds,
-    Scene::CaffeineAdd,
-    Scene::CaffeineEmpty,
-    Scene::CaffeineLate,
-    // Meeting notes' live words, all made up (`seed_notes`, nothing records
-    // and no line is opened): the words while Oyen listens, the same while
-    // the line reconnects, and the page before a meeting with the switch on.
-    Scene::NotesLive,
-    Scene::NotesLiveAgain,
-    Scene::NotesLiveSwitch,
 ];
 
 impl Scene {
@@ -2311,439 +1909,6 @@ pub fn fetch_phone_page(url: &str) -> (bool, String) {
     }
 }
 
-// ---------------------------------------------------------------- the IELTS turn
-
-/// The key the run's calls carry (never a real one).
-const IELTS_KEY: &str = "oyzd_selftest_not_a_real_key_0000000000000000000";
-/// A step's budget: the ladder, Oyen's intro, the verdict, Udahan.
-const IELTS_STEP_S: f64 = 20.0;
-const IELTS_SESSION: &str = "smoke-1";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IeltsStep {
-    /// Waiting for the ladder (GET /me).
-    Ladder,
-    /// Mulai pressed: waiting for Oyen's intro to end on the person's turn.
-    Intro,
-    /// The answer sent: waiting for the verdict to be said.
-    Verdict,
-    /// Selesai pressed (the server dropped that session with its verdict):
-    /// waiting for the ladder again, then Mulai once more.
-    Again,
-    /// The second session: Udahan at the person's turn.
-    Leave,
-    /// Udahan pressed: waiting for the session's end (DELETE).
-    Ended,
-}
-
-/// `ielts-turn`: after the scenes, the IELTS coach plays one turn end to end
-/// with no microphone and no network. A server of the run's own on
-/// 127.0.0.1 answers `/island/ielts/*` the way catat-server's do, a tone in
-/// a 16 kHz WAV stands in for the microphone, and the app's own coach,
-/// worker, voice (a 0.4 s clip) and files do the rest: the ladder, Mulai,
-/// Oyen's intro, the answer's upload, the verdict and the roast, Selesai and
-/// the ladder again (no DELETE: the server ends a session with its verdict),
-/// then a second session left with Udahan (DELETE). The check reads what the
-/// server saw, the band shown, and the files left.
-struct IeltsRun {
-    seen: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    server: Option<JoinHandle<()>>,
-    step: IeltsStep,
-    /// When the step began (seconds into the run).
-    since: f64,
-    band: Option<f32>,
-    /// DELETEs the server had seen when Udahan was pressed.
-    deleted: usize,
-    started: Instant,
-}
-
-impl IeltsRun {
-    fn begin(app: &mut App) -> IeltsRun {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut run = IeltsRun { seen: seen.clone(), stop: stop.clone(), server: None, step: IeltsStep::Ladder, since: 0.0, band: None, deleted: 0, started: Instant::now() };
-        let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(l) => l,
-            Err(e) => {
-                run.note(format!("no listener ({e})"));
-                return run;
-            }
-        };
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let _ = listener.set_nonblocking(true);
-        run.server = Some(std::thread::spawn(move || ielts_server(listener, &seen, &stop)));
-        let stand_in = paths::cache_dir().join("ielts-stand-in.wav");
-        let _ = fs::create_dir_all(paths::cache_dir());
-        if let Err(e) = fs::write(&stand_in, poni_core::ielts::tone_wav(2.0, 220.0, poni_core::ielts::RATE)) {
-            run.note(format!("can't write the stand-in answer ({e})"));
-        }
-        crate::pinfo!("selftest: IELTS turn against 127.0.0.1:{port}");
-        app.selftest_ielts_begin(format!("http://127.0.0.1:{port}"), IELTS_KEY.into(), stand_in);
-        run
-    }
-
-    fn note(&self, line: String) {
-        if let Ok(mut s) = self.seen.lock() {
-            s.push(line);
-        }
-    }
-
-    /// One self-test step, `t` seconds into the run: the check once it's over.
-    fn step(&mut self, app: &mut App, t: f64) -> Option<Check> {
-        use crate::commands::IeltsCmd;
-        use poni_core::ielts::Phase as P;
-        let c = &app.st.ielts;
-        let next = match self.step {
-            IeltsStep::Ladder if c.me.is_some() => {
-                app.selftest_ielts(IeltsCmd::Start);
-                Some(IeltsStep::Intro)
-            }
-            IeltsStep::Intro if c.phase == P::Ready => {
-                // Tap to answer, tap to stop: the stand-in is the answer.
-                app.selftest_ielts(IeltsCmd::Mic);
-                app.selftest_ielts(IeltsCmd::Mic);
-                Some(IeltsStep::Verdict)
-            }
-            IeltsStep::Verdict if c.phase == P::Result && !c.talking() => {
-                self.band = c.result.as_ref().map(|v| v.band);
-                app.selftest_ielts(IeltsCmd::Quit);
-                Some(IeltsStep::Again)
-            }
-            IeltsStep::Again if c.phase == P::Home && self.count("GET /island/ielts/me") >= 2 => {
-                app.selftest_ielts(IeltsCmd::Start);
-                Some(IeltsStep::Leave)
-            }
-            IeltsStep::Leave if c.phase == P::Ready => {
-                self.deleted = self.count("DELETE ");
-                app.selftest_ielts(IeltsCmd::Quit);
-                Some(IeltsStep::Ended)
-            }
-            IeltsStep::Ended if self.count("DELETE ") > self.deleted || t - self.since > 3.0 => return Some(self.finish(app, None)),
-            _ => None,
-        };
-        if let Some(n) = next {
-            self.step = n;
-            self.since = t;
-            return None;
-        }
-        let c = &app.st.ielts;
-        let starting = matches!(self.step, IeltsStep::Intro | IeltsStep::Leave);
-        let stuck = c.phase == P::Stuck || c.me_problem.is_some() || (starting && c.phase == P::Home && c.problem.is_some());
-        if stuck || t - self.since > IELTS_STEP_S {
-            let why = c.problem.or(c.me_problem).map_or_else(|| format!("{:?}", c.phase), |p| format!("{p:?}"));
-            return Some(self.finish(app, Some(format!("stopped at {:?} ({why})", self.step))));
-        }
-        None
-    }
-
-    fn count(&self, prefix: &str) -> usize {
-        self.seen.lock().map_or(0, |s| s.iter().filter(|l| l.starts_with(prefix)).count())
-    }
-
-    fn finish(&mut self, app: &mut App, stopped: Option<String>) -> Check {
-        let ms = self.started.elapsed().as_millis();
-        // Counted before the add-on goes off (which deletes whatever is left).
-        let left = app.selftest_ielts_files();
-        app.selftest_ielts_end();
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(h) = self.server.take() {
-            let _ = h.join();
-        }
-        let _ = fs::remove_file(paths::cache_dir().join("ielts-stand-in.wav"));
-        let seen = self.seen.lock().map(|s| s.clone()).unwrap_or_default();
-        let has = |want: &str| seen.iter().any(|l| l == want);
-        let deletes = seen.iter().filter(|l| l.starts_with("DELETE ")).count();
-        // Wine has no WinRT HttpClient (Windows.Web.Http): nothing reaches the
-        // server there, and the run is Windows CI's to judge.
-        let wine = under_wine() && seen.is_empty() && self.step == IeltsStep::Ladder;
-        let turned = stopped.is_none()
-            && has("GET /island/ielts/me key tz")
-            && has("POST /island/ielts/session key level=1 spice=2 tz")
-            && has("POST /island/ielts/session/smoke-1/answer key wav=16000/1/16 2.0s")
-            && has("DELETE /island/ielts/session/smoke-1 key")
-            && deletes == 1
-            && self.band == Some(6.5)
-            && left == 0;
-        let ok = turned || wine;
-        let band = self.band.map_or("none".into(), poni_core::ielts::fmt_band);
-        let note = if wine { "Wine has no WinRT HttpClient, so this runs on Windows only; " } else { "" };
-        let detail = format!("{note}{}server saw [{}]; band shown {band}; files left in ielts/: {left}; {ms} ms", stopped.map_or(String::new(), |s| format!("{s}; ")), seen.join(" | "));
-        crate::pinfo!("selftest: ielts-turn {}: {detail}", if ok { "ok" } else { "FAILED" });
-        check("ielts-turn", ok, detail)
-    }
-}
-
-/// What `GET /me` answers in the run: level 1 open, none played today.
-const IELTS_ME: &str = r#"{"levels":[{"n":1,"name":"Pemanasan","blurb":"Part 1.","target":5.0,"parts":[1],"unlocked":true,"best":null},
-{"n":2,"name":"Lumayan","blurb":"Part 1 + 2.","target":5.5,"parts":[1,2],"unlocked":false,"best":null}],"level":1,"voice":true,"today":{"used":0,"cap":5}}"#;
-
-/// The IELTS routes as catat-server answers them, for one session, until
-/// `stop`. What each request carried goes into `seen`, one line each. The
-/// answers are written as text (this ships in poni.exe: no `json!` code).
-fn ielts_server(listener: std::net::TcpListener, seen: &Mutex<Vec<String>>, stop: &AtomicBool) {
-    use std::io::{Read, Write};
-    let voice = poni_core::ielts::b64_encode(&poni_core::ielts::tone_wav(0.4, 440.0, poni_core::ielts::RATE));
-    let clip = |text: &str| format!(r#"{{"text":"{text}","lang":"en","audio":{{"mime":"audio/wav","b64":"{voice}"}}}}"#);
-    let session = format!("/island/ielts/session/{IELTS_SESSION}");
-    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-        let Ok((mut c, _)) = listener.accept() else {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            continue;
-        };
-        let _ = c.set_nonblocking(false);
-        let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-        // The headers, then as much body as Content-Length says.
-        let (mut buf, mut chunk, mut continued) = (Vec::new(), [0u8; 16 * 1024], false);
-        let (head, body) = loop {
-            match c.read(&mut chunk) {
-                Ok(0) | Err(_) => break (String::new(), Vec::new()),
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            }
-            let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
-            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-            let len = head.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
-            if head.contains("expect: 100-continue") && !continued {
-                continued = true;
-                let _ = c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-            }
-            if buf.len() >= end + 4 + len {
-                break (String::from_utf8_lossy(&buf[..end]).into_owned(), buf[end + 4..end + 4 + len].to_vec());
-            }
-        };
-        let mut first = head.lines().next().unwrap_or("").split_whitespace();
-        let (method, full) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
-        let (path, query) = full.split_once('?').map_or((full.clone(), String::new()), |(p, q)| (p.to_string(), q.to_string()));
-        let key = head.lines().any(|l| l.split_once(':').is_some_and(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.trim() == format!("Bearer {IELTS_KEY}")));
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-        let mut line = format!("{method} {path} {}", if key { "key" } else { "no key" });
-        let (status, answer) = match (method.as_str(), path.as_str()) {
-            ("GET", "/island/ielts/me") => {
-                if query.contains("tz=") {
-                    line.push_str(" tz");
-                }
-                (200, IELTS_ME.to_string())
-            }
-            ("POST", "/island/ielts/session") => {
-                let tz = json["tz"].as_str().is_some_and(|t| !t.is_empty());
-                line.push_str(&format!(" level={} spice={}{}", json["level"], json["spice"], if tz { " tz" } else { "" }));
-                let turn = format!(
-                    r#"{{"part":1,"kind":"intro","expect":"answer","max_secs":30,"prep_secs":0,"cue_card":null,"say":[{},{{"text":"Where are you from?","lang":"en","audio":null}}]}}"#,
-                    clip("Hi, I'm Oyen. Let's begin.")
-                );
-                (200, format!(r#"{{"id":"{IELTS_SESSION}","turn":{turn},"fillers":[{}]}}"#, clip("Hmm, bentar ya.")))
-            }
-            ("POST", p) if p == format!("{session}/answer") => {
-                let wav = json["audio"]["b64"].as_str().and_then(poni_core::ielts::b64_decode).and_then(|b| poni_core::ielts::wav_info(&b));
-                let mime = json["audio"]["mime"].as_str() == Some("audio/wav");
-                match wav.filter(|_| mime) {
-                    Some(w) => line.push_str(&format!(" wav={}/{}/{} {:.1}s", w.rate, w.channels, w.bits, w.secs)),
-                    None => line.push_str(" no wav"),
-                }
-                // The verdict turn says closing, roast and the level; the result repeats the roast.
-                let turn = format!(
-                    r#"{{"part":0,"kind":"verdict","expect":"none","max_secs":0,"prep_secs":0,"cue_card":null,"say":[{},{},{}]}}"#,
-                    clip("That's the end of the test."),
-                    clip("Not bad at all."),
-                    clip("Level 2 is open.")
-                );
-                let criteria = r#"{"fc":{"band":6.5,"note":"Lancar."},"lr":{"band":6.0,"note":"Lumayan."},"gra":{"band":6.5,"note":"Aman."},"p":{"band":7.0,"note":"Jelas."}}"#;
-                let result = format!(
-                    r#"{{"band":6.5,"criteria":{criteria},"roast":{},"tips":["Satu.","Dua.","Tiga."],"level":{{"before":1,"after":2,"unlocked":true}},"best":6.5}}"#,
-                    clip("Not bad at all.")
-                );
-                (200, format!(r#"{{"heard":"I'm from Bandung.","done":true,"turn":{turn},"result":{result}}}"#))
-            }
-            ("DELETE", p) if p == session => (200, r#"{"ok":true}"#.to_string()),
-            _ => (404, r#"{"error":"not_found"}"#.to_string()),
-        };
-        if let Ok(mut s) = seen.lock() {
-            s.push(line);
-        }
-        let _ = c.write_all(format!("HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes());
-    }
-}
-
-/// `notes-turn`: after the IELTS turn, a made-up meeting is handed over end
-/// to end with no microphone and no network. Two parts of a tone in 16 kHz
-/// WAV stand in for what the microphone and the PC's sound would have made,
-/// and a server of the run's own on 127.0.0.1 answers `/island/notes/*` the
-/// way catat-server's do. The app's own sender does the rest: the start,
-/// both parts as raw bytes, the finish, the asking, the notes saved as
-/// Markdown, the audio deleted, the server told to let go. The check reads
-/// what the server saw, the file saved and the audio left.
-struct NotesRun {
-    seen: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    server: Option<JoinHandle<()>>,
-    dir: PathBuf,
-    started: Instant,
-}
-
-/// The run's meeting on its server, and the key it takes.
-const NOTES_ID: &str = "n-1";
-const NOTES_KEY: &str = "oyzd_selftest";
-/// How long the turn may take: one ask after the 4 s wait, on a slow runner.
-const NOTES_TURN_S: f64 = 30.0;
-
-impl NotesRun {
-    fn begin(app: &mut App) -> NotesRun {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let dir = paths::notes_audio_dir().join("meeting-selftest");
-        let mut run = NotesRun { seen: seen.clone(), stop: stop.clone(), server: None, dir: dir.clone(), started: Instant::now() };
-        let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(l) => l,
-            Err(e) => {
-                run.note(format!("no listener ({e})"));
-                return run;
-            }
-        };
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let _ = listener.set_nonblocking(true);
-        run.server = Some(std::thread::spawn(move || notes_server(listener, &seen, &stop)));
-        let _ = fs::create_dir_all(&dir);
-        let rate = poni_core::notes::RATE;
-        let parts = vec![dir.join("part-000.wav"), dir.join("part-001.wav")];
-        for (path, secs) in parts.iter().zip([2.0, 1.0]) {
-            if let Err(e) = fs::write(path, poni_core::ielts::tone_wav(secs, 220.0, rate)) {
-                run.note(format!("can't write a stand-in part ({e})"));
-            }
-        }
-        crate::pinfo!("selftest: notes turn against 127.0.0.1:{port}");
-        // The recording alone is handed over: no live words, whatever the last scene showed.
-        app.st.settings.notes_live = false;
-        app.selftest_notes_begin(format!("http://127.0.0.1:{port}"), NOTES_KEY.into(), crate::services::notes::Take { dir, parts, secs: 3.0 });
-        run
-    }
-
-    fn note(&self, line: String) {
-        if let Ok(mut s) = self.seen.lock() {
-            s.push(line);
-        }
-    }
-
-    /// One self-test step, `t` seconds into the run: the check once it's over.
-    fn step(&mut self, app: &mut App, t: f64) -> Option<Check> {
-        use poni_core::notes::Phase as P;
-        match &app.st.notes.phase {
-            P::Ready => Some(self.finish(app, None)),
-            P::Failed(p) => {
-                let why = format!("{p:?}");
-                Some(self.finish(app, Some(why)))
-            }
-            _ if t > NOTES_TURN_S => Some(self.finish(app, Some(format!("still {:?} after {NOTES_TURN_S} s", app.st.notes.phase)))),
-            _ => None,
-        }
-    }
-
-    fn finish(&mut self, app: &mut App, failed: Option<String>) -> Check {
-        let ms = self.started.elapsed().as_millis();
-        let saved = app.st.notes.last.as_ref().map(|s| s.file.clone());
-        let md = saved.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
-        let audio_left = self.dir.exists();
-        app.selftest_notes_end();
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(h) = self.server.take() {
-            let _ = h.join();
-        }
-        let _ = fs::remove_dir_all(&self.dir);
-        let seen = self.seen.lock().map(|s| s.clone()).unwrap_or_default();
-        let has = |want: &str| seen.iter().any(|l| l == want);
-        // Wine has no WinRT HttpClient (Windows.Web.Http): nothing reaches the
-        // server there, and the run is Windows CI's to judge.
-        let wine = under_wine() && seen.is_empty() && failed.as_deref() == Some("Offline");
-        let wrote = md.contains("# Self-test sync")
-            && md.contains("- [ ] Send the deck (Rina, Friday)")
-            && md.contains("**[0:01] Speaker 1:** Let's start.")
-            && saved.as_deref().is_some_and(|f| f.ends_with("2026-10-29 14.05 Self-test sync.md"));
-        let handed = failed.is_none()
-            && has("POST /island/notes key lang=auto")
-            && has(&format!("POST /island/notes/{NOTES_ID}/part/0 key wav=16000/1/16 2.0s"))
-            && has(&format!("POST /island/notes/{NOTES_ID}/part/1 key wav=16000/1/16 1.0s"))
-            && has(&format!("POST /island/notes/{NOTES_ID}/finish key"))
-            && has(&format!("GET /island/notes/{NOTES_ID} key"))
-            && has(&format!("DELETE /island/notes/{NOTES_ID} key"))
-            && wrote
-            && !audio_left;
-        let ok = handed || wine;
-        let note = if wine { "Wine has no WinRT HttpClient, so this runs on Windows only; " } else { "" };
-        let detail = format!(
-            "{note}{}server saw [{}]; notes {}; audio left: {audio_left}; {ms} ms",
-            failed.map_or(String::new(), |s| format!("stopped at {s}; ")),
-            seen.join(" | "),
-            if wrote { "saved" } else if saved.is_some() { "saved but not as expected" } else { "not saved" }
-        );
-        crate::pinfo!("selftest: notes-turn {}: {detail}", if ok { "ok" } else { "FAILED" });
-        check("notes-turn", ok, detail)
-    }
-}
-
-/// What `GET /island/notes/:id` answers once the run's meeting is written up.
-const NOTES_DONE: &str = r#"{"status":"done","secs":3,"notes":{"title":"Self-test sync","lang":"en","summary":["The deck goes out on Friday."],
-"decisions":["Ship on Friday"],"actions":[{"who":"Rina","what":"Send the deck","when":"Friday"}],"topics":[{"title":"Deck","points":["Two slides left"]}]},
-"transcript":[{"t":1,"who":"Speaker 1","text":"Let's start."},{"t":2,"who":"Rina","text":"I'll send the deck on Friday."}]}"#;
-
-/// The notes routes as catat-server answers them, for one meeting, until
-/// `stop`. What each request carried goes into `seen`, one line each.
-fn notes_server(listener: std::net::TcpListener, seen: &Mutex<Vec<String>>, stop: &AtomicBool) {
-    use std::io::{Read, Write};
-    let meeting = format!("/island/notes/{NOTES_ID}");
-    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-        let Ok((mut c, _)) = listener.accept() else {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            continue;
-        };
-        let _ = c.set_nonblocking(false);
-        let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-        // The headers, then as much body as Content-Length says.
-        let (mut buf, mut chunk, mut continued) = (Vec::new(), [0u8; 16 * 1024], false);
-        let (head, body) = loop {
-            match c.read(&mut chunk) {
-                Ok(0) | Err(_) => break (String::new(), Vec::new()),
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            }
-            let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
-            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-            let len = head.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
-            if head.contains("expect: 100-continue") && !continued {
-                continued = true;
-                let _ = c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-            }
-            if buf.len() >= end + 4 + len {
-                break (String::from_utf8_lossy(&buf[..end]).into_owned(), buf[end + 4..end + 4 + len].to_vec());
-            }
-        };
-        let mut first = head.lines().next().unwrap_or("").split_whitespace();
-        let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
-        let key = head.lines().any(|l| l.split_once(':').is_some_and(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.trim() == format!("Bearer {NOTES_KEY}")));
-        let mut line = format!("{method} {path} {}", if key { "key" } else { "no key" });
-        let (status, answer) = match (method.as_str(), path.as_str()) {
-            ("POST", "/island/notes") => {
-                let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-                line.push_str(&format!(" lang={}", json["lang"].as_str().unwrap_or("?")));
-                (200, format!(r#"{{"id":"{NOTES_ID}","part_max":12582912,"max_secs":10800,"today":{{"used_min":0,"cap_min":240}}}}"#))
-            }
-            ("POST", p) if p.starts_with(&format!("{meeting}/part/")) => {
-                let n: u32 = p.rsplit('/').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-                match poni_core::ielts::wav_info(&body) {
-                    Some(w) => line.push_str(&format!(" wav={}/{}/{} {:.1}s", w.rate, w.channels, w.bits, w.secs)),
-                    None => line.push_str(" no wav"),
-                }
-                (200, format!(r#"{{"next":{},"secs":{}}}"#, n + 1, 3))
-            }
-            ("POST", p) if p == format!("{meeting}/finish") => (202, r#"{"status":"working"}"#.to_string()),
-            ("GET", p) if p == meeting => (200, NOTES_DONE.to_string()),
-            ("DELETE", p) if p == meeting => (200, r#"{"ok":true}"#.to_string()),
-            _ => (404, r#"{"error":"no_notes"}"#.to_string()),
-        };
-        if let Ok(mut s) = seen.lock() {
-            s.push(line);
-        }
-        let _ = c.write_all(format!("HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes());
-    }
-}
-
 // ---------------------------------------------------------------- report
 
 #[derive(Clone, Debug, Serialize)]
@@ -2825,11 +1990,6 @@ enum Phase {
     /// Scene `i` has a song on the closed island; once it rests, drag it
     /// to the right (`Scene::IslandDrag`).
     Drag { i: usize, since: f64 },
-    /// The IELTS coach's one turn against a server of the self-test's own
-    /// (Classic runs only; see [`IeltsRun`]).
-    Ielts { since: f64 },
-    /// After the IELTS turn: one meeting handed over end to end (`NotesRun`).
-    Notes { since: f64 },
     /// The Diorama theme's own pictures of its resting pill, `RESTS[k]`,
     /// each settled like a scene. Diorama runs only: after the scenes and
     /// the Settings window (or the scene deadline), or with
@@ -2867,7 +2027,7 @@ pub struct SelfTest {
     /// the next line on a held clock, one frame per refresh at that rate.
     scroll_hz: Option<f64>,
     dpi_applied: bool,
-    /// PONI_SELFTEST_THEME=oyen|glass|pill|diorama: run every scene in that theme.
+    /// PONI_SELFTEST_THEME=oyen|glass|pill|diorama|sakura|noel: run every scene in that theme.
     theme: Theme,
     /// PONI_SELFTEST_DIORAMA=only, in the Diorama theme: its own pictures
     /// (`RESTS`) and no scene.
@@ -2895,16 +2055,11 @@ pub struct SelfTest {
     /// them, and the page forgets thumbnails of items that left).
     shelf_items: Vec<ShelfItem>,
     shelf_thumbs: Vec<(String, Option<Image>)>,
-    /// The real add-on download (PONI_SELFTEST_ADDONS=download), running beside the scenes.
-    addon_fetch: Option<std::sync::mpsc::Receiver<(bool, String)>>,
     /// Show over games' frame count, run on Poni's own frames: Windows' frame
     /// log must deliver them (PONI_SELFTEST_FRAMES=required on Windows CI,
     /// which runs as admin).
     frames: Option<crate::services::frames::Frames>,
-    /// The IELTS one-turn run, while it goes.
-    ielts: Option<IeltsRun>,
-    /// The meeting-notes run, while it goes.
-    notes: Option<NotesRun>,
+
 }
 
 /// Transitions recorded in animation mode: (name, from, to).
@@ -2938,6 +2093,8 @@ impl SelfTest {
             Ok("glass") => Theme::Glass,
             Ok("pill") => Theme::Pill,
             Ok("diorama") => Theme::Diorama,
+            Ok("sakura") => Theme::Sakura,
+            Ok("noel") => Theme::Noel,
             _ => Theme::Classic,
         };
         let diorama_run = std::env::var("PONI_SELFTEST_DIORAMA").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
@@ -2980,10 +2137,7 @@ impl SelfTest {
             renderer: "software",
             shelf_items: Vec::new(),
             shelf_thumbs: Vec::new(),
-            addon_fetch: None,
             frames: None,
-            ielts: None,
-            notes: None,
         }
     }
 
@@ -2993,11 +2147,6 @@ impl SelfTest {
         // readings); before the scene clock starts, as it takes a moment.
         let (ok, detail) = system_readings(crate::services::sysmon::probe());
         self.checks.push(check("system-readings", ok, detail));
-        // Every picture the AI page has is a scene (the Mac renders take
-        // them all from the same list), so a new one can't go unseen here.
-        let missing: Vec<&str> = AiPicture::ALL.into_iter().filter(|p| !SCENES.contains(&Scene::Ai(*p))).map(AiPicture::name).collect();
-        let detail = if missing.is_empty() { format!("all {} of the AI page's pictures", AiPicture::ALL.len()) } else { format!("no scene for {}", missing.join(", ")) };
-        self.checks.push(check("ai-pictures", missing.is_empty(), detail));
         // Show over games: count Poni's own frames through the whole run.
         let required = std::env::var("PONI_SELFTEST_FRAMES").is_ok_and(|v| v.trim().eq_ignore_ascii_case("required"));
         match crate::services::frames::Frames::start_selftest(std::process::id()) {
@@ -3071,29 +2220,8 @@ impl SelfTest {
             let works = crate::services::romanize::analyzer_works();
             self.checks.push(check("japanese-analyzer", works.is_ok(), works.err().unwrap_or_else(|| "Windows' analyzer reads Japanese".into())));
         }
-        // PONI_SELFTEST_JA_DICT=<file> (CI passes the repo's copy): Oyen
-        // Poni's own dictionary, put where the Japanese readings add-on keeps
-        // it, so the run reads Japanese the way a PC with the add-on does.
-        if let Ok(src) = std::env::var("PONI_SELFTEST_JA_DICT") {
-            let file = &JAPANESE_READINGS.files[0];
-            let to = crate::services::addons::file_path(&JAPANESE_READINGS, file.name);
-            let placed = fs::read(src.trim()).map_err(|e| format!("{}: {e}", src.trim())).and_then(|b| {
-                if !file.matches(&b) {
-                    return Err(format!("{} bytes, not the dictionary the add-on pins", b.len()));
-                }
-                to.parent().map(fs::create_dir_all).transpose().map_err(|e| e.to_string())?;
-                fs::write(&to, &b).map_err(|e| e.to_string())
-            });
-            self.checks.push(check("ja-readings-file", placed.is_ok(), placed.map_or_else(|e| e, |_| format!("{} in the add-on's folder", file.name))));
-        }
-        let (ruby, wants_ja_readings) = if japanese && analyzer == "off" {
-            let read = crate::services::romanize::own_song(&texts);
-            (read.ruby, read.wants_ja_readings)
-        } else if japanese && analyzer == "kana" {
-            // A PC without Windows' Japanese data or the add-on: kana lines
-            // read, and the Music page offers the add-on.
-            let kana = |t: &str| if poni_core::romanize::needs_roman(t) { poni_core::romanize::japanese_kana_ruby(t).unwrap_or_default() } else { Vec::new() };
-            (texts.iter().map(|t| kana(t)).collect(), true)
+        let (ruby, wants_ja_readings) = if japanese && matches!(analyzer.as_str(), "off" | "kana") {
+            (crate::services::romanize::kana_song(&texts).ruby, false)
         } else {
             // Read on a thread in the multithreaded apartment, the way the
             // lyrics worker reads a real song (the UI thread here is
@@ -3118,7 +2246,7 @@ impl SelfTest {
             for (line, p) in parsed.lines.iter().zip(&ruby) {
                 crate::pinfo!("selftest: [{lang}] {} -> {}", line.text, read(p));
             }
-            let ok = if matches!(analyzer.as_str(), "required" | "off") { lines_read == needing } else { lines_read > 0 };
+            let ok = if analyzer == "required" { lines_read == needing } else { lines_read > 0 };
             self.checks.push(check("lyrics-pronunciation", ok, format!("{lines_read} of {needing} {lang} lines read in Latin letters")));
         }
         self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby, wants_ja_readings };
@@ -3143,36 +2271,18 @@ impl SelfTest {
         };
         self.checks.push(check("notifications", ok, detail));
 
-        // PONI_SELFTEST_ADDONS=download (Windows CI): fetch every add-on's files
-        // from their releases and check each against the size and SHA-256 built in.
-        if std::env::var("PONI_SELFTEST_ADDONS").is_ok_and(|v| v.trim() == "download") {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let dir = paths::addons_dir().join("selftest-download");
-            let _ = std::thread::Builder::new().name("selftest-addon".into()).spawn(move || {
-                let (mut ok, mut said) = (true, Vec::new());
-                for a in poni_core::addons::ALL {
-                    // An add-on whose files aren't on their release yet (the
-                    // Downloader until addon-downloader-1 is published) has
-                    // nothing to check; its switch says so (`Status::Unpinned`).
-                    if !a.pinned() {
-                        said.push(format!("{}: not pinned yet", a.id));
-                        continue;
-                    }
-                    let (fine, detail) = crate::services::addons::fetch_for_selftest(a, &dir);
-                    ok &= fine;
-                    said.push(format!("{}: {detail}", a.id));
-                }
-                let _ = tx.send((ok, said.join("; ")));
-            });
-            self.addon_fetch = Some(rx);
-        }
     }
 
     /// Called every ~50 ms; returns Some(exit code) when finished.
     pub fn step(&mut self, app: &mut App) -> Option<i32> {
         if !self.dpi_applied {
-            let (ok, detail) = app.selftest_phone_drop();
-            self.checks.push(check("phone-drop-server", ok, detail));
+            // The visual suite can also run in a sandbox without loopback.
+            if std::env::var("PONI_SELFTEST_OFFLINE").as_deref() == Ok("1") {
+                crate::pinfo!("selftest: offline, skipping the Phone drop server probe");
+            } else {
+                let (ok, detail) = app.selftest_phone_drop();
+                self.checks.push(check("phone-drop-server", ok, detail));
+            }
             self.dpi_applied = true;
             if let Some(dpi) = self.dpi {
                 crate::pinfo!("selftest: rendering at {dpi} DPI ({:.0} %)", dpi as f32 / 96.0 * 100.0);
@@ -3184,13 +2294,11 @@ impl SelfTest {
         self.renderer = app.renderer();
         let now = clock::mono();
         let elapsed = self.t0.elapsed().as_secs_f64();
-        // The IELTS run keeps its own time (each of its steps has a budget),
-        // and so do the Diorama theme's pictures (each has a scene's time to
-        // settle): they come after a whole Pill run's worth of scenes.
+        // Diorama pictures have a separate settling deadline.
         if elapsed > SCENE_DEADLINE
             && !matches!(
                 self.phase,
-                Phase::Finish { .. } | Phase::Done(_) | Phase::Anim { .. } | Phase::Loop | Phase::Scroll | Phase::Ielts { .. } | Phase::Notes { .. } | Phase::Rests { .. }
+                Phase::Finish { .. } | Phase::Done(_) | Phase::Anim { .. } | Phase::Loop | Phase::Scroll | Phase::Rests { .. }
             )
         {
             let at = match &self.phase {
@@ -3326,37 +2434,9 @@ impl SelfTest {
                 // then General and Appearance light.
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
-                // AI usage takes Studio Pro: its section as an account with Pro has it.
-                let ai = crate::settings_window::Section::Ai;
-                if !list.contains(&(ai, false)) {
-                    list.push((ai, false));
-                }
-                // Prayer times has a section only while its add-on is on: as it is then.
-                let prayer = crate::settings_window::Section::Prayer;
-                if !list.contains(&(prayer, false)) {
-                    list.push((prayer, false));
-                }
                 match list.get(k) {
                     Some(&(section, light)) => {
-                        let was = (app.st.oyenza.link.clone(), app.st.oyenza.pro);
-                        if section == ai {
-                            app.st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-                            app.st.oyenza.pro = Some(true);
-                        }
-                        let prayer_was = (app.st.addons.get(PRAYER_TIMES.id).cloned(), app.st.prayer.places.clone());
-                        if section == prayer {
-                            app.st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-                            app.st.prayer.places.get_or_insert_with(|| std::sync::Arc::new(PlaceList::parse(SAMPLE_PLACES).expect("sample places")));
-                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
-                        (app.st.oyenza.link, app.st.oyenza.pro) = was;
-                        if section == prayer {
-                            match prayer_was.0 {
-                                Some(a) => app.st.addons.insert(PRAYER_TIMES.id, a),
-                                None => app.st.addons.remove(PRAYER_TIMES.id),
-                            };
-                            app.st.prayer.places = prayer_was.1;
-                        }
                         let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
                         let sized = w > 0 && h > 0 && px.len() == (w as usize) * (h as usize) * 4;
                         // The card is opaque where the sidebar meets the content.
@@ -3485,22 +2565,6 @@ impl SelfTest {
                     self.phase = Phase::Settle { i, since: now, steps: 0, stable: 0 };
                 }
             }
-            Phase::Ielts { since } => {
-                let run = self.ielts.get_or_insert_with(|| IeltsRun::begin(app));
-                if let Some(c) = run.step(app, now - since) {
-                    self.ielts = None;
-                    self.checks.push(c);
-                    self.phase = Phase::Notes { since: clock::mono() };
-                }
-            }
-            Phase::Notes { since } => {
-                let run = self.notes.get_or_insert_with(|| NotesRun::begin(app));
-                if let Some(c) = run.step(app, now - since) {
-                    self.notes = None;
-                    self.checks.push(c);
-                    self.phase = self.after_scenes(clock::mono());
-                }
-            }
             Phase::Rests { k, since, steps, stable } => {
                 // As a scene settles: the picture's state on every step, and
                 // the capture once the island rests in it.
@@ -3557,10 +2621,7 @@ impl SelfTest {
 
     /// After the scenes and the Settings window's pictures.
     fn after_window(&self, now: f64) -> Phase {
-        // One IELTS turn end to end, in the plain Classic runs.
-        if self.theme == Theme::Classic && self.glass.is_none() {
-            Phase::Ielts { since: now }
-        } else if self.theme == Theme::Diorama {
+        if self.theme == Theme::Diorama {
             // The Diorama theme's own pictures of its resting pill.
             Phase::Rests { k: 0, since: now, steps: 0, stable: 0 }
         } else {
@@ -3751,6 +2812,8 @@ impl SelfTest {
                 Theme::Oyen => crate::oyen::ORANGE,
                 // Diorama's own, as the app keeps it (`theme_accent`).
                 Theme::Diorama => poni_core::look::DIORAMA_ACCENT,
+                Theme::Sakura => poni_core::look::SAKURA_ACCENT,
+                Theme::Noel => poni_core::look::NOEL_ACCENT,
                 _ => palette::BLUE,
             };
         }
@@ -3799,7 +2862,13 @@ impl SelfTest {
         // Hide in full-screen apps (the default), except in the Stay on top scene.
         st.settings.hide_in_fullscreen = scene != Scene::SettingsStayOnTop;
         // Every tab in the row, except in the scene that hides two.
-        st.settings.hidden_tabs = if scene == Scene::SettingsTabs { vec!["today".into(), "tasks".into()] } else { Vec::new() };
+        st.settings.hidden_tabs = if scene == Scene::SettingsTabs {
+            vec!["today".into(), "tasks".into()]
+        } else if scene.page() == Some(PageKind::System) {
+            Vec::new()
+        } else {
+            vec!["system".into()]
+        };
         // Step aside is off in the app since 0.2.6; the self-test keeps drawing what's left of it.
         st.settings.step_aside = scene != Scene::SettingsAsideStay;
         // In the middle, except where the drag left it (`Phase::Drag`) and at the right edge.
@@ -3808,18 +2877,7 @@ impl SelfTest {
             Scene::IslandOpenAtEdge => Some(1.0),
             _ => None,
         };
-        // A later version offered, only where Settings shows it. A copy from
-        // GitHub reads the update file itself, so Settings has Check now.
-        let looks = crate::state::UpdateView { looks: true, ..Default::default() };
-        st.update = match scene {
-            Scene::SettingsUpdate | Scene::UpdateSheet | Scene::UpdateReady => crate::state::UpdateView {
-                offer: Some(fake_release()),
-                sheet: scene != Scene::SettingsUpdate,
-                ready: scene == Scene::UpdateReady,
-                ..looks
-            },
-            _ => looks,
-        };
+        st.update = Default::default();
         // A new song's title shows for its few seconds (held here).
         st.ui.peek_until = if scene == Scene::AsidePeek { now + 30.0 } else { 0.0 };
         st.phone = fake_phone(scene, now);
@@ -3907,7 +2965,12 @@ impl SelfTest {
             }),
             Scene::MessageNotice | Scene::MessageHidden => {
                 let choices = NotificationSettings { text: scene == Scene::MessageNotice, ..Default::default() };
-                crate::pages::notifications::message_notice(&sample_message(), &choices, st.accent, now).map(|n| Notice { until, ..n })
+                let mut message = sample_message();
+                if scene == Scene::MessageNotice {
+                    message.app_id = "Telegram.TelegramDesktop".into();
+                    message.app = "Telegram".into();
+                }
+                crate::pages::notifications::message_notice(&message, &choices, st.accent, now).map(|n| Notice { until, ..n })
             }
             Scene::OyenzaBill => Some(Notice {
                 icon: Icon::Calendar,
@@ -3929,78 +2992,16 @@ impl SelfTest {
         st.ui.today_jump = st.ui.today_pick.is_some();
         st.ui.today_scroll = 0.0;
         st.ui.today_drawn = now;
-        // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
-        let addon = match scene {
-            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: PRAYER_TIMES.size() },
-            Scene::AddonsOn => AddonStatus::Ready,
-            Scene::AddonsOffline => AddonStatus::Waiting,
-            Scene::AddonsFailed => AddonStatus::Failed,
-            _ => AddonStatus::Off,
-        };
-        st.addons.insert(PRAYER_TIMES.id, addon);
-        let ja = match scene {
-            Scene::JaGetting => AddonStatus::Downloading { done: 1_700_000, total: JAPANESE_READINGS.size() },
-            _ => AddonStatus::Off,
-        };
-        st.addons.insert(JAPANESE_READINGS.id, ja);
-        // Script reader: on for the Script page's scenes, off (no tab) elsewhere.
-        let script = scene.page() == Some(PageKind::Script);
-        st.addons.insert(SCRIPT_READER.id, if script { AddonStatus::Ready } else { AddonStatus::Off });
-        // System and Health (add-ons, off by default): on for their own
-        // pages' scenes only (and Health for its goal notice).
-        let system = scene.page() == Some(PageKind::System);
-        let health = scene.page() == Some(PageKind::Health) || scene == Scene::HealthNotice;
-        let stocks = scene.page() == Some(PageKind::Stocks);
         // Notifications (on by default, but only in the Store copy: the self-test
         // runs the download): as the Store copy for its page, its notices and
         // the Settings scene with its chip.
         st.notify_can = scene.page() == Some(PageKind::Notifications) || matches!(scene, Scene::MessageNotice | Scene::MessageHidden | Scene::SettingsTabsStore);
-        let ielts = scene.page() == Some(PageKind::Ielts);
-        // Meeting notes: on for its page and its pill.
-        let notes = scene.page() == Some(PageKind::Notes) || scene == Scene::NotesActivity;
-        let caffeine = scene.page() == Some(PageKind::Caffeine);
-        for (id, on) in [(SYSTEM.id, system), (HEALTH.id, health), (STOCKS.id, stocks), (IELTS.id, ielts), (MEETING_NOTES.id, notes), (CAFFEINE.id, caffeine)] {
-            st.settings.set_addon(id, on);
-            st.addons.insert(id, if on { AddonStatus::Ready } else { AddonStatus::Off });
-        }
-        seed_stocks(st, scene, now);
-        seed_caffeine(st, scene);
-        // The Downloader: offered in its own scenes, and on there (its tools
-        // in place, so the tab shows) except on the Add-ons page, whose row
-        // shows it off; signed out (`AddonsPro`) its row says what it is.
-        // Its setting stays as it is, as for Prayer times above.
-        st.downloader_offered = scene.downloader();
-        let tab = scene.downloader() && scene != Scene::AddonsDownloader;
-        st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
-        seed_downloads(st, scene);
         seed_notifications(st, scene);
-        seed_ielts(st, scene, now);
-        seed_notes(st, scene, now);
-        st.ui.addon_about = matches!(scene, Scene::AddonsAbout | Scene::AddonsAboutSignedIn).then_some(poni_core::addons::AI_USAGE.id);
-        if scene.pro() {
-            st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-            // A voucher's Pro, with its last day, on the Add-ons page that shows it.
-            st.set_pro(true, (scene == Scene::AddonsProUntil).then(|| "2027-01-03T10:15:00.000Z".to_string()));
-        }
         // Oyen in the Oyenza tab long since arrived: at rest in every picture.
         st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
         if scene.media_playing() {
             st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
         }
-        seed_prayer(st, scene, until);
-        // The Script page: empty, or partway through the sample script.
-        st.script = poni_core::script::Reader::default();
-        if matches!(scene, Scene::ScriptReading | Scene::ScriptRecorder) {
-            st.store.script.text = SAMPLE_SCRIPT.into();
-            st.script.word = 22;
-            st.script.active = true;
-        } else {
-            st.store.script.text.clear();
-        }
-        st.recorder = scene.recorder();
-        st.store.recorder_island = scene.recorder() && scene != Scene::ScriptRecorder;
-        st.rec = scene.recording(now);
-        st.settings.record = poni_core::settings::RecordSettings::default();
         st.system = fake_system(scene);
         st.settings.game_stats = scene.game();
         st.game = fake_game(scene, &mut st.system);
@@ -4017,7 +3018,6 @@ impl SelfTest {
         for (path, rgb) in SAMPLE_ICONS {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
-        seed_ai(st, scene, now);
         if let Some(p) = scene.page() {
             st.page = p;
         }
@@ -4350,6 +3350,25 @@ impl SelfTest {
                 // A picture covers the island's ground: opaque is the rule
                 // here, and `diorama_checks` look at what it shows.
                 checks.push(check("diorama-opaque", a >= 254, format!("pixel ({cx}, {top}) = rgba({r}, {g}, {b}, {a}), 3 DIPs inside the picture")));
+            } else if matches!(self.theme, Theme::Noel | Theme::Sakura) {
+                // Snow or petals can cross the centre sample. The whole strip must be
+                // opaque, with the unpainted ground visible between particles.
+                let ground = rgb8(crate::pill::look(&app.st, false).ground);
+                let half = (5.0 * scale).ceil() as i32;
+                let mut clear = 0;
+                let mut min_alpha = u8::MAX;
+                for x in cx - half..=cx + half {
+                    let [b, g, r, a] = frame.at(x, top);
+                    min_alpha = min_alpha.min(a);
+                    if [r, g, b].into_iter().zip(ground).all(|(p, q)| p.abs_diff(q) <= 6) {
+                        clear += 1;
+                    }
+                }
+                checks.push(check(
+                    "body-opaque-ground",
+                    min_alpha >= 254 && clear > 0,
+                    format!("{clear} ground pixels behind particles at y={top}, minimum alpha {min_alpha}, ground rgb{ground:?}"),
+                ));
             } else if let Some(f) = crate::pill::look(&app.st, false).frame {
                 // Diorama: the body is a frame round a pane. Halfway through
                 // the frame at the top it is the frame's (cream by day,
@@ -4692,10 +3711,6 @@ impl SelfTest {
             } else {
                 crate::pinfo!("selftest: frame count saw {n} frames (the software renderer presents none)");
             }
-        }
-        if let Some(rx) = self.addon_fetch.take() {
-            let (ok, detail) = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or((false, "still downloading 60 s after the scenes".into()));
-            self.checks.push(check("addon-download", ok, detail));
         }
         let shots = self.shots();
         if self.states.len() < shots {

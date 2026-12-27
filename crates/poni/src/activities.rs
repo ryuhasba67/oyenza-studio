@@ -11,7 +11,7 @@ use crate::icons::Icon;
 use crate::island::Geom;
 use crate::oyen;
 use crate::pages::{self, PageKind};
-use crate::state::{AppState, FpsAccess, HudKind, InlineAction, Notice};
+use crate::state::{AppState, HudKind, InlineAction, Notice};
 use crate::ui::{wid, PillStyle, Ui, PILL_SMALL};
 use poni_core::datetime::{fmt_clock, fmt_countdown};
 use poni_core::frames::fmt_fps;
@@ -101,11 +101,6 @@ const PRAYER_OK_H: f32 = 24.0;
 const PRAYER_OK_INSET: f32 = (32.0 - PRAYER_OK_H) / 2.0;
 /// What the OK takes at the pill's right end, from where the words end.
 pub(crate) const PRAYER_OK_ROOM: f32 = 12.0 + PRAYER_OK_W + PRAYER_OK_INSET;
-/// The readout over games: room for "999 fps", "GPU 100% · 100°" and
-/// "CPU 100%" with dividers (tabular digits keep it still as numbers
-/// change), and without the temperature when the driver reports none.
-const GAME_W: f32 = 276.0;
-const GAME_NO_TEMP_W: f32 = 236.0;
 const GAME_DIVIDER: Color = Color::white(0.18);
 /// The recording: its dot, then "12:34" (the timer's width) or "1:02:03".
 const RECORDING_W: f32 = 96.0;
@@ -182,13 +177,12 @@ pub fn current_activity(st: &AppState) -> Option<Activity> {
     if st.notes.live() && st.notes_on() {
         return Some(Activity::Notes);
     }
-    // The few minutes before a prayer come next: they don't come back.
-    if prayer_countdown(st).is_some() {
-        return Some(Activity::Prayer);
-    }
-    // Over a game the readout takes the pill; music and timer wait.
+    // Keep the game readout visible except for live recording controls.
     if st.game.active {
         return Some(Activity::Game);
+    }
+    if prayer_countdown(st).is_some() {
+        return Some(Activity::Prayer);
     }
     let media = st.settings.show_media_activity
         && st.media.as_ref().is_some_and(|m| m.is_playing() || media_grace_end(st).is_some_and(|end| st.now < end));
@@ -211,11 +205,15 @@ fn downloading(st: &AppState) -> bool {
 }
 
 pub fn collapsed_mode(st: &AppState) -> Mode {
+    // A volume HUD, notice or Step aside must not replace the game counters.
+    if st.game.active {
+        return resting_mode(st);
+    }
     // A notice that stays (a new version's) waits under a volume or
-    // brightness change, a game's readout and a recording (its Stop stays
+    // brightness change and a recording (its Stop stays
     // one click away), and shows again after.
     let recording = (st.rec_live() && st.record_on()) || (st.notes.listening() && st.notes_on());
-    let waits = st.notice.as_ref().is_some_and(|n| n.stays()) && (st.hud.is_some() || st.game.active || recording);
+    let waits = st.notice.as_ref().is_some_and(|n| n.stays()) && (st.hud.is_some() || recording);
     if st.notice.is_some() && !waits {
         Mode::Notice
     } else if let Some(h) = &st.hud {
@@ -326,8 +324,8 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Activity(Activity::MediaTimer) => Geom::new(132.0, 32.0, 15.0),
         Mode::Activity(Activity::Prayer) => Geom::new(PRAYER_W, 32.0, 15.0),
         Mode::Activity(Activity::Game) => {
-            let lead = if oyen::on(st.settings.theme) { OYEN_CLOCK_LEAD } else { 0.0 };
-            Geom::new(lead + if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0)
+            let count = game_fields(st).into_iter().filter(|show| *show).count().max(1);
+            Geom::new(64.0 + count as f32 * 78.0, 42.0, 16.0)
         }
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
@@ -354,7 +352,7 @@ fn hidden_strip() -> Geom {
 /// A paused (lingering) pill is static, once Oyen's notes are gone.
 pub fn is_live(m: &Mode, st: &AppState) -> bool {
     if mascot_clock(m, st) {
-        return *m == Mode::Activity(Activity::Media) && st.media.as_ref().is_some_and(|media| media.is_playing());
+        return !st.power.saver && *m == Mode::Activity(Activity::Media) && st.media.as_ref().is_some_and(|media| media.is_playing());
     }
     if let Some(live) = crate::pill::is_live(m, st) {
         return live;
@@ -433,12 +431,10 @@ fn draw_oyen_rest(ui: &mut Ui, st: &AppState, body: Rect, cx: f32, w: f32, bar_y
     if moving {
         ui.request_anim();
     }
-    oyen::peek(ui.c, &frame, cx, bar_y, w, body.y + 1.0);
+    oyen::peek(ui.c, &frame, cx, bar_y, w, body.y + 1.0, crate::seasonal::Season::of(st.settings.theme));
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
-    // The Caffeine page's chart goes once the island has been closed a moment.
-    crate::pages::caffeine::put_away(ui, st);
     if mascot_clock(m, st) {
         draw_mascot_clock(ui, st, body);
         return;
@@ -462,8 +458,9 @@ fn draw_mascot_clock(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let bar_y = body.bottom() - 5.0;
     let playing = st.media.as_ref().is_some_and(|media| media.is_playing());
     if playing {
-        let frame = oyen::music(st.now, true, st.media_paused_at);
-        oyen::peek(ui.c, &frame, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
+        st.ui.notes.step(st.now, !st.power.saver);
+        let sky = Rect::new(body.x + 2.0, body.y + 1.0, 58.0, body.h - 1.0);
+        oyen::singing(ui.c, &st.ui.notes, st.now, Point::new(cx + 4.0, bar_y), sky, OYEN_MEDIA_W, crate::seasonal::Season::of(st.settings.theme));
         let eq = Rect::new(body.right() - 46.0, cy - 9.0, 24.0, 18.0);
         equalizer(ui, eq, st.media_accent(), true, st.now);
     } else {
@@ -650,7 +647,7 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
         let sky = Rect::new(body.x, body.y + 1.0, body.w, body.h - 1.0);
         oyen::notes(ui.c, &st.ui.notes, st.now, cx, bar_y, sky, 1.0 - alpha);
         let f = oyen::music(st.now, playing, st.media_paused_at);
-        oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
+        oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0, crate::seasonal::Season::of(st.settings.theme));
     } else {
         art_or_icon(ui, st, art, playing);
     }
@@ -868,63 +865,41 @@ fn arrow_down(ui: &mut Ui, c: Point, color: Color) {
     ui.c.path(&segs, None, Some((color, 1.6)));
 }
 
-/// The GPU's temperature for the readout, when its driver reports one.
-fn game_temp(st: &AppState) -> Option<f32> {
-    st.system.latest.as_ref()?.gpu.as_ref()?.temp_c
+fn game_fields(st: &AppState) -> [bool; 6] {
+    let s = &st.settings;
+    [s.game_fps, s.game_gpu, s.game_temp, s.game_cpu, s.game_cpu_temp, s.game_ram]
 }
 
-/// "144 fps | GPU 97% · 71° | CPU 38%", centred. The frame rate is a dim
-/// dash until Windows lets Poni read frames and while the game isn't
-/// drawing; the rest comes from the System page's readers.
 fn draw_game(ui: &mut Ui, st: &AppState, body: Rect) {
-    let reading = st.system.latest.as_ref();
-    let label = TextStyle::footnote().color(palette::TEXT_DIM);
-    let value = TextStyle::body().weight(Weight::Semibold).tabular();
-    let big = TextStyle::headline().weight(Weight::Bold).tabular();
-    let dash = || "\u{2013}".to_string();
-    let fps = match (st.game.rate, &st.game.access) {
-        (Some(r), _) => [(fmt_fps(r.fps), big), (" fps".into(), label)],
-        (None, FpsAccess::Ready | FpsAccess::Unknown | FpsAccess::Checking) => [(dash(), big), (" fps".into(), label)],
-        // Waiting for the one-time OK: the slot stays, dimmer.
-        (None, _) => [(dash(), big.color(palette::DISABLED)), (" fps".into(), label.color(palette::DISABLED))],
-    };
-    let gpu = match reading.and_then(|r| r.gpu.as_ref()) {
-        Some(g) => match g.temp_c {
-            Some(t) => format!("{} \u{b7} {t:.0}\u{b0}", fmt_pct(g.util)),
-            None => fmt_pct(g.util),
-        },
-        None => dash(),
-    };
-    let cpu = reading.and_then(|r| r.cpu.as_ref()).map_or_else(dash, |c| fmt_pct(c.load));
-    let groups = [fps, [("GPU ".into(), label), (gpu, value)], [("CPU ".into(), label), (cpu, value)]];
-
-    // Oyen sits on the left with a game controller on his head; the readout
-    // centres in the rest.
-    let body = if oyen::on(st.settings.theme) {
-        let cx = body.x + 11.0 + OYEN_CLOCK_W / 2.0;
-        draw_oyen_rest(ui, st, body, cx, OYEN_CLOCK_W, body.bottom() - 5.0);
-        ui.c.icon(Icon::Gamepad, Rect::new(cx - 8.0, body.y + 1.0, 16.0, 12.0), palette::ORANGE);
-        Rect::new(body.x + OYEN_CLOCK_LEAD, body.y, body.w - OYEN_CLOCK_LEAD, body.h)
-    } else {
-        body
-    };
-    const GAP: f32 = 11.0;
-    let widths: Vec<[f32; 2]> = groups.iter().map(|g| g.each_ref().map(|(t, ts)| ui.c.measure(t, ts, 200.0).0)).collect();
-    let total = widths.iter().flatten().sum::<f32>() + (groups.len() - 1) as f32 * (2.0 * GAP + 1.0);
-    let mut x = (body.center().x - total / 2.0).max(body.x + 12.0);
+    let reading = st.system.latest.as_ref().filter(|_| st.game.reading);
+    let gpu = reading.and_then(|r| r.gpu.as_ref());
+    let fields = game_fields(st);
     let cy = body.center().y;
-    for (i, (group, ws)) in groups.iter().zip(&widths).enumerate() {
-        if i > 0 {
-            x += GAP;
-            ui.c.fill_rect(Rect::new(snap(ui, x), cy - 8.0, 1.0, 16.0), GAME_DIVIDER);
-            x += 1.0 + GAP;
-        }
-        for ((t, ts), w) in group.iter().zip(ws) {
-            // Smaller words sit a pixel low, nearer the numbers' baseline.
-            let dy = if ts.size < value.size { 1.0 } else { 0.0 };
-            ui.c.text(t, Rect::new(x, body.y + dy, w + 2.0, body.h), ts);
-            x += w;
-        }
+    let cx = body.x + 32.0;
+    // No animation clock or pointer tracking over a game.
+    let (frame, _) = oyen::rest(0.0, night(st), None);
+    oyen::gaming(ui.c, &frame, Point::new(cx, cy), st.accent, crate::seasonal::Season::of(st.settings.theme));
+    let labels = ["FPS", "GPU", "GPU °C", "CPU", "CPU °C", "RAM"];
+    let mut slot = 0;
+    for (i, enabled) in fields.into_iter().enumerate() {
+        if !enabled { continue; }
+        let value = match i {
+            0 => st.game.rate.map(|r| fmt_fps(r.fps)),
+            1 => gpu.map(|g| fmt_pct(g.util)),
+            2 => gpu.and_then(|g| g.temp_c).map(|t| format!("{t:.0}°")),
+            3 => reading.and_then(|r| r.cpu.as_ref()).map(|c| fmt_pct(c.load)),
+            4 => reading.and_then(|r| r.cpu.as_ref()).and_then(|c| c.temp_c).map(|t| format!("{t:.0}°")),
+            _ => reading.and_then(|r| r.memory.as_ref()).filter(|m| m.total > 0)
+                .map(|m| format!("{:.0}%", m.used as f64 * 100.0 / m.total as f64)),
+        };
+        let x = body.x + 60.0 + slot as f32 * 78.0;
+        ui.c.fill_rect(Rect::new(snap(ui, x), cy - 9.0, 1.0, 18.0), GAME_DIVIDER);
+        ui.c.text(labels[i], Rect::new(x, cy - 16.0, 78.0, 13.0), &TextStyle::caption().center().color(if i == 0 { st.accent } else { palette::TEXT_DIM }));
+        ui.c.text(value.as_deref().unwrap_or("—"), Rect::new(x, cy - 3.0, 78.0, 19.0), &TextStyle::body().weight(Weight::Semibold).tabular().center());
+        slot += 1;
+    }
+    if slot == 0 {
+        ui.c.text("Gaming", Rect::new(body.x + 60.0, body.y, 74.0, body.h), &TextStyle::footnote().center());
     }
 }
 
@@ -1040,7 +1015,11 @@ fn draw_notice(ui: &mut Ui, st: &mut AppState, body: Rect) {
     // Disc and inline pill keep the same 16 DIP inset from the ends.
     let c = Point::new(body.x + 32.0, cy);
     ui.c.fill_circle(c, 16.0, n.color.with_alpha(0.22));
-    ui.c.icon(n.icon, Rect::from_center(c, 18.0, 18.0), n.color);
+    if let Some(img) = crate::pages::notifications::notice_icon(st, &n) {
+        ui.c.image(&img, Rect::from_center(c, 24.0, 24.0), 5.0);
+    } else {
+        ui.c.icon(n.icon, Rect::from_center(c, 18.0, 18.0), n.color);
+    }
 
     let inline = n.inline.map(|a| {
         let (label, icon, color) = inline_look(st, &n, a);
@@ -1161,7 +1140,7 @@ mod tests {
     fn compact_clock_keeps_its_size_with_or_without_lyrics_in_every_theme() {
         use poni_core::settings::Theme;
         let media = Mode::Activity(Activity::Media);
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura] {
+        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura, Theme::Noel] {
             let mut st = playing(Some("[00:10.00]Paper lanterns on the line\n"));
             st.settings.theme = theme;
             assert_eq!(geom(&media, &st), geom(&Mode::Idle, &st));
@@ -1219,6 +1198,29 @@ mod tests {
     }
 
     #[test]
+    fn game_stats_keep_their_slots_before_sampling_and_after_a_pause() {
+        use poni_core::sysmon::Rest;
+        let mut st = AppState::new(Settings::default(), Store::default());
+        let awake = Rest { away: false, saver: false };
+        assert!(!st.game.should_read(awake));
+        st.game.active = true;
+        let mode = Mode::Activity(Activity::Game);
+        for (rest, expected) in [
+            (awake, true),
+            (Rest { away: true, ..awake }, false),
+            (Rest { saver: true, ..awake }, false),
+            (awake, true),
+        ] {
+            st.now += 10.0;
+            assert_eq!(collapsed_mode(&st), mode);
+            assert_eq!(geom(&mode, &st).w, 64.0 + 4.0 * 78.0);
+            assert!(!is_live(&mode, &st));
+            st.game.reading = st.game.should_read(rest);
+            assert_eq!(st.game.reading, expected);
+        }
+    }
+
+    #[test]
     fn a_notice_that_stays_waits_under_a_volume_change_and_a_games_readout() {
         let mut st = AppState::new(Settings::default(), Store::default());
         st.notify(Icon::Download, palette::GREEN, "Update available", "", f64::INFINITY, None);
@@ -1231,10 +1233,12 @@ mod tests {
         assert_eq!(collapsed_mode(&st), Mode::Activity(Activity::Game));
         st.game.active = false;
         assert_eq!(collapsed_mode(&st), Mode::Notice, "and back once they're gone");
-        // A notice with a time limit still shows over both.
+        // Timed notices can override a volume HUD, but not a game's stats.
         st.notify(Icon::Download, palette::GREEN, "Saved", "", 5.0, None);
         st.hud = Some(crate::state::Hud { kind: HudKind::Volume { level: 0.5, muted: false }, until: st.now + 2.0 });
         st.game.active = true;
+        assert_eq!(collapsed_mode(&st), Mode::Activity(Activity::Game));
+        st.game.active = false;
         assert_eq!(collapsed_mode(&st), Mode::Notice);
     }
 

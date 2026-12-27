@@ -33,7 +33,8 @@ pub enum NotifyEvent {
     BadgeSnapshot(Vec<(u32, String, String)>),
     Badge { id: u32, app: Option<(String, String)> },
     /// A new notification.
-    Seen(Seen),
+    Seen(u32, Seen, Option<crate::gfx::Image>),
+    Recent(Vec<(u32, Seen, Option<crate::gfx::Image>)>),
 }
 
 /// The listener while Notifications is on (None without a package).
@@ -151,8 +152,11 @@ impl Listener {
                 sink.send(AppEvent::Notify(NotifyEvent::Badge { id, app: Some((app_id, app)) }));
             }
             // One that can't be read (gone already, no words) is skipped.
-            match notification.and_then(|n| read(&n)) {
-                Ok(seen) => sink.send(AppEvent::Notify(NotifyEvent::Seen(seen))),
+            match notification.and_then(|n| Ok((read(&n)?, n))) {
+                Ok((seen, n)) => {
+                    let image = n.AppInfo().ok().and_then(|info| super::media::notification_logo(&info));
+                    sink.send(AppEvent::Notify(NotifyEvent::Seen(id, seen, image)));
+                }
                 Err(e) => crate::pinfo!("notifications: one skipped: {e}"),
             }
             Ok(())
@@ -174,20 +178,29 @@ impl Listener {
             let apps = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get()).and_then(|list| {
                 let mut apps: Vec<(String, String)> = Vec::new();
                 let mut badges = Vec::new();
+                let mut entries = Vec::new();
                 for i in 0..list.Size()? {
                     if let Ok(n) = list.GetAt(i) {
                         if let (Ok(notification_id), Ok((id, name))) = (n.Id(), app_of(&n)) {
                             badges.push((notification_id, id.clone(), name.clone()));
+                            entries.push((n.CreationTime().map(|t| t.UniversalTime).unwrap_or_default(), notification_id, n));
                         if !apps.iter().any(|a| a.0 == id) {
                             apps.push((id, name));
                         }
                         }
                     }
                 }
-                Ok((apps, badges))
+                entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+                let recent = entries.into_iter().filter_map(|(_, id, n)| {
+                    let seen = read(&n).ok()?;
+                    let image = n.AppInfo().ok().and_then(|info| super::media::notification_logo(&info));
+                    Some((id, seen, image))
+                }).take(5).collect();
+                Ok((apps, badges, recent))
             });
             match apps {
-                Ok((apps, badges)) => {
+                Ok((apps, badges, recent)) => {
+                    sink.send(AppEvent::Notify(NotifyEvent::Recent(recent)));
                     sink.send(AppEvent::Notify(NotifyEvent::BadgeSnapshot(badges)));
                     sink.send(AppEvent::Notify(NotifyEvent::Apps(apps)));
                 }

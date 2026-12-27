@@ -1,8 +1,8 @@
 // Adapted from PixelPerch, Copyright (c) 2026 Rover1218 (MIT).
-//! Win+1 to Win+9 for the dock's apps, in the dock's order (with Shift, a
+//! A Win tap for Start and Win+1 to Win+9 in dock order (with Shift, a
 //! new window). Windows' own taskbar keeps these keys even while hidden and
 //! counts by its own order, so a low-level keyboard hook on its own thread
-//! takes them first. Every other key passes straight through.
+//! takes them first. Leave all other system shortcuts to Windows.
 
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -20,7 +20,49 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_QUIT,
 };
 
-use crate::events::WM_APP_DOCK_NUMBER;
+use crate::events::{WM_APP_DOCK_NUMBER, WM_APP_DOCK_START};
+
+const START: u32 = 1;
+const DIGITS: u32 = 2;
+const CLIPS: u32 = 4;
+const SWITCH: u32 = 8;
+
+thread_local! {
+    static WIN_V: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALT_TAB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TAB_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+static ENABLED: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Default)]
+struct WinTap {
+    held: u8,
+    candidate: bool,
+}
+impl WinTap {
+    fn event(&mut self, key: u32, up: bool, enabled: bool) -> bool {
+        let bit = if key == VK_LWIN.0 as u32 {
+            1
+        } else if key == VK_RWIN.0 as u32 {
+            2
+        } else {
+            self.candidate = false;
+            return false;
+        };
+        if up {
+            let tap = self.candidate && self.held == bit && enabled;
+            self.held &= !bit;
+            self.candidate = false;
+            return tap;
+        }
+        if self.held & bit == 0 {
+            self.candidate = self.held == 0 && enabled;
+            self.held |= bit;
+        }
+        false
+    }
+}
+thread_local! { static TAP: std::cell::RefCell<WinTap> = Default::default(); }
 
 /// Which modifier keys are down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,14 +112,15 @@ impl NumberKeys {
         }
     }
 
-    /// Presses go to another window from now on.
-    pub fn report_to(&self, target: HWND) {
-        TARGET.store(target.0 as isize, Ordering::Relaxed);
+    pub fn configure(&self, start: bool, digits: bool, clips: bool, switch: bool) {
+        ENABLED.store(u32::from(start) * START | u32::from(digits) * DIGITS
+            | u32::from(clips) * CLIPS | u32::from(switch) * SWITCH, Ordering::Relaxed);
     }
 }
 
 impl Drop for NumberKeys {
     fn drop(&mut self) {
+        ENABLED.store(0, Ordering::Relaxed);
         TARGET.store(0, Ordering::Relaxed);
         HELD.store(0, Ordering::Relaxed);
         unsafe {
@@ -123,28 +166,82 @@ fn mods() -> Mods {
     }
 }
 
-fn press_nothing() {
-    let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+fn mask_start(release: Option<VIRTUAL_KEY>) -> bool {
+    let key = |vk, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VK_NOTHING,
+                wVk: vk,
                 dwFlags: flags,
                 ..Default::default()
             },
         },
     };
-    unsafe {
-        SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
-    }
+    let keys = [
+        key(VK_NOTHING, KEYBD_EVENT_FLAGS(0)),
+        key(VK_NOTHING, KEYEVENTF_KEYUP),
+        key(
+            release.unwrap_or(VK_NOTHING),
+            KEYEVENTF_KEYUP | windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_EXTENDEDKEY,
+        ),
+    ];
+    let n = if release.is_some() { 3 } else { 2 };
+    unsafe { SendInput(&keys[..n], size_of::<INPUT>() as i32) == n as u32 }
 }
 
-/// Runs for every key on the system: only looks closer at a digit.
+/// Pass the physical Win down through immediately so chords are unmodified.
+/// Only replace a standalone release. Send the neutral key and release in
+/// one batch so Explorer sees the mask before it sees Win up.
 unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lParam points to the key's KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
-        let digit = (u32::from(b'1')..=u32::from(b'9')).contains(&k.vkCode) && k.flags.0 & LLKHF_INJECTED.0 == 0;
+        if k.flags.0 & LLKHF_INJECTED.0 != 0 {
+            return unsafe { CallNextHookEx(None, code, wp, lp) };
+        }
+        let enabled = ENABLED.load(Ordering::Relaxed);
+        let up = k.flags.0 & LLKHF_UP.0 != 0;
+        let win = k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32;
+        let eligible = win && enabled & START != 0 && (up || !(down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT)));
+        if TAP.with(|t| t.borrow_mut().event(k.vkCode, up, eligible)) {
+            let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+            if !target.is_invalid() && mask_start(Some(VIRTUAL_KEY(k.vkCode as u16))) {
+                unsafe {
+                    let _ = PostMessageW(target, WM_APP_DOCK_START, WPARAM(0), LPARAM(0));
+                }
+                return LRESULT(1);
+            }
+        }
+        let post = |msg, action| {
+            let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+            !target.is_invalid() && unsafe { PostMessageW(target, msg, WPARAM(action), LPARAM(0)).is_ok() }
+        };
+        if k.vkCode == b'V' as u32 {
+            if WIN_V.get() {
+                if up { WIN_V.set(false); }
+                return LRESULT(1);
+            }
+            if !up && enabled & CLIPS != 0 && mods() == (Mods { win: true, ..Default::default() })
+                && post(crate::events::WM_APP_CLIPS, 0) {
+                mask_start(None);
+                WIN_V.set(true);
+                return LRESULT(1);
+            }
+        }
+        if k.vkCode == 0x09 {
+            if up && TAB_DOWN.replace(false) { return LRESULT(1); }
+            if !up && enabled & SWITCH != 0 && down(VK_MENU) && !down(VK_CONTROL)
+                && !down(VK_LWIN) && !down(VK_RWIN)
+                && post(crate::events::WM_APP_SWITCH, if down(VK_SHIFT) { 2 } else { 1 }) {
+                if !ALT_TAB.replace(true) { mask_start(None); }
+                TAB_DOWN.set(true);
+                return LRESULT(1);
+            }
+        }
+        if up && matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && ALT_TAB.replace(false) {
+            post(crate::events::WM_APP_SWITCH, 0);
+        }
+        let digit = (u32::from(b'1')..=u32::from(b'9')).contains(&k.vkCode);
         if digit {
             let held = HELD.load(Ordering::Relaxed) == k.vkCode;
             if k.flags.0 & LLKHF_UP.0 != 0 {
@@ -155,11 +252,11 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 }
             } else if held {
                 return LRESULT(1);
-            } else {
+            } else if enabled & DIGITS != 0 {
                 let m = mods();
                 if let Some(n) = number(k.vkCode, m) {
                     HELD.store(k.vkCode, Ordering::Relaxed);
-                    press_nothing();
+                    mask_start(None);
                     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
                     unsafe {
                         let _ = PostMessageW(target, WM_APP_DOCK_NUMBER, WPARAM(n), LPARAM(isize::from(m.shift)));
@@ -172,9 +269,39 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
+pub fn paste() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_V;
+    if mods() != Mods::default() || down(VK_V) { return; }
+    let keys = [(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)].map(|(key, up)| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
+    });
+    unsafe { SendInput(&keys, size_of::<INPUT>() as i32); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_win_only_once_on_release() {
+        let mut tap = WinTap::default();
+        for key in [VK_LWIN.0 as u32, VK_RWIN.0 as u32] {
+            assert!(!tap.event(key, false, true));
+            assert!(!tap.event(key, false, true));
+            assert!(tap.event(key, true, true));
+            assert!(!tap.event(key, true, true));
+            for chord in [b'E' as u32, b'1' as u32, VK_SHIFT.0 as u32, 0x25] {
+                tap.event(key, false, true);
+                tap.event(chord, false, true);
+                tap.event(chord, true, true);
+                tap.event(key, false, true);
+                assert!(!tap.event(key, true, true));
+            }
+            tap.event(key, false, false);
+            assert!(!tap.event(key, true, true));
+        }
+    }
 
     #[test]
     fn only_win_and_a_digit_is_taken() {

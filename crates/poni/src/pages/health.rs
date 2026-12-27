@@ -9,12 +9,11 @@
 //! Nothing here animates; the page only redraws when new numbers arrive (each
 //! check, every 15 minutes, brings them again, so that line comes on time).
 
-use crate::commands::{Command, OyenzaCmd};
 use crate::gfx::{ts, TextStyle, Weight};
 use crate::icons::Icon;
 use crate::pages::PageKind;
 use crate::state::{AppState, Notice, NoticeAction, OyenzaLink};
-use crate::ui::{wid, PillStyle, Ui, PILL_SMALL};
+use crate::ui::{Ui, PILL_SMALL};
 use poni_core::datetime::{fmt_clock, fmt_date_short, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::health::{fmt_distance, fmt_steps, is_stale, HealthSnapshot};
@@ -166,7 +165,7 @@ fn draw_not_connected(ui: &mut Ui, st: &mut AppState, r: Rect, center_y: f32) {
     let body = if signed_in {
         "Open Oyenza on your iPhone or Android and, under your steps in Health (Sehat), turn on Show on Oyenza Studio. Your daily steps then show here."
     } else {
-        "Oyenza on your iPhone or Android reads them from Apple Health or Health Connect. Sign in to Oyenza to see them here."
+        "Phone step sync is unavailable in this build."
     };
     let title_st = TextStyle::headline().wrap().top();
     let body_st = TextStyle::footnote().color(palette::TEXT_DIM).wrap().top();
@@ -181,20 +180,7 @@ fn draw_not_connected(ui: &mut Ui, st: &mut AppState, r: Rect, center_y: f32) {
     ui.c.text(body, Rect::new(r.x, body_y, r.w, body_h + 1.0), &body_st);
     let tag_y = body_y + body_h + tag_gap;
     match st.oyenza.link {
-        OyenzaLink::Off => {
-            let label = "Sign in with Oyenza";
-            let w = ui.pill_width(label, false, true).min(r.w);
-            if ui.pill(wid("health.sign-in"), Rect::new(r.x, tag_y, w, PILL_SMALL), label, None, PillStyle::Primary(palette::ORANGE)).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-            }
-        }
-        OyenzaLink::Connecting { .. } => {
-            let label = "Show the sign-in code";
-            let w = ui.pill_width(label, false, true).min(r.w);
-            if ui.pill(wid("health.show-code"), Rect::new(r.x, tag_y, w, PILL_SMALL), label, None, PillStyle::Primary(palette::ORANGE)).clicked {
-                st.cmd(Command::SetPage(PageKind::Oyenza));
-            }
-        }
+        OyenzaLink::Off | OyenzaLink::Connecting { .. } => {}
         // Not a button: the switch is on the phone.
         OyenzaLink::Connected { .. } => {
             let label = "Off in Oyenza";

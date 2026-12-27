@@ -311,18 +311,29 @@ pub const MINIMAL: Look = Look {
     swaps: &[],
 };
 
-/// Sakura: dark plum so the pink reads clearly, and blush-white ink.
+/// Sakura: rosewood, warm cherry pink and blush-white ink.
+pub const SAKURA_ACCENT: Color = Color::hex(0xFF859A);
 pub const SAKURA: Look = Look {
-    ground: Color::hex(0x1E1419),
-    ink: Color::hex(0xFFF4F7),
-    accent: Some(Color::hex(0xF4A7BC)),
-    border: Color::rgba(0.96, 0.65, 0.74, 0.24),
+    ground: Color::hex(0x32151E),
+    ink: Color::hex(0xFFF4F3),
+    accent: Some(SAKURA_ACCENT),
+    border: Color::rgba(1.0, 0.55, 0.63, 0.30),
     light: false,
     font: None,
     material: Material::Solid,
     shape: Shape::Notch,
     frame: None,
     swaps: &[],
+};
+
+/// Deep spruce, snow-white text and a cool mint accent.
+pub const NOEL_ACCENT: Color = Color::hex(0x86E3C4);
+pub const NOEL: Look = Look {
+    ground: Color::hex(0x0C2025),
+    ink: Color::hex(0xF1FAFF),
+    accent: Some(NOEL_ACCENT),
+    border: Color::rgba(0.66, 0.88, 0.93, 0.25),
+    ..CLASSIC
 };
 
 /// The theme's look. Glass starts dark; the app picks [`glass`] light or
@@ -337,6 +348,7 @@ pub fn of(theme: Theme) -> &'static Look {
         Theme::Diorama => &DIORAMA_DAY,
         Theme::Minimal => &MINIMAL,
         Theme::Sakura => &SAKURA,
+        Theme::Noel => &NOEL,
     }
 }
 
@@ -354,6 +366,7 @@ pub fn around_notch(theme: Theme) -> &'static Look {
         Theme::Diorama => &DIORAMA_DAY,
         Theme::Minimal => &MINIMAL,
         Theme::Sakura => &SAKURA,
+        Theme::Noel => &NOEL,
     }
 }
 

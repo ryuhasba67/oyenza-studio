@@ -32,6 +32,7 @@ version = "=0.58.0"
 features = [
     "implement",
     "ApplicationModel",
+    "ApplicationModel_DataTransfer",
     "Devices_Bluetooth_GenericAttributeProfile",
     "Media_Core",
     "Media_Playback",

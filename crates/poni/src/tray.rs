@@ -3,6 +3,8 @@
 use crate::events::WM_APP_TRAY;
 use crate::state::OyenzaLink;
 use crate::updates::UpdateLine;
+use poni_core::geom::Color;
+use windows::Win32::Graphics::Gdi::{CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP};
 use poni_core::settings::{IdleStyle, Settings, Theme};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -62,8 +64,6 @@ pub enum MenuCmd {
     SetHideFullscreen(bool),
     /// Show over games (frame rate, GPU and CPU on the island over a game).
     ToggleGameStats,
-    /// Show over games for a few seconds at a time instead of all along.
-    ToggleGamePeek,
     ToggleSounds,
     TogglePinned,
     /// "Move island to the centre": back from where it was dragged.
@@ -132,7 +132,7 @@ pub fn menu_items(s: &Settings, pinned: bool, _oyenza: &OyenzaLink, recorder: bo
         item("Keep island open", MenuCmd::TogglePinned, pinned),
         MenuItem::Sub {
             label: "Theme".into(),
-            items: vec![theme("Classic", Theme::Classic), theme("Oyen", Theme::Oyen), theme("Glass", Theme::Glass), theme("Pill", Theme::Pill), theme("Diorama", Theme::Diorama), theme("Minimal", Theme::Minimal), theme("Sakura", Theme::Sakura)],
+            items: crate::settings_window::THEMES.iter().map(|&(t, name, _)| theme(name, t)).collect(),
         },
         // The status bar is listed only in Pill, as on the Settings page: the
         // other themes would draw the clock for it (Diorama its picture).
@@ -149,7 +149,6 @@ pub fn menu_items(s: &Settings, pinned: bool, _oyenza: &OyenzaLink, recorder: bo
                 fullscreen("Stay on top", false),
                 MenuItem::Separator,
                 item("Show FPS, GPU and CPU over games", MenuCmd::ToggleGameStats, s.game_stats),
-                item("Only for a few seconds (no added delay)", MenuCmd::ToggleGamePeek, s.game_peek),
             ],
         },
         item("Start with Windows", MenuCmd::ToggleAutostart, crate::autostart::is_enabled()),
@@ -168,7 +167,7 @@ pub fn menu_items(s: &Settings, pinned: bool, _oyenza: &OyenzaLink, recorder: bo
         let at = items.iter().position(|i| matches!(i, MenuItem::Item { cmd: MenuCmd::TogglePinned, .. })).map_or(items.len(), |i| i + 1);
         items.insert(at, item("Move island to the centre", MenuCmd::CentreIsland, false));
     }
-    // Only while the System add-on is on: its page's history, under Sounds.
+    // Only while the System tab is on: its page's history, under Sounds.
     if s.system_on() {
         let at = items.iter().position(|i| matches!(i, MenuItem::Item { cmd: MenuCmd::ToggleSounds, .. })).unwrap_or(items.len());
         items.insert(at, item("Keep System page history", MenuCmd::ToggleSystemHistory, s.system_history));
@@ -224,7 +223,43 @@ fn oyenza_menu(s: &Settings, link: &OyenzaLink) -> MenuItem {
     MenuItem::Sub { label: "Oyenza".into(), items }
 }
 
-fn build(menu: HMENU, items: &[MenuItem], cmds: &mut Vec<MenuCmd>) {
+// Native menus draw their own text and checks. Share two small colour dots
+// across the menu tree, keeping the bitmaps alive until DestroyMenu.
+struct Mark(HBITMAP);
+
+impl Mark {
+    fn new(color: Color) -> Option<Self> {
+        let side = unsafe { GetSystemMetrics(SM_CYSMICON) }.clamp(12, 64);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: side, biHeight: side, biPlanes: 1, biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        unsafe {
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (side * side) as usize);
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let x = (i as i32 % side) as f32 + 0.5 - side as f32 / 2.0;
+                let y = (i as i32 / side) as f32 + 0.5 - side as f32 / 2.0;
+                let a = (side as f32 * 0.28 + 0.5 - x.hypot(y)).clamp(0.0, 1.0) * 255.0;
+                *pixel = [(color.b * a) as u8, (color.g * a) as u8, (color.r * a) as u8, a as u8];
+            }
+            Some(Self(bitmap))
+        }
+    }
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        unsafe { let _ = DeleteObject(self.0); }
+    }
+}
+
+fn build(menu: HMENU, items: &[MenuItem], cmds: &mut Vec<MenuCmd>, marks: &[Option<Mark>; 2]) {
     for it in items {
         unsafe {
             match it {
@@ -234,6 +269,16 @@ fn build(menu: HMENU, items: &[MenuItem], cmds: &mut Vec<MenuCmd>) {
                     let w: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
                     let flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
                     let _ = AppendMenuW(menu, flags, id, PCWSTR(w.as_ptr()));
+                    let warning = matches!(cmd, MenuCmd::Quit | MenuCmd::AppleMusicForget | MenuCmd::OyenzaDisconnect);
+                    if let Some(mark) = marks[warning as usize].as_ref().filter(|_| !checked) {
+                        let info = MENUITEMINFOW {
+                            cbSize: size_of::<MENUITEMINFOW>() as u32,
+                            fMask: MIIM_BITMAP,
+                            hbmpItem: mark.0,
+                            ..Default::default()
+                        };
+                        let _ = SetMenuItemInfoW(menu, id as u32, false, &info);
+                    }
                 }
                 MenuItem::Info { label } => {
                     let w: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
@@ -241,7 +286,7 @@ fn build(menu: HMENU, items: &[MenuItem], cmds: &mut Vec<MenuCmd>) {
                 }
                 MenuItem::Sub { label, items } => {
                     if let Ok(sub) = CreatePopupMenu() {
-                        build(sub, items, cmds);
+                        build(sub, items, cmds, marks);
                         let w: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
                         let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
                     }
@@ -255,11 +300,12 @@ fn build(menu: HMENU, items: &[MenuItem], cmds: &mut Vec<MenuCmd>) {
 }
 
 /// Show the menu at `pt` (screen pixels); returns the chosen command.
-pub fn show_menu(owner: HWND, pt: POINT, items: &[MenuItem]) -> Option<MenuCmd> {
+pub fn show_menu(owner: HWND, pt: POINT, items: &[MenuItem], theme: Theme, accent: Color) -> Option<MenuCmd> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let mut cmds = Vec::new();
-        build(menu, items, &mut cmds);
+        let marks = [Mark::new(accent), Mark::new(crate::seasonal::Season::of(theme).menu_warning(false))];
+        build(menu, items, &mut cmds, &marks);
         // Required so the menu closes when clicking elsewhere; afterwards the
         // previous app gets its focus back.
         let prev = GetForegroundWindow();
@@ -283,6 +329,47 @@ pub fn show_menu(owner: HWND, pt: POINT, items: &[MenuItem]) -> Option<MenuCmd> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_tray_and_island_command_ids_match_every_row_and_submenu() {
+        fn check(menu: HMENU, items: &[MenuItem], commands: &[MenuCmd], next: &mut usize) {
+            assert_eq!(unsafe { GetMenuItemCount(menu) } as usize, items.len());
+            for (pos, item) in items.iter().enumerate() {
+                let id = unsafe { GetMenuItemID(menu, pos as i32) };
+                let state = unsafe { GetMenuState(menu, pos as u32, MF_BYPOSITION) };
+                match item {
+                    MenuItem::Item { cmd, checked, .. } => {
+                        *next += 1;
+                        assert_eq!(id as usize, *next);
+                        assert_eq!(commands[*next - 1], *cmd);
+                        assert_eq!(state & MF_CHECKED.0 != 0, *checked);
+                        assert_eq!(state & MF_DISABLED.0, 0);
+                    }
+                    MenuItem::Sub { items, .. } => {
+                        let child = unsafe { GetSubMenu(menu, pos as i32) };
+                        assert!(!child.is_invalid());
+                        check(child, items, commands, next);
+                    }
+                    MenuItem::Info { .. } => assert_ne!(state & MF_DISABLED.0, 0),
+                    MenuItem::Separator => assert_ne!(state & MF_SEPARATOR.0, 0),
+                }
+            }
+        }
+        for update in [UpdateLine::None, UpdateLine::Check, UpdateLine::Offer("1.0".into())] {
+            let items = menu_items(&Settings::default(), true, &OyenzaLink::Off, true, update);
+            let menu = unsafe { CreatePopupMenu().unwrap() };
+            let mut commands = Vec::new();
+            let marks = [Mark::new(poni_core::look::NOEL_ACCENT), Mark::new(crate::seasonal::Season::Snow.menu_warning(false))];
+            build(menu, &items, &mut commands, &marks);
+            let mut info = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, ..Default::default() };
+            unsafe { GetMenuItemInfoW(menu, commands.len() as u32, false, &mut info).unwrap(); }
+            assert_eq!(info.hbmpItem, marks[1].as_ref().unwrap().0);
+            let mut count = 0;
+            check(menu, &items, &commands, &mut count);
+            assert_eq!(count, commands.len());
+            unsafe { DestroyMenu(menu).unwrap() };
+        }
+    }
 
     fn fullscreen_choices(s: &Settings) -> Vec<(String, MenuCmd, bool)> {
         let items = menu_items(s, false, &OyenzaLink::Off, false, UpdateLine::None);
@@ -369,7 +456,7 @@ mod tests {
         let has = |s: &Settings| menu_items(s, false, &OyenzaLink::Off, false, UpdateLine::None).iter().position(|i| matches!(i, MenuItem::Item { cmd: MenuCmd::ToggleSystemHistory, .. }));
         let mut s = Settings::default();
         assert_eq!(has(&s), None, "System is off by default");
-        s.set_addon(poni_core::addons::SYSTEM.id, true);
+        s.hidden_tabs.retain(|tab| tab != "system");
         let at = has(&s).expect("no System history item");
         // Right above Sounds, where it always was.
         let items = menu_items(&s, false, &OyenzaLink::Off, false, UpdateLine::None);
@@ -438,6 +525,7 @@ mod tests {
             Theme::Diorama => 4,
             Theme::Minimal => 5,
             Theme::Sakura => 6,
+            Theme::Noel => 7,
         }
     }
 
@@ -457,7 +545,7 @@ mod tests {
 
     #[test]
     fn the_theme_submenu_has_every_theme_and_checks_the_one_in_use() {
-        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura"];
+        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"];
         let choices = theme_choices(&Settings::default());
         assert_eq!(choices.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), names);
         for (i, (label, cmd, _)) in choices.iter().enumerate() {
@@ -489,7 +577,6 @@ mod tests {
                     ("Hide".to_string(), MenuCmd::SetHideFullscreen(true), hide),
                     ("Stay on top".to_string(), MenuCmd::SetHideFullscreen(false), !hide),
                     ("Show FPS, GPU and CPU over games".to_string(), MenuCmd::ToggleGameStats, false),
-                    ("Only for a few seconds (no added delay)".to_string(), MenuCmd::ToggleGamePeek, false),
                 ]
             );
         }

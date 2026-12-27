@@ -1,0 +1,2 @@
+92772d9c41451c88c68e2bcf2ea7e29d93847a520803495cf600151903f403ad  Oyenza-Studio-R26-Setup.exe
+f7a7ca41a93ae18e5ac6b17ff995b739727257d3bc1ef1e0eed4f2881ced0d46  Oyenza-Studio-R26-Portable.zip

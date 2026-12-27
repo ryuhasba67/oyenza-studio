@@ -37,12 +37,17 @@ fn warn_once(flag: &AtomicBool, what: &str, e: &windows::core::Error) {
     }
 }
 
+pub fn reset_cpu() {
+    *PREV_CPU.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 pub fn sample() -> SysStats {
     let mut s = SysStats { valid: true, ..SysStats::default() };
 
     match cpu_times() {
         Ok(now) => {
             let mut prev = PREV_CPU.lock().unwrap_or_else(|p| p.into_inner());
+            s.cpu_ready = prev.is_some();
             s.cpu = prev.map(|p| cpu_load(p, now)).unwrap_or(0.0);
             *prev = Some(now);
         }

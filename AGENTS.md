@@ -2,6 +2,10 @@
 
 Codex, Claude Code, Kimi or any other agent working in this repo: read this before you change the app, cut a release or change the website.
 
+## Icons and tooltips
+
+Prefer a familiar icon wherever it can convey an action or control clearly. Show a short tooltip naming the action on hover, including for icon-only buttons. Keep the whole hit area clickable and use explicit wording for confirmations.
+
 ## Keep it light
 
 Oyenza Studio sits on screen all day, so how little it costs is part of the product. The maintainer's rule (24 Oct 2026): keep it very light on CPU, memory and download size, and fast, however many features it gets. Every change follows these:

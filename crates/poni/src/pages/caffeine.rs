@@ -126,6 +126,7 @@ pub struct CaffeineUi {
     /// How far the list is scrolled (DIPs); `reveal` scrolls the picked
     /// row into view on the next frame (a drink just added).
     scroll: f32,
+    motion: super::ScrollMotion,
     reveal: bool,
     /// Add a drink, while it is open.
     sheet: Option<Sheet>,
@@ -972,10 +973,11 @@ fn list(ui: &mut Ui, st: &mut AppState, lay: &Layout, c: &Chart, pick: Option<u3
                 s.scroll = s.scroll.clamp((top + ROW_H - r.h).max(0.0), top).clamp(0.0, max);
             }
         }
+        let scroll = s.motion.offset(ui, s.scroll, max, s.still);
         let clip = Rect::new(r.x - 2.0, r.y, r.w + 4.0, r.h);
         ui.c.clip(clip);
         for (i, d) in day.iter().enumerate() {
-            let row = Rect::new(r.x, r.y + i as f32 * ROW_H - s.scroll, r.w, ROW_H);
+            let row = Rect::new(r.x, r.y + i as f32 * ROW_H - scroll, r.w, ROW_H);
             if row.bottom() <= r.y || row.y >= r.bottom() {
                 continue;
             }
@@ -984,10 +986,10 @@ fn list(ui: &mut Ui, st: &mut AppState, lay: &Layout, c: &Chart, pick: Option<u3
             }
         }
         // The list fades out at an edge it scrolls on past.
-        if !glass && s.scroll > 0.5 {
+        if !glass && scroll > 0.5 {
             fade(ui, Rect::new(clip.x, r.y, clip.w, 12.0), true);
         }
-        if !glass && s.scroll < max - 0.5 {
+        if !glass && scroll < max - 0.5 {
             fade(ui, Rect::new(clip.x, r.bottom() - 14.0, clip.w, 14.0), false);
         }
         ui.c.unclip();

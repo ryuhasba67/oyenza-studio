@@ -10,25 +10,18 @@
 //! the idle look as pickers, four switches, and Hide or Stay on top in
 //! full-screen apps; this copy's version; and which of the island's own pages
 //! (Music, Today, Shelf, Tasks, Focus) have a tab.
-//! A change saves at once and applies the way the tray's does
-//! (`Command::SaveSettings`). New versions are always looked for; beside
-//! the version, Check now reads the update file at once and says what it
-//! found in its place. While a later version is out, Update to it takes
-//! Check now's place: that opens the Update sheet, which takes the rows'
-//! place (as the island's notice and the menu's "Update to" line do) until
-//! the island closes or Settings does.
+//! A change saves at once through Command::SaveSettings.
 
+use crate::settings_window::THEMES;
 use crate::activities::{text_with_dim, text_with_dim_width};
-use crate::commands::{Command, OyenzaCmd};
+use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::pages::PageKind;
 use crate::pill::status;
-use crate::state::{AppState, OyenzaLink, Said};
-use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_GAP, PILL_REGULAR, PILL_SMALL};
+use crate::state::{AppState, Said};
+use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_SMALL};
 use crate::version::VERSION;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::oyenza;
 use poni_core::phonedrop::fmt_bytes;
 use poni_core::settings::{IdleStyle, Theme};
 use poni_core::update::Release;
@@ -41,29 +34,28 @@ use poni_core::update::Release;
 const TABS_Y: f32 = SWITCHES_Y + ROWS as f32 * ROW_H;
 const ADVANCED_Y: f32 = TABS_Y + ROW_H;
 const HEIGHT: f32 = ADVANCED_Y + ROW_H;
-const ACCOUNT_H: f32 = 44.0;
+const SHEET_HEADER_H: f32 = 44.0;
 /// The Oyenza app's icon, and the text column right of it.
 const ICON: f32 = 36.0;
 const TEXT_X: f32 = 48.0;
 const RULE_Y: f32 = 54.0;
-const LABELS_Y: f32 = 62.0;
-const PICKERS_Y: f32 = 80.0;
-const SWITCHES_Y: f32 = 114.0;
+const LABELS_Y: f32 = 4.0;
+const PICKERS_Y: f32 = 22.0;
+const SWITCHES_Y: f32 = 56.0;
 const ROW_H: f32 = 28.0;
 const COL_GAP: f32 = 24.0;
 /// A row's hover wash reaches this far past its text and switch.
 const ROW_BLEED: f32 = 8.0;
 /// Pickers: the selection's inset in the track, and each choice's padding.
 /// Side by side, the theme and idle look pickers may close their choices up
-/// to SEG_PAD_MIN to fit their columns (the five themes, and the Pill
-/// theme's five idle looks, at the default width).
+/// to SEG_PAD_MIN to fit their columns.
 const SEG_INSET: f32 = 2.0;
 const SEG_PAD: f32 = 11.0;
 const SEG_PAD_MIN: f32 = 7.5;
 /// Where they still don't fit (a narrow island), each takes a row, its
 /// label on the left, in the room the labels-above layout uses, so the page
 /// keeps its height.
-const STACK_Y: [f32; 2] = [58.0, 86.0];
+const STACK_Y: [f32; 2] = [0.0, 28.0];
 const STACK_GAP: f32 = 16.0;
 /// The full-screen choice's picker, inside its row.
 const ROW_PICKER_H: f32 = 24.0;
@@ -76,17 +68,12 @@ const CHECK_H: f32 = 22.0;
 const ADVANCED_ICON: f32 = 15.0;
 const SWITCH_H: f32 = 18.0;
 const KNOB_INSET: f32 = 2.0;
-/// Oyenza's colour, as on the Oyenza page.
-const OYENZA: Color = palette::ORANGE;
 /// The tabs row's chips, like the Record page's inputs.
 const CHIP_H: f32 = 24.0;
 const CHIP_PAD: f32 = 8.0;
 const CHIP_ICON: f32 = 14.0;
 const CHIP_ICON_GAP: f32 = 5.0;
 const CHIP_GAP: f32 = 6.0;
-
-// Glass: on Windows from a copy of the screen, on a Mac macOS's own glass.
-const THEMES: [(Theme, &str); 5] = [(Theme::Classic, "Classic"), (Theme::Oyen, "Oyen"), (Theme::Glass, "Glass"), (Theme::Pill, "Pill"), (Theme::Diorama, "Diorama")];
 
 /// An idle look's name in the picker (`eyes` is Oyen in his theme).
 fn idle_name(s: IdleStyle, eyes: &'static str) -> &'static str {
@@ -146,25 +133,18 @@ pub const ADVANCED_ID: &str = "settings.advanced";
 
 pub fn height(st: &AppState) -> f32 {
     match st.update.offer {
-        Some(_) if st.update.sheet => SHEET_H,
+        Some(_) => HEIGHT.max(SHEET_H),
         _ => HEIGHT,
     }
 }
 
-/// While a sign-in code waits, its time left counts down each second.
-pub fn next_wake(st: &AppState) -> Option<f64> {
-    matches!(st.oyenza.link, OyenzaLink::Connecting { .. }).then(|| st.now.floor() + 1.0)
-}
+pub fn next_wake(_st: &AppState) -> Option<f64> { None }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if let Some(rel) = st.update.offer.clone().filter(|_| st.update.sheet) {
         draw_sheet(ui, st, area, &rel);
         return;
     }
-    draw_account(ui, st, Rect::new(area.x, area.y, area.w, ACCOUNT_H));
-    let px = 1.0 / ui.c.scale().max(0.5);
-    ui.c.fill_rect(Rect::new(area.x, area.y + RULE_Y, area.w, px), Color::white(0.10));
-
     let col_w = ((area.w - COL_GAP) / 2.0).max(0.0);
     let cols = [area.x, area.x + col_w + COL_GAP];
     let label_st = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_FAINT);
@@ -175,11 +155,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let looks = status::looks(st.settings.theme);
     let look_names = idle_names(st.settings.theme);
     let look_sel = looks.iter().position(|s| *s == status::shown(st.settings.theme, st.settings.idle_style)).unwrap_or(0);
-    // Side by side under their labels when both fit their columns, each
-    // closed up only as far as it needs; else a row each. Whether they fit is
-    // asked of the five themes and of this theme's own looks: at the default
-    // width both do in every theme, and an island narrower than about 560
-    // gives each a row, where every name has its room.
+    // Stack the pickers when either needs more than half the width.
     let theme_pad = pad_to_fit(ui, &theme_names, col_w);
     let side_by_side = theme_pad >= SEG_PAD_MIN && pad_to_fit(ui, &look_names, col_w) >= SEG_PAD_MIN;
     let (theme_pick, look_pick) = if side_by_side {
@@ -441,7 +417,7 @@ enum Get {
 }
 
 fn draw_sheet(ui: &mut Ui, st: &mut AppState, area: Rect, rel: &Release) {
-    let head = Rect::new(area.x, area.y, area.w, ACCOUNT_H);
+    let head = Rect::new(area.x, area.y, area.w, SHEET_HEADER_H);
     let cy = head.center().y;
     let accent = st.accent;
     let c = Point::new(head.x + ICON / 2.0, cy);
@@ -564,65 +540,6 @@ fn flip(st: &mut AppState, sw: Switch, on: Option<bool>) {
     st.cmd(Command::SaveSettings);
 }
 
-// ---------------------------------------------------------------- account
-
-pub(crate) fn draw_account(ui: &mut Ui, st: &mut AppState, r: Rect) {
-    let cy = r.center().y;
-    crate::oyen::app_icon(ui.c, Point::new(r.x + ICON / 2.0, cy), ICON);
-    match st.oyenza.link.clone() {
-        OyenzaLink::Off => {
-            let label = "Sign in with Oyenza";
-            let w = ui.pill_width(label, false, false);
-            let b = Rect::new(r.right() - w, cy - PILL_REGULAR / 2.0, w, PILL_REGULAR);
-            if ui.pill(wid("settings.sign-in"), b, label, None, PillStyle::Primary(OYENZA)).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-            }
-            account_text(ui, r, b.x, "Oyenza", "Sign in to see money in and bills due here.");
-        }
-        OyenzaLink::Connecting { code, until, .. } => {
-            let cancel_w = ui.pill_width("Cancel", false, true);
-            let cancel = Rect::new(r.right() - cancel_w, cy - PILL_SMALL / 2.0, cancel_w, PILL_SMALL);
-            if ui.pill(wid("settings.cancel"), cancel, "Cancel", None, PillStyle::Utility).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::Cancel));
-            }
-            let show_w = ui.pill_width("Show code", false, true);
-            let show = Rect::new(cancel.x - PILL_GAP - show_w, cancel.y, show_w, PILL_SMALL);
-            if ui.pill(wid("settings.show-code"), show, "Show code", None, PillStyle::Primary(OYENZA)).clicked {
-                st.cmd(Command::SetPage(PageKind::Oyenza));
-            }
-            let line = format!("Code {code} · works for {}", oyenza::code_time_left(until - st.now));
-            account_text(ui, r, show.x, "Signing in to Oyenza", &line);
-        }
-        OyenzaLink::Connected { account } => {
-            let dis_w = ui.pill_width("Disconnect", false, true);
-            let dis = Rect::new(r.right() - dis_w, cy - PILL_SMALL / 2.0, dis_w, PILL_SMALL);
-            if ui.pill(wid("settings.disconnect"), dis, "Disconnect", None, PillStyle::Utility).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::Disconnect));
-            }
-            // Sums and senders straight away on the island (off: they wait for Show).
-            let label = "Show amounts";
-            let lw = ui.c.measure(label, &TextStyle::body(), 300.0).0.ceil();
-            let row = Rect::new(dis.x - 2.0 * ROW_BLEED - lw - 10.0 - SWITCH_W, cy - ROW_H / 2.0, lw + 10.0 + SWITCH_W, ROW_H);
-            let on = st.settings.oyenza_show_amounts;
-            if switch_row(ui, wid("settings.amounts"), row, label, Some(on), st.accent) {
-                st.settings.oyenza_show_amounts = !on;
-                st.cmd(Command::SaveSettings);
-            }
-            account_text(ui, r, row.x - ROW_BLEED, "Oyenza", &format!("Signed in as {account}"));
-        }
-    }
-}
-
-/// The account's name over one dim line, between Oyen and `right` (where
-/// the row's buttons start).
-fn account_text(ui: &mut Ui, r: Rect, right: f32, title: &str, line: &str) {
-    let x = r.x + TEXT_X;
-    let w = (right - 16.0 - x).max(0.0);
-    let cy = r.center().y;
-    ui.c.text(title, Rect::new(x, cy - 19.0, w, 20.0), &TextStyle::headline());
-    ui.c.text(line, Rect::new(x, cy + 1.0, w, 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
-}
-
 // ---------------------------------------------------------------- widgets
 
 /// The widest padding (up to SEG_PAD) that fits a picker of `names` into `w`.
@@ -737,13 +654,14 @@ mod tests {
             Theme::Diorama => 4,
             Theme::Minimal => 5,
             Theme::Sakura => 6,
+            Theme::Noel => 7,
         }
     }
 
     #[test]
     fn the_theme_picker_has_every_theme_by_its_name() {
-        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama"]);
-        for (i, (theme, name)) in THEMES.iter().enumerate() {
+        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"]);
+        for (i, (theme, name, _)) in THEMES.iter().enumerate() {
             assert_eq!(place(*theme), i, "{name}");
         }
     }
@@ -759,7 +677,7 @@ mod tests {
         assert_eq!(idle_names(Theme::Oyen), ["Clock", "Oyen", "Minimal", "Hidden"]);
         assert_eq!(idle_names(Theme::Pill), ["Clock", "Eyes", "Minimal", "Hidden", "Status"]);
         // A name for every look a theme offers, one choice each.
-        for (theme, _) in THEMES {
+        for (theme, _, _) in THEMES {
             assert_eq!(idle_names(theme).len(), status::looks(theme).len(), "{theme:?}");
         }
     }

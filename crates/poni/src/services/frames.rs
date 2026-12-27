@@ -443,7 +443,7 @@ fn ask_windows(owner: SendHwnd) -> Result<u32, AskError> {
 }
 
 /// The signed-in account's SID ("S-1-5-21-…").
-fn account_sid_string() -> Option<String> {
+pub(crate) fn account_sid_string() -> Option<String> {
     let token = token_user()?;
     // SAFETY: TOKEN_USER starts the buffer; its SID points inside it.
     let user = unsafe { (*token.as_ptr().cast::<TOKEN_USER>()).User.Sid };

@@ -117,6 +117,40 @@ pub fn open_app(app_id: &str) {
     });
 }
 
+fn system_powershell() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    let system = String::from_utf16(&buf[..len]).ok()?;
+    Some(std::path::Path::new(&system).join(r"WindowsPowerShell\v1.0\powershell.exe"))
+}
+
+// Use the same console settings as the Windows PowerShell shortcut in Search.
+// Some profiles have no Start shortcut, including on first sign-in.
+fn powershell_shortcut() -> Option<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+        .join(r"Microsoft\Windows\Start Menu\Programs\Windows PowerShell\Windows PowerShell.lnk");
+    (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+/// The two fixed Terminal entries in the taskbar's power-user menu.
+pub fn open_terminal(admin: bool) {
+    run("terminal", move || {
+        let verb = if admin { w!("runas") } else { w!("open") };
+        let Some(path) = powershell_shortcut().or_else(system_powershell) else {
+            crate::pwarn!("terminal: cannot resolve the Windows system directory");
+            return;
+        };
+        let result = unsafe { ShellExecuteW(None, verb, &HSTRING::from(path.as_os_str()), None, None, SW_SHOWNORMAL) };
+        if (result.0 as isize) <= 32 {
+            crate::pwarn!("terminal failed ({})", result.0 as isize);
+        }
+    });
+}
+
 /// Open the Claude app through its own link, `claude://` (asynchronously):
 /// the AI tab's Sign in, used once the app's settings are on this PC, so
 /// the link has the app to go to. It signs Claude Code in.
@@ -200,7 +234,7 @@ pub fn reveal(path: &str) {
 }
 
 /// Run `job` on a new "poni-shell" thread inside a single-threaded apartment.
-fn run(what: &'static str, job: impl FnOnce() + Send + 'static) {
+pub(crate) fn run(what: &'static str, job: impl FnOnce() + Send + 'static) {
     if IN_FLIGHT.fetch_add(1, Ordering::SeqCst) >= MAX_IN_FLIGHT {
         IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
         crate::pwarn!("{what} refused: {MAX_IN_FLIGHT} shell requests are still pending");
@@ -348,6 +382,16 @@ fn for_log(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_uses_windows_powershell() {
+        let ps = system_powershell().unwrap();
+        assert!(ps.is_absolute() && ps.is_file());
+        assert!(ps.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+        if let Some(link) = powershell_shortcut() {
+            assert!(link.ends_with(r"Windows PowerShell\Windows PowerShell.lnk"));
+        }
+    }
 
     #[test]
     fn app_ids_from_windows_open_and_nothing_else_does() {
