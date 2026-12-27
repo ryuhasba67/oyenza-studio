@@ -1,0 +1,2 @@
+754d48fb1c282122e63fc7fa6b872be3bb26fa97c9f431909f1a837a745a1b02  Oyenza-Studio-R27-Setup.exe
+8dc96e4ed728804e7ddec695e1b0a57a73da5c83538ab01544af4fdbcf8345a9  Oyenza-Studio-R27-Portable.zip

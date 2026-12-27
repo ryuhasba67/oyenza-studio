@@ -1,5 +1,11 @@
 # Tiến độ fork Oyenza Studio
 
+## Round 27 · 27/12/2026 · Sửa lỗi đóng mở Hidden items
+
+- Khi người dùng giữ chuột để bấm tiếp, hoạt ảnh đóng có thể kết thúc trước khi nhả chuột. Trước đây taskbar đánh dấu khay đã đóng trong khi danh sách icon và vị trí vẫn thuộc khay mở, gây truy cập vượt mảng. Giờ trạng thái khay chỉ đổi cùng lúc với bố cục. Không thêm bộ hẹn giờ hoặc luồng nền.
+- Chỉ kiểm thử Hidden items bằng cửa sổ ẩn trên Windows. Đã tái hiện lỗi tại `dock_host.rs:1279` trên R26. Sau khi sửa, bài `hidden_items_rapid_toggle_during_close` đạt 7/7 lượt, gồm bấm liên tục ở bốn cạnh, đảo chiều hoạt ảnh, giữ hoặc hủy nhấn, bấm hai lần giữa hai khung hình và khay hết icon. Xem `target/r27-hidden-before.log`, `target/r27-hidden-after.log` và `target/r27-tray-*.log`.
+- Bản Windows x64 0.2.33.27 lưu tại `builds/R27/` kèm `SHA256SUMS.txt`. Setup 3.587.080 byte (giảm 190 byte so với R26), Portable 3.340.808 byte (giảm 112 byte). Đã xác minh phiên bản, chữ ký MSIX tự ký và SHA-256 của `poni.exe` giống nhau trong hai gói. Chưa cài đè hay đo RAM lúc nghỉ.
+
 ## Round 26 · 27/12/2026 · PowerShell, menu và chọn cửa sổ
 
 - Terminal và Terminal (Admin) mở shortcut Windows PowerShell trong Start giống Search của notch. Nếu thiếu shortcut thì mở trực tiếp PowerShell trong thư mục hệ thống. Bản Admin vẫn dùng `runas`.
