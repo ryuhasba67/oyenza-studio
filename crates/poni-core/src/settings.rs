@@ -49,6 +49,10 @@ pub enum Theme {
     Sakura,
     /// A winter night with falling snow and a snow-capped dock.
     Noel,
+    /// Violet nights, a skull bow and falling hearts.
+    Kuromi,
+    /// A bee costume and golden honeycomb on black.
+    Honey,
 }
 
 /// How sure the app must be that a full-screen window is a game (fork).
@@ -843,8 +847,10 @@ mod tests {
             Theme::Minimal => "minimal",
             Theme::Sakura => "sakura",
             Theme::Noel => "noel",
+            Theme::Kuromi => "kuromi",
+            Theme::Honey => "honey",
         };
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura, Theme::Noel] {
+        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura, Theme::Noel, Theme::Kuromi, Theme::Honey] {
             let s = Settings { theme, ..Settings::default() };
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains(&format!(r#""theme":"{}""#, name(theme))), "{theme:?}: {j}");

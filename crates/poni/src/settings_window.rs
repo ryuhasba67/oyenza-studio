@@ -70,8 +70,8 @@ const STEP_VALUE_W: f32 = 84.0;
 /// The Appearance section's theme cards: three to a row, each a column of
 /// the content wide, so the rows end where the groups under them do.
 const THEME_COLS: usize = 3;
-const THEME_CARD_H: f32 = 154.0;
-const THEME_PREVIEW_H: f32 = 74.0;
+const THEME_CARD_H: f32 = 120.0;
+const THEME_PREVIEW_H: f32 = 50.0;
 const THEME_GAP: f32 = 12.0;
 /// A card's line of words wraps at this measure, not at the card's width:
 /// here the longer lines break into two fuller ones, where the whole width
@@ -429,7 +429,7 @@ const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
-pub(crate) const THEMES: [(Theme, &str, &str); 8] = [
+pub(crate) const THEMES: [(Theme, &str, &str); 10] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
     (Theme::Oyen, "Oyen", "Oyen lives in the island"),
     (Theme::Glass, "Glass", "Frosted glass over your screen"),
@@ -438,6 +438,8 @@ pub(crate) const THEMES: [(Theme, &str, &str); 8] = [
     (Theme::Minimal, "Minimal", "Quiet graphite, easy on the eyes"),
     (Theme::Sakura, "Sakura", "Cherry petals falling over rosewood"),
     (Theme::Noel, "Noel", "Snow falling over winter green"),
+    (Theme::Kuromi, "Kuromi", "Pink hearts on a violet night"),
+    (Theme::Honey, "Honey", "Oyen the bee on black and gold"),
 ];
 /// Start with Windows, or at login on a Mac (its menu bar says so).
 const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
@@ -1997,10 +1999,10 @@ fn draw_themes(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surface
         if ring > 0.0 {
             ui.c.stroke_rrect(c.inset(1.0, 1.0), GROUP_R - 1.0, accent.mul_alpha(ring), 2.0);
         }
-        let screen = Rect::new(c.x + 10.0, c.y + 10.0, c.w - 20.0, THEME_PREVIEW_H);
+        let screen = Rect::new(c.x + 10.0, c.y + 8.0, c.w - 20.0, THEME_PREVIEW_H);
         ui.c.unthemed(|cv| draw_theme_preview(cv, *theme, screen));
         let tx = c.x + 12.0;
-        let ty = screen.bottom() + 10.0;
+        let ty = screen.bottom() + 4.0;
         let tw = c.w - 24.0 - if on { 20.0 } else { 0.0 };
         ui.c.text(name, Rect::new(tx, ty, tw, 19.0), &TextStyle::body().weight(Weight::Semibold));
         ui.c.text(line, Rect::new(tx, ty + 20.0, (c.w - 24.0).min(THEME_LINE_W), 34.0), &TextStyle::footnote().color(palette::TEXT_DIM).wrap().top());
@@ -2074,19 +2076,27 @@ fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
     let cx = screen.center().x;
     let clock = TextStyle::caption().weight(Weight::Semibold).tabular().center();
     match theme {
-        Theme::Classic | Theme::Oyen | Theme::Glass | Theme::Minimal | Theme::Sakura | Theme::Noel => {
-            let body = Rect::new(cx - 34.0, screen.y, 68.0, 20.0);
+        Theme::Classic | Theme::Oyen | Theme::Glass | Theme::Minimal | Theme::Sakura | Theme::Noel | Theme::Kuromi | Theme::Honey => {
+            let season = crate::seasonal::Season::of(theme);
+            let body = if season == crate::seasonal::Season::None {
+                Rect::new(cx - 34.0, screen.y, 68.0, 20.0)
+            } else {
+                Rect::new(cx - 52.0, screen.y, 104.0, 24.0)
+            };
             let (fill, border) = match theme {
                 Theme::Glass => (Color::white(0.30), Some(Color::white(0.45))),
-                Theme::Noel => (poni_core::look::NOEL.ground, Some(poni_core::look::NOEL.border)),
                 Theme::Minimal => (Color::hex(0x161618), Some(Color::white(0.10))),
-                Theme::Sakura => (poni_core::look::SAKURA.ground, Some(poni_core::look::SAKURA.border)),
-                _ => (palette::ISLAND, None),
+                Theme::Classic | Theme::Oyen => (palette::ISLAND, None),
+                _ => {
+                    let look = poni_core::look::of(theme);
+                    (look.ground, Some(look.border))
+                }
             };
             c.notch(body, 9.0, 5.0, fill, border);
-            let season = crate::seasonal::Season::of(theme);
             if season != crate::seasonal::Season::None {
                 season.fall(c, body, 9.0, 1.25);
+                let (frame, _) = crate::oyen::rest(1.25, false, None);
+                crate::oyen::peek(c, &frame, body.x + 17.0, body.bottom() - 3.0, 18.0, body.y + 1.0, season);
                 let rail = Rect::new(screen.x + 12.0, screen.bottom() - 15.0, screen.w - 24.0, 10.0);
                 c.fill_rrect(rail, 5.0, fill);
                 season.cap(c, rail, 5.0, |_| rail.y);
@@ -2425,12 +2435,14 @@ mod tests {
             Theme::Minimal => 5,
             Theme::Sakura => 6,
             Theme::Noel => 7,
+            Theme::Kuromi => 8,
+            Theme::Honey => 9,
         }
     }
 
     #[test]
     fn every_theme_has_a_card_in_the_pickers_order() {
-        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"]);
+        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel", "Kuromi", "Honey"]);
         for (i, (theme, name, line)) in THEMES.iter().enumerate() {
             assert_eq!(place(*theme), i, "{name}");
             assert!(!line.is_empty(), "{name} says what it is");
@@ -2442,11 +2454,10 @@ mod tests {
         // The content column: the card less the sidebar and the padding.
         let r = Rect::new(SIDEBAR_W + PAD, CONTENT_Y, CARD_W - SIDEBAR_W - 2.0 * PAD, block_h(&state(), &Block::Themes));
         let cards: Vec<Rect> = (0..THEMES.len()).map(|i| theme_card(r, i)).collect();
-        // Eight themes: three, three, then two, the same size.
-        assert_eq!(cards.iter().filter(|c| c.y == cards[0].y).count(), 3);
-        assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 3);
-        assert_eq!(cards.iter().filter(|c| c.y == cards[6].y).count(), 2);
-        assert_eq!(r.h, GROUP_TITLE_H + 3.0 * THEME_CARD_H + 2.0 * THEME_GAP);
+        for row in cards.chunks(THEME_COLS) {
+            assert!(row.iter().all(|c| c.y == row[0].y));
+        }
+        assert_eq!(r.h, GROUP_TITLE_H + 4.0 * THEME_CARD_H + 3.0 * THEME_GAP);
         for (i, c) in cards.iter().enumerate() {
             assert_eq!((c.w, c.h), (180.0, THEME_CARD_H), "card {i}");
             assert!(c.x >= r.x && c.right() <= r.right() && c.y >= r.y + GROUP_TITLE_H && c.bottom() <= r.bottom(), "card {i} leaves the block: {c:?}");

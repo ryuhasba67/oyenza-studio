@@ -8,7 +8,6 @@ use crate::events::{AppEvent, AppleMusicStatus, EventSink, OyenzaEvent, SendHwnd
 use crate::gfx::{px_rect, px_union, scale_about, union_rect, Canvas, Gfx, HitMask};
 use crate::icons::Icon;
 use crate::island::{Geom, Island, SHOULDER};
-use crate::oyen;
 use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::pill;
@@ -1478,7 +1477,7 @@ impl App {
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
                     self.st.accent = theme_accent(Theme::Glass);
-                } else if msg == WM_SETTINGCHANGE && self.st.settings.theme != Theme::Oyen && self.st.settings.theme != Theme::Diorama && !matches!(self.st.settings.theme, Theme::Minimal | Theme::Sakura | Theme::Noel) {
+                } else if msg == WM_SETTINGCHANGE && poni_core::look::of(self.st.settings.theme).accent.is_none() {
                     if let Some(a) = services::system_accent() {
                         self.st.accent = a;
                     }
@@ -5348,19 +5347,10 @@ impl App {
     }
 }
 
-/// Oyen's orange in his theme, Diorama's own (which its day and night looks
-/// paint as theirs), Windows' accent colour otherwise.
+/// Only themes without a fixed accent follow Windows.
 fn theme_accent(theme: Theme) -> Color {
-    if theme == Theme::Oyen {
-        oyen::ORANGE
-    } else if theme == Theme::Diorama {
-        poni_core::look::DIORAMA_ACCENT
-    } else if theme == Theme::Noel {
-        poni_core::look::NOEL_ACCENT
-    } else if theme == Theme::Sakura {
-        poni_core::look::SAKURA_ACCENT
-    } else if theme == Theme::Minimal {
-        Color::hex(0xD4D4DA)
+    if let Some(accent) = poni_core::look::of(theme).accent {
+        accent
     } else if theme == Theme::Glass {
         services::system_accent_base().unwrap_or(palette::BLUE)
     } else {

@@ -5295,10 +5295,8 @@ fn system_report(st: &AppState) -> (bool, String) {
 
 /// Oyen's orange in his theme, the Mac's accent colour otherwise.
 pub(crate) fn theme_accent(theme: Theme) -> Color {
-    if theme == Theme::Sakura {
-        poni_core::look::SAKURA_ACCENT
-    } else if theme == Theme::Noel {
-        poni_core::look::NOEL_ACCENT
+    if crate::seasonal::Season::of(theme) != crate::seasonal::Season::None {
+        poni_core::look::of(theme).accent.unwrap_or(oyen::ORANGE)
     } else if oyen::on(theme) {
         oyen::ORANGE
     } else if theme == Theme::Diorama {

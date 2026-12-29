@@ -2027,7 +2027,7 @@ pub struct SelfTest {
     /// the next line on a held clock, one frame per refresh at that rate.
     scroll_hz: Option<f64>,
     dpi_applied: bool,
-    /// PONI_SELFTEST_THEME=oyen|glass|pill|diorama|sakura|noel: run every scene in that theme.
+    /// PONI_SELFTEST_THEME=oyen|glass|pill|diorama|sakura|noel|kuromi|honey: run every scene in that theme.
     theme: Theme,
     /// PONI_SELFTEST_DIORAMA=only, in the Diorama theme: its own pictures
     /// (`RESTS`) and no scene.
@@ -2095,6 +2095,8 @@ impl SelfTest {
             Ok("diorama") => Theme::Diorama,
             Ok("sakura") => Theme::Sakura,
             Ok("noel") => Theme::Noel,
+            Ok("kuromi") => Theme::Kuromi,
+            Ok("honey") => Theme::Honey,
             _ => Theme::Classic,
         };
         let diorama_run = std::env::var("PONI_SELFTEST_DIORAMA").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
@@ -2808,14 +2810,7 @@ impl SelfTest {
         };
         if st.settings.theme != self.theme {
             st.settings.theme = self.theme;
-            st.accent = match self.theme {
-                Theme::Oyen => crate::oyen::ORANGE,
-                // Diorama's own, as the app keeps it (`theme_accent`).
-                Theme::Diorama => poni_core::look::DIORAMA_ACCENT,
-                Theme::Sakura => poni_core::look::SAKURA_ACCENT,
-                Theme::Noel => poni_core::look::NOEL_ACCENT,
-                _ => palette::BLUE,
-            };
+            st.accent = poni_core::look::of(self.theme).accent.unwrap_or(palette::BLUE);
         }
         // Diorama's glass ball rests where the time has it in every picture:
         // it would roll in as the theme is picked, and across if the sun
@@ -3350,8 +3345,8 @@ impl SelfTest {
                 // A picture covers the island's ground: opaque is the rule
                 // here, and `diorama_checks` look at what it shows.
                 checks.push(check("diorama-opaque", a >= 254, format!("pixel ({cx}, {top}) = rgba({r}, {g}, {b}, {a}), 3 DIPs inside the picture")));
-            } else if matches!(self.theme, Theme::Noel | Theme::Sakura) {
-                // Snow or petals can cross the centre sample. The whole strip must be
+            } else if crate::seasonal::Season::of(self.theme) != crate::seasonal::Season::None {
+                // Seasonal particles can cross the centre sample. The whole strip must be
                 // opaque, with the unpainted ground visible between particles.
                 let ground = rgb8(crate::pill::look(&app.st, false).ground);
                 let half = (5.0 * scale).ceil() as i32;

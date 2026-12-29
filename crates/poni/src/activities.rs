@@ -1138,9 +1138,8 @@ mod tests {
 
     #[test]
     fn compact_clock_keeps_its_size_with_or_without_lyrics_in_every_theme() {
-        use poni_core::settings::Theme;
         let media = Mode::Activity(Activity::Media);
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama, Theme::Minimal, Theme::Sakura, Theme::Noel] {
+        for (theme, _, _) in crate::settings_window::THEMES {
             let mut st = playing(Some("[00:10.00]Paper lanterns on the line\n"));
             st.settings.theme = theme;
             assert_eq!(geom(&media, &st), geom(&Mode::Idle, &st));

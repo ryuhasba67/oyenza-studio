@@ -175,8 +175,15 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         let x = area.x + label_w + STACK_GAP;
         let pick = |ui: &mut Ui, i: usize, id: &str, names: &[&str], sel: usize| {
             let row = Rect::new(area.x, area.y + STACK_Y[i], area.w, ROW_H);
-            ui.c.text(labels[i], Rect::new(row.x, row.y, label_w + 2.0, row.h), &label_st);
-            let pad = pad_to_fit(ui, names, row.right() - x).max(0.0);
+            let mut pad = pad_to_fit(ui, names, row.right() - x);
+            // Give the theme names the whole row on the narrowest islands.
+            let x = if pad < 3.0 {
+                pad = pad_to_fit(ui, names, row.w).max(0.0);
+                row.x
+            } else {
+                ui.c.text(labels[i], Rect::new(row.x, row.y, label_w + 2.0, row.h), &label_st);
+                x
+            };
             picker_padded(ui, id, x, row.center().y - ROW_PICKER_H / 2.0, ROW_PICKER_H, names, sel, pad)
         };
         (pick(ui, 0, "settings.theme", &theme_names, theme_sel), pick(ui, 1, "settings.idle", &look_names, look_sel))
@@ -655,12 +662,14 @@ mod tests {
             Theme::Minimal => 5,
             Theme::Sakura => 6,
             Theme::Noel => 7,
+            Theme::Kuromi => 8,
+            Theme::Honey => 9,
         }
     }
 
     #[test]
     fn the_theme_picker_has_every_theme_by_its_name() {
-        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"]);
+        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel", "Kuromi", "Honey"]);
         for (i, (theme, name, _)) in THEMES.iter().enumerate() {
             assert_eq!(place(*theme), i, "{name}");
         }

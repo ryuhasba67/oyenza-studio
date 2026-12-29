@@ -477,6 +477,8 @@ pub fn run(dir: &str, args: &[String]) -> i32 {
         Some("diorama") => Theme::Diorama,
         Some("sakura") => Theme::Sakura,
         Some("noel") => Theme::Noel,
+        Some("kuromi") => Theme::Kuromi,
+        Some("honey") => Theme::Honey,
         _ => Theme::Classic,
     };
     let notch = args.iter().any(|a| a == "--notch").then_some(Notch::MACBOOK);
@@ -489,6 +491,8 @@ pub fn run(dir: &str, args: &[String]) -> i32 {
         Theme::Minimal => "-minimal",
         Theme::Sakura => "-sakura",
         Theme::Noel => "-noel",
+        Theme::Kuromi => "-kuromi",
+        Theme::Honey => "-honey",
     };
     let suffix = format!("{name}{}", if notch.is_some() { "-notch" } else { "" });
     // A home of its own, so add-ons on this Mac don't change the pictures.
@@ -1002,13 +1006,7 @@ fn base_state(theme: Theme) -> AppState {
     st.now = NOW_MONO;
     st.unix = NOW_UNIX;
     st.local = LocalDateTime { year: 2026, month: 10, day: 24, hour: 9, minute: 41, second: 0 };
-    st.accent = match theme {
-        Theme::Oyen => crate::oyen::ORANGE,
-        Theme::Diorama => poni_core::look::DIORAMA_ACCENT,
-        Theme::Sakura => poni_core::look::SAKURA_ACCENT,
-        Theme::Noel => poni_core::look::NOEL_ACCENT,
-        _ => palette::BLUE,
-    };
+    st.accent = poni_core::look::of(theme).accent.unwrap_or(palette::BLUE);
     st.volume = VolumeState { level: 0.64, muted: false, known: true };
     st.power = PowerState { has_battery: true, percent: 76, charging: false, on_ac: false, saver: false };
     st.stats = SysStats { cpu_ready: true, valid: true, cpu: 0.23, mem_used: 9 << 30, mem_total: 16 << 30, disk_free: 212 << 30, disk_total: 476 << 30, uptime_s: 3 * 86_400 + 4 * 3600 };

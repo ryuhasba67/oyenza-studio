@@ -2,15 +2,18 @@
 //! its existing rim, so a stationary taskbar doesn't need an animation timer.
 use crate::gfx::Canvas;
 use poni_core::geom::{Color, Point, Rect};
+use poni_core::look::{HONEY_ACCENT, KUROMI_ACCENT};
 use poni_core::settings::Theme;
 use poni_core::svgpath::Seg;
-use poni_core::svgpath::Seg::{Close, CubicTo, MoveTo};
+use poni_core::svgpath::Seg::{Close, CubicTo, LineTo, MoveTo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Season {
     None,
     Snow,
     Blossom,
+    Hearts,
+    Honeycomb,
 }
 
 impl Season {
@@ -18,6 +21,8 @@ impl Season {
         Color::hex(match self {
             Self::Snow => 0xFF797D,
             Self::Blossom => 0xFFD18A,
+            Self::Hearts => 0xFF91B9,
+            Self::Honeycomb => 0xF88F7E,
             Self::None if light => 0xA52539,
             Self::None => 0xFF9097,
         })
@@ -27,6 +32,8 @@ impl Season {
         match theme {
             Theme::Noel => Self::Snow,
             Theme::Sakura => Self::Blossom,
+            Theme::Kuromi => Self::Hearts,
+            Theme::Honey => Self::Honeycomb,
             _ => Self::None,
         }
     }
@@ -35,8 +42,14 @@ impl Season {
         match self {
             Self::None => {}
             Self::Snow => flakes(body, radius, now, |p, r, a| c.fill_circle(p, r, Color::white(a))),
-            Self::Blossom => petals(body, radius, now, |p, r, angle, color| {
+            Self::Blossom => drift(body, radius, now, [ROSE, PEARL, BLUSH], |p, r, angle, color| {
                 c.path(&petal(p, r, angle), Some(color), None);
+            }),
+            Self::Hearts => drift(body, radius, now, [PINK, LILAC, KUROMI_ACCENT], |p, r, angle, color| {
+                heart(c, p, r, angle.sin() * 0.4, color.mul_alpha(0.68));
+            }),
+            Self::Honeycomb => drift(body, radius, now, [HONEY_ACCENT, WAX, GOLD], |p, r, _, color| {
+                comb(c, p, r * 0.8, color.mul_alpha(0.68));
             }),
         }
     }
@@ -46,6 +59,31 @@ impl Season {
             Self::None => {}
             Self::Snow => snow_cap(c, rail, radius, edge),
             Self::Blossom => blossom_cap(c, rail, radius, edge),
+            Self::Hearts | Self::Honeycomb => {
+                let k = (rail.h / 32.0).clamp(0.45, 1.0);
+                let inset = rail.y < 7.0 * k;
+                let r = if inset { 2.8 * k } else { 4.0 * k };
+                let mut x = rail.x + radius + r;
+                let mut i = 0;
+                while x + r < rail.right() - radius {
+                    let p = Point::new(x, edge(x) + if inset { r * 1.2 } else { 0.0 });
+                    match (self, i % 6) {
+                        (Self::Hearts, 0) => skull(c, p, r * 1.15),
+                        (Self::Hearts, 1 | 4) => c.fill_circle(p, r * 0.38, LILAC),
+                        (Self::Hearts, 2) => heart(c, p, r, -0.3, PINK),
+                        (Self::Hearts, _) => heart(c, p, r, 0.3, KUROMI_ACCENT),
+                        (_, 1 | 4) => c.fill_circle(p, r * 0.38, WAX),
+                        (_, 2) => {
+                            comb(c, p, r, HONEY_ACCENT);
+                            comb(c, p, r * 0.58, STRIPE);
+                        }
+                        (_, 0) => comb(c, p, r, HONEY_ACCENT),
+                        _ => comb(c, p, r, GOLD),
+                    }
+                    x += [12.0, 13.0, 9.0, 10.0, 19.0, 16.0][i % 6] * k;
+                    i += 1;
+                }
+            }
         }
     }
 }
@@ -90,7 +128,7 @@ fn petal(p: Point, r: f32, angle: f32) -> [Seg; 4] {
     ]
 }
 
-fn petals(body: Rect, radius: f32, now: f64, mut paint: impl FnMut(Point, f32, f32, Color)) {
+fn drift(body: Rect, radius: f32, now: f64, colors: [Color; 3], mut paint: impl FnMut(Point, f32, f32, Color)) {
     if body.h < 10.0 || body.w < 24.0 {
         return;
     }
@@ -106,9 +144,100 @@ fn petals(body: Rect, radius: f32, now: f64, mut paint: impl FnMut(Point, f32, f
         let u = (i as f32 + 0.5 + 0.43 * sway) / count as f32;
         let p = Point::new(body.x + inset + (body.w - 2.0 * inset) * u, body.y + pad + (body.h - 2.0 * pad) * t);
         let fade = (t.min(1.0 - t) * 7.0).min(1.0);
-        let color = [ROSE, PEARL, BLUSH][i % 3].with_alpha((0.62 + 0.32 * depth) * fade);
+        let color = colors[i % 3].with_alpha((0.62 + 0.32 * depth) * fade);
         paint(p, r, 1.2 * roll + i as f32 * 1.8, color);
     }
+}
+
+const PINK: Color = Color::hex(0xFF91C4);
+const LILAC: Color = Color::hex(0xEBD7FF);
+const VELVET: Color = Color::hex(0x281838);
+const GOLD: Color = Color::hex(0xFFCC49);
+const WAX: Color = Color::hex(0xFFE7AA);
+const STRIPE: Color = Color::hex(0x35212B);
+
+fn heart(c: &mut Canvas, p: Point, r: f32, angle: f32, color: Color) {
+    let (sin, cos) = angle.sin_cos();
+    let xy = |x: f32, y: f32| (p.x + r * (x * cos - y * sin), p.y + r * (x * sin + y * cos));
+    let curve = |(a,b), (d,e), (x,y)| CubicTo(a,b,d,e,x,y);
+    let (x, y) = xy(0.0, 0.9);
+    c.path(&[
+        MoveTo(x, y),
+        curve(xy(-0.3, 0.6), xy(-0.95, 0.2), xy(-0.95, -0.3)),
+        curve(xy(-0.95, -0.9), xy(-0.3, -1.0), xy(0.0, -0.52)),
+        curve(xy(0.3, -1.0), xy(0.95, -0.9), xy(0.95, -0.3)),
+        curve(xy(0.95, 0.2), xy(0.3, 0.6), xy(0.0, 0.9)),
+        Close,
+    ], Some(color), None);
+}
+
+fn skull(c: &mut Canvas, p: Point, r: f32) {
+    c.fill_circle(p, r, PINK);
+    for s in [-1.0, 1.0] {
+        c.fill_circle(Point::new(p.x + s * r * 0.28, p.y + r * 0.83), r * 0.32, PINK);
+        c.fill_circle(Point::new(p.x + s * r * 0.40, p.y), r * 0.25, VELVET);
+    }
+}
+
+fn comb(c: &mut Canvas, p: Point, r: f32, color: Color) {
+    let (x, y, dx) = (p.x, p.y, r * 0.866);
+    c.path(&[
+        MoveTo(x, y - r), LineTo(x + dx, y - r * 0.5), LineTo(x + dx, y + r * 0.5),
+        LineTo(x, y + r), LineTo(x - dx, y + r * 0.5), LineTo(x - dx, y - r * 0.5), Close,
+    ], Some(color), None);
+}
+
+pub fn bow(c: &mut Canvas, map: impl Fn(f64, f64) -> Point, k: f32) {
+    let center = map(-20.0, -42.0);
+    let curve = |a: Point, b: Point, p: Point| CubicTo(a.x, a.y, b.x, b.y, p.x, p.y);
+    for s in [-1.0, 1.0] {
+        let at = |x, y| map(-20.0 + s * x + 0.28 * y, -42.0 + y - 0.28 * s * x);
+        c.path(&[
+            MoveTo(center.x, center.y),
+            curve(at(33.0, -30.0), at(34.0, -17.0), at(32.0, 0.0)),
+            curve(at(34.0, 17.0), at(33.0, 30.0), center),
+            Close,
+        ], Some(VELVET), Some((KUROMI_ACCENT, 4.5 * k)));
+        c.fill_circle(at(23.0, 0.0), 5.0 * k, KUROMI_ACCENT);
+    }
+    skull(c, center, 14.5 * k);
+}
+
+pub fn bee(c: &mut Canvas, map: impl Fn(f64, f64) -> Point, k: f32) {
+    let start = |p: Point| MoveTo(p.x, p.y);
+    let line = |p: Point| LineTo(p.x, p.y);
+    let curve = |a: Point, b: Point, p: Point| CubicTo(a.x, a.y, b.x, b.y, p.x, p.y);
+    for s in [-1.0, 1.0] {
+        let at = |x, y| map(s * x, y);
+        c.path(&[
+            start(at(46.0, -18.0)),
+            curve(at(78.0, -56.0), at(86.0, -9.0), at(51.0, -4.0)),
+            curve(at(77.0, -11.0), at(73.0, 19.0), at(51.0, 11.0)),
+            Close,
+        ], Some(Color::hex(0xD9F6FF)), None);
+        c.fill_circle(at(34.0, 10.0), 6.5 * k, Color::hex(0xFF91A2));
+        c.path(&[start(at(10.0, -47.0)), line(at(22.0, -79.0))], None, Some((WAX, 5.0 * k)));
+        c.fill_circle(at(22.0, -79.0), 8.5 * k, GOLD);
+        c.fill_circle(at(22.0, -82.0), 3.0 * k, WAX);
+        // The hood's ears sit outside its striped crown.
+        c.path(&[
+            start(at(19.0, -47.0)),
+            curve(at(42.0, -76.0), at(45.0, -72.0), at(45.0, -24.0)),
+            Close,
+        ], Some(GOLD), Some((STRIPE, 4.0 * k)));
+        c.fill_circle(at(36.5, -51.0), 5.0 * k, STRIPE);
+    }
+    let band = [
+        start(map(-45.0, -23.0)),
+        curve(map(-44.0, -78.0), map(44.0, -78.0), map(45.0, -23.0)),
+        curve(map(24.0, -33.0), map(-24.0, -33.0), map(-45.0, -23.0)),
+        Close,
+    ];
+    c.path(&band, Some(GOLD), Some((STRIPE, 4.0 * k)));
+    c.path(&[
+        start(map(-39.0, -38.0)),
+        curve(map(-22.0, -50.0), map(22.0, -50.0), map(39.0, -38.0)),
+    ], None, Some((STRIPE, 10.0 * k)));
 }
 
 fn blossom(c: &mut Canvas, center: Point, size: f32, angle: f32, color: Color) {
@@ -215,14 +344,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn petals_are_visible_and_fall_inside_the_notch() {
+    fn new_themes_have_decorations_and_distinct_warning_colours() {
+        for (theme, season) in [(Theme::Kuromi, Season::Hearts), (Theme::Honey, Season::Honeycomb)] {
+            assert!(Season::of(theme) == season);
+            assert_ne!(Some(season.menu_warning(false)), poni_core::look::of(theme).accent);
+        }
+    }
+
+    #[test]
+    fn drifting_shapes_are_visible_and_fall_inside_the_notch() {
         for (w, h, radius) in [(68.0, 20.0, 9.0), (118.0, 30.0, 14.0), (208.0, 32.0, 16.0)] {
             let body = Rect::new(40.0, 0.0, w, h);
             for i in 0..120 {
                 let mut visible = 0;
                 let mut first = None;
                 let now = i as f64 * 0.1;
-                petals(body, radius, now, |p, r, _, color| {
+                drift(body, radius, now, [ROSE, PEARL, BLUSH], |p, r, _, color| {
                     assert!(p.x - r >= body.x && p.x + r <= body.right());
                     assert!(p.y - r >= body.y && p.y + r <= body.bottom());
                     assert!((0.0..=1.0).contains(&color.a));
@@ -232,7 +369,7 @@ mod tests {
                 assert!(visible >= 1);
                 if i == 0 {
                     let mut next = None;
-                    petals(body, radius, now + 1.0, |p, _, _, _| { next.get_or_insert(p.y); });
+                    drift(body, radius, now + 1.0, [ROSE, PEARL, BLUSH], |p, _, _, _| { next.get_or_insert(p.y); });
                     assert!(next.unwrap() - first.unwrap() > h * 0.15);
                 }
             }

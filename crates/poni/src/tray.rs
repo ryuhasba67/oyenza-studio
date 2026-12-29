@@ -526,6 +526,8 @@ mod tests {
             Theme::Minimal => 5,
             Theme::Sakura => 6,
             Theme::Noel => 7,
+            Theme::Kuromi => 8,
+            Theme::Honey => 9,
         }
     }
 
@@ -545,7 +547,7 @@ mod tests {
 
     #[test]
     fn the_theme_submenu_has_every_theme_and_checks_the_one_in_use() {
-        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel"];
+        let names = ["Classic", "Oyen", "Glass", "Pill", "Diorama", "Minimal", "Sakura", "Noel", "Kuromi", "Honey"];
         let choices = theme_choices(&Settings::default());
         assert_eq!(choices.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), names);
         for (i, (label, cmd, _)) in choices.iter().enumerate() {

@@ -336,6 +336,25 @@ pub const NOEL: Look = Look {
     ..CLASSIC
 };
 
+pub const KUROMI_ACCENT: Color = Color::hex(0xC398FF);
+pub const KUROMI: Look = Look {
+    ground: Color::hex(0x241632),
+    ink: Color::hex(0xFCF4FF),
+    accent: Some(KUROMI_ACCENT),
+    border: Color::rgba(0.77, 0.60, 1.0, 0.36),
+    ..CLASSIC
+};
+
+/// SuDM's charcoal and the gold shared with Linh Cảnh.
+pub const HONEY_ACCENT: Color = Color::hex(0xE6B97A);
+pub const HONEY: Look = Look {
+    ground: Color::hex(0x0F0F0F),
+    ink: Color::hex(0xFFF6E7),
+    accent: Some(HONEY_ACCENT),
+    border: Color::rgba(0.90, 0.73, 0.48, 0.38),
+    ..CLASSIC
+};
+
 /// The theme's look. Glass starts dark; the app picks [`glass`] light or
 /// dark from what's behind the island and the Windows mode, and
 /// [`diorama`] by day or at night from the picture's sun.
@@ -349,6 +368,8 @@ pub fn of(theme: Theme) -> &'static Look {
         Theme::Minimal => &MINIMAL,
         Theme::Sakura => &SAKURA,
         Theme::Noel => &NOEL,
+        Theme::Kuromi => &KUROMI,
+        Theme::Honey => &HONEY,
     }
 }
 
@@ -359,14 +380,8 @@ pub fn of(theme: Theme) -> &'static Look {
 /// the notch and keep their looks.
 pub fn around_notch(theme: Theme) -> &'static Look {
     match theme {
-        Theme::Classic => &CLASSIC,
         Theme::Oyen => &OYEN_NIGHT,
-        Theme::Glass => &GLASS_DARK,
-        Theme::Pill => &PILL,
-        Theme::Diorama => &DIORAMA_DAY,
-        Theme::Minimal => &MINIMAL,
-        Theme::Sakura => &SAKURA,
-        Theme::Noel => &NOEL,
+        _ => of(theme),
     }
 }
 
@@ -491,6 +506,18 @@ mod tests {
         assert_eq!(*around_notch(Theme::Glass), GLASS_DARK);
         // Away from a notch (and on Windows) every theme keeps its look.
         assert_eq!(*of(Theme::Oyen), OYEN);
+    }
+
+    #[test]
+    fn kuromi_and_honey_keep_their_own_colours_on_both_platforms() {
+        for (theme, accent) in [(Theme::Kuromi, KUROMI_ACCENT), (Theme::Honey, HONEY_ACCENT)] {
+            let look = of(theme);
+            assert_eq!(around_notch(theme), look);
+            assert_eq!(look.accent, Some(accent));
+            assert_eq!(look.paint(palette::ISLAND), look.ground);
+            assert_eq!(look.paint_text(palette::TEXT), look.ink.with_alpha(palette::TEXT.a));
+            assert!((accent.luminance() + 0.05) / (look.ground.luminance() + 0.05) >= 4.5);
+        }
     }
 
     #[test]

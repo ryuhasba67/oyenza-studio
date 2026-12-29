@@ -94,33 +94,29 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
     };
     d.update_theme(accent, Theme::Classic, false);
     let normal = capture(&mut d);
-    d.update_theme(accent, Theme::Noel, false);
-    let snowy = capture(&mut d);
-    assert_eq!(card, d.card());
-    assert_eq!(tile, d.tile(d.start_index().unwrap()));
     let top = card.y.floor() as usize * full.right as usize * 4;
-    assert_ne!(normal[..top], snowy[..top]);
-    let cat_pixels = |pixels: &[u8], red: bool| {
+    let cat_pixels = |pixels: &[u8], theme: Theme| {
         pixels.chunks_exact(4).enumerate().filter(|(i, px)| {
             let x = (i % full.right as usize) as f32;
             let y = (i / full.right as usize) as f32;
             x >= tile.x && x < tile.right() && y >= tile.y && y < tile.bottom()
-                && if red { px[2] > 210 && px[1] < 100 && px[0] < 130 }
-                   else { px[0] > 175 && px[1] > 175 && px[2] > 220 }
+                && match theme {
+                    Theme::Noel => px[2] > 210 && px[1] < 100 && px[0] < 130,
+                    Theme::Sakura => px[0] > 175 && px[1] > 175 && px[2] > 220,
+                    Theme::Kuromi => px[0] > 160 && px[1] < 175 && px[2] > 140,
+                    Theme::Honey => px[2] > 230 && px[1] > 175 && px[0] < 120,
+                    _ => unreachable!(),
+                }
         }).count()
     };
-    assert!(cat_pixels(&snowy, true) > cat_pixels(&normal, true) + 8);
-    save("noel-taskbar.png", snowy, full.right, full.bottom);
-    d.update_theme(poni_core::look::SAKURA_ACCENT, Theme::Sakura, false);
-    let sakura = capture(&mut d);
-    assert_eq!(card, d.card());
-    assert_eq!(tile, d.tile(d.start_index().unwrap()));
-    assert_ne!(normal[..top], sakura[..top]);
-    assert!(cat_pixels(&sakura, false) > cat_pixels(&normal, false) + 8);
-    save("sakura-taskbar.png", sakura, full.right, full.bottom);
-    for (theme, accent, name) in [(Theme::Sakura, poni_core::look::SAKURA_ACCENT, "sakura"),
-                                   (Theme::Noel, poni_core::look::NOEL_ACCENT, "noel")] {
-        d.update_theme(accent, theme, false);
+    for (theme, name) in [(Theme::Sakura, "sakura"), (Theme::Noel, "noel"), (Theme::Kuromi, "kuromi"), (Theme::Honey, "honey")] {
+        d.update_theme(poni_core::look::of(theme).accent.unwrap(), theme, false);
+        let themed = capture(&mut d);
+        assert_eq!(card, d.card());
+        assert_eq!(tile, d.tile(d.start_index().unwrap()));
+        assert_ne!(normal[..top], themed[..top], "{name}");
+        assert!(cat_pixels(&themed, theme) > cat_pixels(&normal, theme) + 8, "{name}");
+        save(&format!("{name}-taskbar.png"), themed, full.right, full.bottom);
         for (game, playing, night, state) in [(false, true, false, "music"), (true, false, false, "game"), (false, false, true, "night")] {
             d.update_cat(game, playing, night);
             d.cat.now = 1.25;
@@ -823,6 +819,8 @@ fn dock_interaction_and_rendering() {
     for (theme, color, file) in [
         (Theme::Noel, poni_core::look::NOEL_ACCENT, "noel-app-menu.png"),
         (Theme::Sakura, poni_core::look::SAKURA_ACCENT, "sakura-app-menu.png"),
+        (Theme::Kuromi, poni_core::look::KUROMI_ACCENT, "kuromi-app-menu.png"),
+        (Theme::Honey, poni_core::look::HONEY_ACCENT, "honey-app-menu.png"),
     ] {
         d.update_theme(color, theme, false);
         dock_menu::Menu::new(&d, Some(app)).unwrap().capture(file);

@@ -319,8 +319,15 @@ fn back_out(x: f32) -> f32 {
 /// Oyen peeking over the line at `bar_y`, his head `w` DIPs wide and centred
 /// on `cx`. Only what is above the line shows (nothing above `top` either).
 pub fn peek(c: &mut Canvas, frame: &Frame, cx: f32, bar_y: f32, w: f32, top: f32, season: Season) {
-    // Allow room for the Santa hat even in the shorter clock and media pills.
-    let k = if season == Season::Snow { (w / MARK_W).min((bar_y - top).max(0.0) / 122.0) } else { w / MARK_W };
+    // Leave room for headwear even in shorter clock and media pills.
+    let k = w / MARK_W;
+    let height = (bar_y - top).max(0.0);
+    let k = match season {
+        Season::Snow => k.min(height / 122.0),
+        Season::Honeycomb => k.min(height / 112.0),
+        Season::Hearts => k.min(height / 98.0),
+        _ => k,
+    };
     let origin = Point::new(cx, bar_y - BAR_TOP * k);
     c.clip(Rect::new(cx - w, top, 2.0 * w, (bar_y - top).max(0.0)));
     draw(c, frame, origin, k);
@@ -332,6 +339,8 @@ pub fn peek(c: &mut Canvas, frame: &Frame, cx: f32, bar_y: f32, w: f32, top: f32
         c.unthemed(|c| match season {
             Season::Snow => santa_hat(c, map, k),
             Season::Blossom => crate::seasonal::sprig(c, map, k),
+            Season::Hearts => crate::seasonal::bow(c, map, k),
+            Season::Honeycomb => crate::seasonal::bee(c, map, k),
             Season::None => {}
         });
     }
