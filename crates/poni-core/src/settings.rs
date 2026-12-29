@@ -84,6 +84,19 @@ pub enum GlowStyle {
     Orbit,
     /// Colours drifting round the whole edge.
     Rainbow,
+    /// A flowing gradient with a soft halo inside the rim.
+    Aura,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuraColor {
+    #[default]
+    Theme,
+    Neon,
+    Sunset,
+    Lagoon,
+    Custom,
 }
 
 /// How thick the edge light's line is.
@@ -327,6 +340,8 @@ pub struct Settings {
     pub glow: GlowStyle,
     #[serde(default)]
     pub glow_color: GlowColor,
+    pub aura_color: AuraColor,
+    pub aura_rgb: [u8; 3],
     #[serde(default)]
     pub game_detect: GameDetect,
     /// The dock of pinned apps at the bottom of the screen (fork, beta).
@@ -540,6 +555,8 @@ impl Default for Settings {
             idle_style: IdleStyle::Clock,
             glow: GlowStyle::Off,
             glow_color: GlowColor::Theme,
+            aura_color: AuraColor::Theme,
+            aura_rgb: [195, 152, 255],
             game_detect: GameDetect::Normal,
             dock: false,
             dock_options: DockOptions::default(),

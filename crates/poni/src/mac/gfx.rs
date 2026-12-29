@@ -866,6 +866,28 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    pub fn aura(&mut self, segs: &[Seg], aura: &poni_core::aura::Aura) {
+        let path = cg_path(segs);
+        let colors = aura.stops.map(|(_, c)| self.components(c));
+        let positions = aura.stops.map(|(t, _)| t as CGFloat);
+        let Some(grad) = (unsafe {
+            CGGradient::with_color_components(Some(&self.g.srgb), colors.as_flattened().as_ptr(), positions.as_ptr(), positions.len())
+        }) else { return };
+        let point = |p: Point| CGPoint { x: p.x as CGFloat, y: p.y as CGFloat };
+        let extend = CGGradientDrawingOptions::DrawsBeforeStartLocation | CGGradientDrawingOptions::DrawsAfterEndLocation;
+        for (width, opacity) in aura.layers {
+            CGContext::save_g_state(self.cg());
+            CGContext::begin_path(self.cg());
+            CGContext::add_path(self.cg(), Some(&path));
+            CGContext::set_line_width(self.cg(), width as CGFloat);
+            CGContext::replace_path_with_stroked_path(self.cg());
+            CGContext::clip(self.cg());
+            CGContext::set_alpha(self.cg(), opacity as CGFloat);
+            CGContext::draw_linear_gradient(self.cg(), Some(&grad), point(aura.start), point(aura.end), extend);
+            CGContext::restore_g_state(self.cg());
+        }
+    }
+
     /// Fill a path with `c` fading from `alpha0` at height `y0` to `alpha1`
     /// at `y1` (a vertical gradient, as under Stats' charts); above `y0` and
     /// below `y1` the end opacities carry on, as Direct2D's gradient brush

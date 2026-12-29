@@ -30,7 +30,7 @@ use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::oyenza;
 use poni_core::pairdrop::{MeetEvent, PeerEvent};
 use poni_core::phonedrop::{Event as PhoneEvent, QrMatrix};
-use poni_core::settings::{IdleStyle, Settings, Theme};
+use poni_core::settings::{GlowStyle, IdleStyle, Settings, Theme};
 use poni_core::settings::MonitorChoice;
 use poni_core::store::{load_json, parse_json, save_json_atomic, LoadOutcome, Store};
 use std::cell::{Cell, RefCell};
@@ -924,8 +924,9 @@ impl App {
         let s = self.gfx.scale();
         let mon_w = self.monitor.rect.right - self.monitor.rect.left;
         let (w, h) = surface_size(&self.island, body_w, body_h, s, mon_w);
+        let extra = (crate::island::aura_margin(self.st.settings.glow) * s).ceil() as i32;
         self.laid_floating = self.island.floating();
-        self.place_surface(w, h);
+        self.place_surface(w + 2 * extra, h + extra);
     }
 
     /// Put the `w`×`h` px window at the top of the monitor: centred, or as
@@ -2893,7 +2894,9 @@ impl App {
             self.monitor = window::pick_monitor(self.st.settings.monitor);
             self.set_dpi(self.monitor.dpi);
             self.refresh_monitor();
-        } else if before.expanded_width != self.st.settings.expanded_width {
+        } else if before.expanded_width != self.st.settings.expanded_width
+            || (before.glow == GlowStyle::Aura) != (self.st.settings.glow == GlowStyle::Aura)
+        {
             self.layout_surface();
         }
         if let Some(w) = self.settings_win.as_mut() {
@@ -4030,12 +4033,14 @@ impl App {
         let geom = self.island.current();
         let content_alpha = self.island.content_alpha();
         // Clear what the island covered last frame as well as this one.
-        let canvas_px = px_rect(canvas_r, scale, 1, sw, sh);
+        let extra = crate::island::aura_margin(self.st.settings.glow);
+        let painted = canvas_r.inset(-extra, -extra);
+        let canvas_px = px_rect(painted, scale, 1, sw, sh);
         let full = RECT { left: 0, top: 0, right: sw, bottom: sh };
         let dirty = px_union(self.prev_canvas_px.unwrap_or(full), canvas_px);
         self.prev_canvas_px = Some(canvas_px);
         if std::mem::take(&mut self.capture_next) {
-            self.capture_rect = px_rect(canvas_r, scale, 0, sw, sh);
+            self.capture_rect = px_rect(painted, scale, 0, sw, sh);
             self.gfx.request_capture(self.capture_rect);
         }
         let mut hits = std::mem::take(&mut self.hits);
@@ -4132,9 +4137,9 @@ impl App {
                     }
                 }
 
-                if !hidden_idle && self.st.settings.glow != poni_core::settings::GlowStyle::Off {
-                    let tint = self.st.settings.glow_color.rgb().map_or(self.st.accent, Color::hex);
-                    draw_glow(&mut canvas, body, geom.r, floating, self.st.settings.glow, tint, self.st.settings.glow_width.px(), self.st.settings.glow_speed.factor(), now);
+                if !hidden_idle && self.st.settings.glow != GlowStyle::Off {
+                    let time = if self.st.power.saver { 0.0 } else { now };
+                    draw_glow(&mut canvas, body, geom.r, floating, &self.st.settings, self.st.accent, time);
                 }
                 if season_live {
                     season.fall(&mut canvas, body, geom.r, now);
@@ -4273,7 +4278,8 @@ impl App {
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
         let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let glow_live = self.shown && self.st.settings.glow != poni_core::settings::GlowStyle::Off && !self.fullscreen_hidden;
+        let glow_live = self.shown && !hidden_idle && !self.fullscreen_hidden && !self.st.power.saver
+            && !matches!(self.st.settings.glow, GlowStyle::Off | GlowStyle::Steady);
         let drift_live = ambient_ok && (ui_live || glow_live);
         self.glass_moving = glass_moving;
         let moving = !self.island.settled()
@@ -5693,14 +5699,13 @@ fn along(points: &[(f32, f32)], lens: &[f32], s: f32) -> Option<(f32, f32)> {
     Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
 }
 
-/// The edge light, along the island's real outline and just inside it (the
-/// window ends at the island, so nothing outside would show): one crisp
-/// line and a very faint halo. Breathe fades it in and out, Steady holds,
-/// Comet and Orbit send one or two bright heads round with a tail, Rainbow
-/// lets the hue drift.
-fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, radius: f32, floating: bool, style: poni_core::settings::GlowStyle, tint: Color, width: f32, speed: f64, now: f64) {
+/// Aura spills over the rim. The other lights follow the inset outline.
+fn draw_glow(canvas: &mut Canvas<'_>, body: Rect, radius: f32, floating: bool, settings: &Settings, accent: Color, now: f64) {
     use poni_core::svgpath::Seg;
-    use poni_core::settings::GlowStyle;
+    let style = settings.glow;
+    let tint = settings.glow_color.rgb().map_or(accent, Color::hex);
+    let width = settings.glow_width.px();
+    let speed = settings.glow_speed.factor();
     let hue = |h: f64| -> Color {
         let h = h.rem_euclid(1.0) * 6.0;
         let x = 1.0 - (h % 2.0 - 1.0).abs();
@@ -5728,6 +5733,15 @@ fn draw_glow(canvas: &mut crate::gfx::Canvas<'_>, body: Rect, radius: f32, float
     let inset = width / 2.0 + 0.5;
     match style {
         GlowStyle::Off => {}
+        GlowStyle::Aura => {
+            let outline = if floating {
+                pill::shape::segments(pill::shape::snap(body, canvas.scale()), radius)
+            } else {
+                crate::gfx::notch_segments(body, radius, SHOULDER)
+            };
+            let aura = poni_core::aura::Aura::new(settings, accent, body, now);
+            pill::shape::draw_aura(canvas, outline, floating, &aura);
+        }
         GlowStyle::Steady | GlowStyle::Soft => {
             let k = if style == GlowStyle::Soft { (0.62 + 0.38 * (now * 1.5 * speed).sin()) as f32 } else { 1.0 };
             line_at(canvas, inset, tint, 0.92 * k, width);

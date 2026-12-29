@@ -13,6 +13,15 @@ pub const SHOULDER: f32 = 9.0;
 /// pixel at 150 % scaling.
 pub const HIT_MARGIN: f32 = 11.0;
 
+/// Extra paint room only. Hover, clicks and dragging keep the original geometry.
+pub fn aura_margin(style: poni_core::settings::GlowStyle) -> f32 {
+    if style == poni_core::settings::GlowStyle::Aura {
+        poni_core::aura::Aura::REACH - HIT_MARGIN
+    } else {
+        0.0
+    }
+}
+
 /// Spring tunings (stiffness, damping). Growing goes wide first, then drops:
 /// height trails width a little. Shrinking is nearly critically damped so the
 /// small pill doesn't squash below its size. Corners never wobble.
@@ -352,6 +361,20 @@ mod tests {
 
     fn tuning(s: &Spring) -> (f32, f32) {
         (s.stiffness, s.damping)
+    }
+
+    #[test]
+    fn aura_has_paint_room_beyond_the_hover_area() {
+        use poni_core::settings::GlowStyle;
+        assert_eq!(aura_margin(GlowStyle::Steady), 0.0);
+        let margin = aura_margin(GlowStyle::Aura);
+        for island in [Island::new(PILL), floating(PILL)] {
+            let body = island.body_rect_at(160.0);
+            let canvas = island.canvas_rect_at(160.0).inset(-margin, -margin);
+            assert!(canvas.bottom() >= body.bottom() + poni_core::aura::Aura::REACH);
+            assert!(canvas.right() >= body.right() + SHOULDER + poni_core::aura::Aura::REACH);
+            assert_eq!(island.hover_rect_at(160.0).bottom(), body.bottom());
+        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, 
 use crate::version::VERSION;
 use poni_core::caffeine;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::settings::{IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
+use poni_core::settings::{AuraColor, GlowColor, GlowStyle, IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -281,6 +281,8 @@ pub enum Key {
     /// The edge light (fork).
     Glow,
     GlowColor,
+    AuraPalette,
+    AuraRgb,
     GlowWidth,
     GlowSpeed,
     GameDetect,
@@ -378,6 +380,7 @@ pub enum Ctl {
     Stepper(String),
     /// A button with this label.
     Button(&'static str),
+    Rgb([u8; 3]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -418,7 +421,25 @@ pub enum Act {
     Pick(usize),
     Step(i32),
     Press,
+    Rgb([u8; 3]),
 }
+
+const GLOW_STYLES: [(GlowStyle, &str); 7] = [
+    (GlowStyle::Off, "Off"),
+    (GlowStyle::Soft, "Breathe"),
+    (GlowStyle::Steady, "Steady"),
+    (GlowStyle::Chase, "Comet"),
+    (GlowStyle::Orbit, "Orbit"),
+    (GlowStyle::Rainbow, "Rainbow"),
+    (GlowStyle::Aura, "Aura"),
+];
+const AURA_COLORS: [(AuraColor, &str); 5] = [
+    (AuraColor::Theme, "Theme"),
+    (AuraColor::Neon, "Neon"),
+    (AuraColor::Sunset, "Sunset"),
+    (AuraColor::Lagoon, "Lagoon"),
+    (AuraColor::Custom, "Custom"),
+];
 
 /// How long the pointer rests on the island before it opens (ms).
 const HOVER: [(u32, &str); 3] = [(120, "Quick"), (220, "Normal"), (450, "Slow")];
@@ -525,68 +546,41 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let looks = status::looks(s.theme);
             let look_names = looks.iter().map(|l| idle_name(*l, s.theme)).collect();
             let shown = status::shown(s.theme, s.idle_style);
+            let mut lights = vec![item(Key::Glow, "Border light", None, Ctl::Choice(names(&GLOW_STYLES), chosen(&GLOW_STYLES, s.glow)))];
+            if s.glow == GlowStyle::Aura {
+                let hint = match s.aura_color {
+                    AuraColor::Theme => "Follows the island theme",
+                    AuraColor::Neon => "Red, blue and violet",
+                    AuraColor::Sunset => "Yellow, orange and red",
+                    AuraColor::Lagoon => "Mint, cyan and blue",
+                    AuraColor::Custom => "Mix your own colour below",
+                };
+                lights.push(item(Key::AuraPalette, "Aura palette", Some(hint), Ctl::Choice(names(&AURA_COLORS), chosen(&AURA_COLORS, s.aura_color))));
+                if s.aura_color == AuraColor::Custom {
+                    lights.push(item(Key::AuraRgb, "Custom colour", None, Ctl::Rgb(s.aura_rgb)));
+                }
+            } else {
+                lights.push(item(Key::GlowColor, "Light colour", Some("Theme or preset"), Ctl::Choice(
+                    GlowColor::ALL.iter().map(|c| c.name()).collect(),
+                    GlowColor::ALL.iter().position(|c| *c == s.glow_color),
+                )));
+            }
+            use poni_core::settings::{GlowSpeed, GlowWidth};
+            let (size, widths) = if s.glow == GlowStyle::Aura {
+                ("Aura spread", [(GlowWidth::Thin, "Soft"), (GlowWidth::Normal, "Wide"), (GlowWidth::Bold, "Extra wide")])
+            } else {
+                ("Line thickness", [(GlowWidth::Thin, "Thin"), (GlowWidth::Normal, "Normal"), (GlowWidth::Bold, "Bold")])
+            };
+            let speeds = [(GlowSpeed::Slow, "Slow"), (GlowSpeed::Normal, "Normal"), (GlowSpeed::Fast, "Fast")];
+            lights.push(item(Key::GlowWidth, size, None, Ctl::Choice(names(&widths), chosen(&widths, s.glow_width))));
+            lights.push(item(Key::GlowSpeed, "Speed", Some("For moving lights"), Ctl::Choice(names(&speeds), chosen(&speeds, s.glow_speed))));
             vec![
                 Block::Themes,
                 Block::Group(
                     Some("Island at rest"),
                     vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))],
                 ),
-                Block::Group(
-                    Some("Edge light"),
-                    vec![
-                        item(
-                            Key::Glow,
-                            "Border light",
-                            Some("A light running round the island's edge"),
-                            Ctl::Choice(
-                                vec!["Off", "Breathe", "Steady", "Comet", "Orbit", "Rainbow"],
-                                Some(match s.glow {
-                                    poni_core::settings::GlowStyle::Off => 0,
-                                    poni_core::settings::GlowStyle::Soft => 1,
-                                    poni_core::settings::GlowStyle::Steady => 2,
-                                    poni_core::settings::GlowStyle::Chase => 3,
-                                    poni_core::settings::GlowStyle::Orbit => 4,
-                                    poni_core::settings::GlowStyle::Rainbow => 5,
-                                }),
-                            ),
-                        ),
-                        item(
-                            Key::GlowColor,
-                            "Light colour",
-                            Some("The theme's own colour, or a preset"),
-                            Ctl::Choice(
-                                poni_core::settings::GlowColor::ALL.iter().map(|c| c.name()).collect(),
-                                poni_core::settings::GlowColor::ALL.iter().position(|c| *c == s.glow_color),
-                            ),
-                        ),
-                        item(
-                            Key::GlowWidth,
-                            "Line thickness",
-                            None,
-                            Ctl::Choice(
-                                vec!["Thin", "Normal", "Bold"],
-                                Some(match s.glow_width {
-                                    poni_core::settings::GlowWidth::Thin => 0,
-                                    poni_core::settings::GlowWidth::Normal => 1,
-                                    poni_core::settings::GlowWidth::Bold => 2,
-                                }),
-                            ),
-                        ),
-                        item(
-                            Key::GlowSpeed,
-                            "Speed",
-                            Some("For Breathe, Comet, Orbit and Rainbow"),
-                            Ctl::Choice(
-                                vec!["Slow", "Normal", "Fast"],
-                                Some(match s.glow_speed {
-                                    poni_core::settings::GlowSpeed::Slow => 0,
-                                    poni_core::settings::GlowSpeed::Normal => 1,
-                                    poni_core::settings::GlowSpeed::Fast => 2,
-                                }),
-                            ),
-                        ),
-                    ],
-                ),
+                Block::Group(Some("Edge light"), lights),
             ]
         }
         Section::Island => {
@@ -916,10 +910,15 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
             }
         }
         Key::Glow => match act {
-            Act::Pick(i) => {
-                use poni_core::settings::GlowStyle;
-                s.glow = [GlowStyle::Off, GlowStyle::Soft, GlowStyle::Steady, GlowStyle::Chase, GlowStyle::Orbit, GlowStyle::Rainbow].get(i).copied().unwrap_or(GlowStyle::Off);
-            }
+            Act::Pick(i) if i < GLOW_STYLES.len() => s.glow = GLOW_STYLES[i].0,
+            _ => return,
+        },
+        Key::AuraPalette => match act {
+            Act::Pick(i) if i < AURA_COLORS.len() => s.aura_color = AURA_COLORS[i].0,
+            _ => return,
+        },
+        Key::AuraRgb => match act {
+            Act::Rgb(rgb) => s.aura_rgb = rgb,
             _ => return,
         },
         Key::GlowWidth => match act {
@@ -1608,7 +1607,9 @@ fn visible(r: Rect, view: Rect) -> Option<Rect> {
 }
 
 fn row_h(it: &Item) -> f32 {
-    if it.sub.is_some() {
+    if matches!(it.ctl, Ctl::Rgb(_)) {
+        90.0
+    } else if it.sub.is_some() {
         ROW_H_SUB
     } else {
         ROW_H
@@ -1721,6 +1722,7 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         Ctl::Choice(names, _) => picker_width(ui, names),
         Ctl::Stepper(_) => 2.0 * STEP_BTN + STEP_VALUE_W,
         Ctl::Button(label) => ui.pill_width(label, true, true),
+        Ctl::Rgb(_) => inner.w,
     };
     let ctl_x = inner.right() - ctl_w;
     match &it.ctl {
@@ -1783,6 +1785,7 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
             let vr = Rect::new(minus.right(), row.y, plus.x - minus.right(), row.h);
             ui.c.text(value, vr, &TextStyle::body().weight(Weight::Semibold).tabular().center());
         }
+        Ctl::Rgb(rgb) => return rgb_sliders(ui, inner, view, &it.label, *rgb),
         Ctl::Button(label) => {
             let r = Rect::new(ctl_x, row.center().y - PILL_SMALL / 2.0, ctl_w, PILL_SMALL);
             let clicked = match visible(r, view).filter(|v| v.h >= r.h - 0.5) {
@@ -1811,6 +1814,40 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         None => ui.c.text(&it.label, Rect::new(inner.x, row.y, tw, row.h), &TextStyle::body()),
     }
     act
+}
+
+/// Preview locally during a drag. Save once, including releases beyond the track.
+fn rgb_sliders(ui: &mut Ui, inner: Rect, view: Rect, label: &str, mut rgb: [u8; 3]) -> Option<Act> {
+    let mut changed = false;
+    let text = TextStyle::footnote().weight(Weight::Semibold).tabular();
+    for (i, (channel, tint)) in [("R", 0xFF606C), ("G", 0x4ECB8C), ("B", 0x549BFF)].into_iter().enumerate() {
+        let cy = inner.center().y + (i as f32 - 1.0) * 27.0;
+        let track = Rect::new(inner.x + 196.0, cy - 2.0, inner.w - 242.0, 4.0);
+        let id = wid_n("settingswin.aura", i as u64);
+        let live = visible(track.inset(0.0, -6.0), view).is_some_and(|r| r.h >= track.h + 11.5);
+        let scrub = ui.progress_bar(id, track, rgb[i] as f32 / 255.0, Color::hex(tint), live);
+        if let Some(p) = scrub.released.or(scrub.held) {
+            let value = (p * 255.0).round() as u8;
+            changed |= scrub.released.is_some() && value != rgb[i];
+            rgb[i] = value;
+        }
+        let knob = Point::new(track.x + track.w * rgb[i] as f32 / 255.0, cy);
+        ui.c.text(channel, Rect::new(track.x - 24.0, cy - 10.0, 16.0, 20.0), &text);
+        ui.c.unthemed(|c| {
+            c.fill_circle(knob, if scrub.held.is_some() { 7.0 } else { 6.0 }, Color::hex(tint));
+            c.stroke_circle(knob, 5.5, Color::white(0.9), 1.5);
+        });
+        ui.c.text(&rgb[i].to_string(), Rect::new(track.right() + 14.0, cy - 10.0, 32.0, 20.0), &text);
+    }
+    let [r, g, b] = rgb;
+    let hex = u32::from_be_bytes([0, r, g, b]);
+    let cy = inner.center().y;
+    ui.c.text(label, Rect::new(inner.x, cy - 24.0, 150.0, 19.0), &TextStyle::body());
+    let chip = Rect::new(inner.x, cy + 3.0, 28.0, 18.0);
+    ui.c.unthemed(|c| c.fill_rrect(chip, 5.0, Color::hex(hex)));
+    ui.c.stroke_rrect(chip, 5.0, palette::TEXT_DIM, 1.0);
+    ui.c.text(&format!("#{hex:06X}"), Rect::new(chip.right() + 8.0, cy + 2.0, 90.0, 20.0), &text);
+    changed.then_some(Act::Rgb(rgb))
 }
 
 /// A switch `k` of the way on (0 off, 1 on): the knob slides across and
@@ -2156,6 +2193,26 @@ mod tests {
     }
 
     #[test]
+    fn switching_lights_keeps_custom_rgb_and_the_previous_solid_colour() {
+        let mut st = state();
+        st.settings.glow_color = GlowColor::Pink;
+        let pick = |st: &mut AppState, key, v| apply(st, key, Act::Pick(v));
+        pick(&mut st, Key::Glow, chosen(&GLOW_STYLES, GlowStyle::Aura).unwrap());
+        assert!(row(Section::Appearance, &st, Key::GlowColor).is_none());
+        assert_eq!(row(Section::Appearance, &st, Key::GlowWidth).unwrap().label, "Aura spread");
+        assert!(row(Section::Appearance, &st, Key::AuraRgb).is_none());
+        pick(&mut st, Key::AuraPalette, chosen(&AURA_COLORS, AuraColor::Custom).unwrap());
+        st.cmds.clear();
+        apply(&mut st, Key::AuraRgb, Act::Rgb([0, 127, 255]));
+        assert!(matches!(st.cmds.as_slice(), [Command::SaveSettings]));
+        pick(&mut st, Key::Glow, 1);
+        assert_eq!(st.settings.glow_color, GlowColor::Pink);
+        assert!(row(Section::Appearance, &st, Key::AuraPalette).is_none());
+        pick(&mut st, Key::Glow, chosen(&GLOW_STYLES, GlowStyle::Aura).unwrap());
+        assert_eq!(row(Section::Appearance, &st, Key::AuraRgb).unwrap().ctl, Ctl::Rgb([0, 127, 255]));
+    }
+
+    #[test]
     fn every_setting_the_window_has_saves_through_the_app() {
         let mut st = state();
         for s in Section::ALL {
@@ -2166,6 +2223,7 @@ mod tests {
                     Ctl::Choice(..) => Act::Pick(0),
                     Ctl::Stepper(_) => Act::Step(1),
                     Ctl::Button(_) => Act::Press,
+                    Ctl::Rgb(rgb) => Act::Rgb(rgb),
                 };
                 apply(&mut st, it.key, act);
                 let saved = st.cmds.iter().any(|c| matches!(c, Command::SaveSettings));

@@ -993,7 +993,9 @@ impl App {
             self.refresh_menu();
         }
         // The Pill theme's window keeps room for the gap above the island.
-        if pill::on(before.theme) != pill::on(self.st.settings.theme) {
+        if pill::on(before.theme) != pill::on(self.st.settings.theme)
+            || crate::island::aura_margin(before.glow) != crate::island::aura_margin(self.st.settings.glow)
+        {
             self.layout_surface();
         }
         // Hide or Stay on top of full-screen apps (Settings or the menu bar).
@@ -1874,11 +1876,12 @@ impl App {
 
     fn layout_surface_for(&mut self, body_w: f32, body_h: f32) {
         let (side, top, bottom) = self.room();
-        let mut w = (body_w * OVERSHOOT + 2.0 * side).ceil();
+        let extra = crate::island::aura_margin(self.st.settings.glow);
+        let mut w = (body_w * OVERSHOOT + 2.0 * (side + extra)).ceil();
         if w as i64 % 2 != 0 {
             w += 1.0;
         }
-        let h = ((body_h + self.strip()) * OVERSHOOT + top + bottom).ceil();
+        let h = ((body_h + self.strip()) * OVERSHOOT + top + bottom + extra).ceil();
         if (w, h) != self.surface {
             self.surface = (w, h);
             self.place_window();
@@ -3399,13 +3402,14 @@ impl App {
             .flatten();
         glass::show(glass_at);
 
-        let canvas_r = self.island.canvas_rect_at(self.cx).inset(-2.0, -2.0);
+        let extra = crate::island::aura_margin(self.st.settings.glow);
+        let canvas_r = self.island.canvas_rect_at(self.cx).inset(-2.0 - extra, -2.0 - extra);
         let full = Rect::new(0.0, 0.0, self.win.1, self.surface.1);
         // Floating at rest, only the content changes (the equalizer, a line,
         // the clock): redraw inside the body, and the shadow and hairline
         // around it stay as drawn. Whole DIPs and one more, so no pixel on its
         // edge is half redrawn. Anything else redraws the canvas.
-        let still = self.island.floating() && self.island.settled() && self.outgoing.is_none() && self.page_anim.is_none() && self.prev_canvas == Some(canvas_r);
+        let still = extra == 0.0 && self.island.floating() && self.island.settled() && self.outgoing.is_none() && self.page_anim.is_none() && self.prev_canvas == Some(canvas_r);
         let dirty = if still {
             let b = self.island.body_rect_at(self.cx).inset(-1.0, -1.0);
             let (x0, y0) = (b.x.floor(), b.y.floor());
@@ -3476,6 +3480,17 @@ impl App {
                     canvas.notch(body, geom.r, shoulder, palette::ISLAND, border);
                 }
             }
+            let aura = !hidden && self.st.settings.glow == poni_core::settings::GlowStyle::Aura;
+            if aura {
+                let outline = if floating {
+                    notch::pill_outline(body, geom.r, shoulder, detach)
+                } else {
+                    crate::gfx::notch_segments(body, geom.r, shoulder)
+                };
+                let time = if self.st.power.saver { 0.0 } else { now };
+                let light = poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, time);
+                pill::shape::draw_aura(&mut canvas, outline, floating, &light);
+            }
             let season = crate::seasonal::Season::of(self.st.settings.theme);
             let season_live = season != crate::seasonal::Season::None && !hidden && !self.away.0 && !self.away.1
                 && !self.st.power.saver && !self.expanded && body.h <= 60.0;
@@ -3530,7 +3545,8 @@ impl App {
             if let Some(r) = pretend_notch {
                 canvas.unthemed(|c| c.fill_rrect(r, 10.0, Color::black(1.0)));
             }
-            (out.0, out.1, out.2, out.3 || season_live)
+            let aura_live = aura && !self.away.0 && !self.away.1 && !self.st.power.saver;
+            (out.0, out.1, out.2, out.3 || season_live || aura_live)
         };
         self.hits = hits;
         self.frames_drawn += 1;

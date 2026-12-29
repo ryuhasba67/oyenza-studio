@@ -1806,6 +1806,24 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Reuse one geometry and gradient brush for all halo widths.
+    pub fn aura(&mut self, segs: &[Seg], aura: &poni_core::aura::Aura) {
+        let Ok(geo) = self.g.path_geometry(segs, false) else { return };
+        let stops = aura.stops.map(|(position, c)| D2D1_GRADIENT_STOP { position, color: d2d_color(c) });
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: pt(aura.start.x, aura.start.y),
+            endPoint: pt(aura.end.x, aura.end.y),
+        };
+        unsafe {
+            let Ok(coll) = self.g.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let Ok(brush) = self.g.rt.CreateLinearGradientBrush(&props, None, &coll) else { return };
+            for (width, opacity) in aura.layers {
+                brush.SetOpacity(self.alpha * opacity);
+                self.g.rt.DrawGeometry(&geo, &brush, width, &self.g.round_stroke);
+            }
+        }
+    }
+
     /// Fill a path with `c` fading from `alpha0` at height `y0` to `alpha1`
     /// at `y1` (a vertical gradient, as under Stats' charts).
     pub fn fill_path_fade(&mut self, segs: &[Seg], c: Color, y0: f32, y1: f32, alpha0: f32, alpha1: f32) {
