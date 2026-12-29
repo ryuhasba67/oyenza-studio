@@ -1,5 +1,11 @@
 # Tiến độ fork Oyenza Studio
 
+## Round 30 · 29/12/2026 · Tổ ong trên taskbar
+
+- Khi bật Follow island theme với Honey, viền taskbar có hai tổ ong vàng nghiêng về hai phía. Thanh ngắn có một tổ và tổ ong thu nhỏ khi thanh sát mép trên màn hình. Họa tiết đi theo viền, không thay đổi vùng bấm hoặc thêm bộ hẹn giờ.
+- Đã kiểm tra giao diện trên cửa sổ ẩn ở 100% và 200%, gồm thanh ngắn và thanh đặt ở mép trên. 12 ảnh của Sakura, Noel và Kuromi giữ nguyên. Bảy bài kiểm tra logic đều đạt.
+- Bản Windows x64 0.2.33.30 tại builds/R30/ kèm SHA256SUMS.txt. Setup 4.664.132 byte, Portable 4.394.573 byte. Đã kiểm tra phiên bản, chữ ký MSIX tự ký và cùng SHA-256 của poni.exe với bản thử Honey đã duyệt. Cả hai gói qua 73/73 cảnh với Honey, dùng bộ dựng hình phần mềm từ MSIX và GPU từ Portable. Chưa cài đè.
+
 ## Round 29 · 29/12/2026 · Start, Search, chủ đề và Aura
 
 - Start cập nhật ghim từ Explorer khi mở. Recommended nhận shortcut mới tạo qua Arke. Search tìm được ứng dụng portable theo tên tệp, kể cả khi tên chứa chữ uninstall. Kéo thả để sắp xếp ứng dụng, tạo thư mục, thêm hoặc lấy ứng dụng ra khỏi thư mục. Thư mục có hoạt ảnh khi mở và đóng.

@@ -1,0 +1,2 @@
+5d0c6b6443434fdeedf250577eea206426e289eef1b7b9864ad83205cf2a990f  Oyenza-Studio-R30-Setup.exe
+17107bd8858bc4df3176a133b44407763af68c1e24f164bce7dbeec035639337  Oyenza-Studio-R30-Portable.zip
