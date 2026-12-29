@@ -7,7 +7,7 @@ pub struct Aura {
 }
 
 impl Aura {
-    pub const REACH: f32 = 56.0;
+    pub const REACH: f32 = 44.0;
     pub const RAMP: [(f32, f32); 10] = [
         (0.0, 1.0), (0.07, 0.96), (0.15, 0.84), (0.24, 0.69), (0.36, 0.49),
         (0.50, 0.29), (0.64, 0.14), (0.78, 0.05), (0.90, 0.01), (1.0, 0.0),
@@ -35,8 +35,8 @@ impl Aura {
         let t = (now * settings.glow_speed.factor() / 8.0).rem_euclid(1.0) as f32;
         let wave = |x: f32| (x * std::f32::consts::TAU).sin();
         let reach = match settings.glow_width {
-            GlowWidth::Thin => 32.0,
-            GlowWidth::Normal => 44.0,
+            GlowWidth::Thin => 20.0,
+            GlowWidth::Normal => 32.0,
             GlowWidth::Bold => Self::REACH,
         };
         // Move the sources, keeping the colours stable so the renderer can reuse its brushes.
@@ -46,10 +46,12 @@ impl Aura {
             let ry = body.h * 0.5 + reach * 0.72;
             (Rect::from_center(Point::new(x, y), 2.0 * rx, 2.0 * ry), color.mul_alpha(0.76))
         };
+        // Limit the sideways drift of the smallest pools so their bright cores still overlap.
+        let drift = 0.05 * (reach / 32.0).min(1.0);
         let pool = |i: usize| {
             let phase = t - i as f32 / 3.0;
             let lift = wave(phase * 2.0);
-            let u = (i as f32 + 0.5) / 3.0 + 0.05 * wave(phase);
+            let u = (i as f32 + 0.5) / 3.0 + drift * wave(phase);
             let center = Point::new(body.x + body.w * u, body.bottom() - 3.0 + 2.0 * lift);
             let rx = body.w * u.min(1.0 - u) + reach;
             let ry = reach * (0.93 + 0.07 * lift);
@@ -77,7 +79,7 @@ mod tests {
             let room = body.inset(-Aura::REACH, -Aura::REACH);
             for step in 0..96 {
                 let mut previous = 0.0;
-                for width in [GlowWidth::Thin, GlowWidth::Normal, GlowWidth::Bold] {
+                for (width, reach) in [(GlowWidth::Thin, 20.0), (GlowWidth::Normal, 32.0), (GlowWidth::Bold, 44.0)] {
                     s.glow_width = width;
                     let a = Aura::new(&s, KUROMI_ACCENT, body, step as f64 / 12.0);
                     for (r, color) in a.lights {
@@ -92,7 +94,10 @@ mod tests {
                         }
                     }
                     let spill = a.lights[4].0.bottom() - body.bottom();
-                    assert!(spill > previous && spill > 18.0);
+                    // The vertical radius ranges from 86% to 100% of the spread.
+                    // Each source sits 1 to 5 DIPs above the bottom of the body.
+                    assert!(spill > previous && spill >= reach * 0.86 - 5.001 && spill <= reach - 0.999);
+                    assert!((body.x - a.lights[2].0.x - reach).abs() < 0.001);
                     previous = spill;
                 }
             }
