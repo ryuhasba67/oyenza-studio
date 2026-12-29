@@ -116,6 +116,18 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
         assert_eq!(tile, d.tile(d.start_index().unwrap()));
         assert_ne!(normal[..top], themed[..top], "{name}");
         assert!(cat_pixels(&themed, theme) > cat_pixels(&normal, theme) + 8, "{name}");
+        if theme == Theme::Honey {
+            // Only the hives rise this far above the row of small wax cells.
+            let row = (card.y - 8.0) as usize * full.right as usize * 4;
+            let mut painted = false;
+            let mut hives = 0;
+            for px in themed[row..row + full.right as usize * 4].chunks_exact(4) {
+                let opaque = px[3] > 128;
+                if opaque && !painted { hives += 1; }
+                painted = opaque;
+            }
+            assert_eq!(hives, 2);
+        }
         save(&format!("{name}-taskbar.png"), themed, full.right, full.bottom);
         for (game, playing, night, state) in [(false, true, false, "music"), (true, false, false, "game"), (false, false, true, "night")] {
             d.update_cat(game, playing, night);
@@ -129,6 +141,18 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
     d.options.follow_theme = false;
     d.update_theme(accent, Theme::Noel, false);
     assert!(d.season == Season::None);
+
+    monitor.dpi = 192;
+    for (edge, name) in [(DockEdge::Bottom, "honey-short.png"), (DockEdge::Top, "honey-top.png")] {
+        let options = DockOptions { edge, size: 32, gap: 0, ..opts.clone() };
+        let mut short = DockWindow::new(monitor, false, &options).unwrap();
+        short.apply_visibility(false, true, false, false);
+        short.animate_hover(false);
+        let start = short.tile(short.start_index().unwrap());
+        short.update_theme(poni_core::look::HONEY_ACCENT, Theme::Honey, false);
+        shot(&mut short, name);
+        assert_eq!(short.tile(short.start_index().unwrap()), start);
+    }
 }
 
 #[test]

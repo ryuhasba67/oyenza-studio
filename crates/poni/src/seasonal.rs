@@ -63,11 +63,25 @@ impl Season {
                 let k = (rail.h / 32.0).clamp(0.45, 1.0);
                 let inset = rail.y < 7.0 * k;
                 let r = if inset { 2.8 * k } else { 4.0 * k };
+                let hives = if self == Self::Honeycomb { hive_positions(rail, radius) } else { [None; 2] };
+                for (x, tilt) in hives.into_iter().flatten() {
+                    let y = edge(x);
+                    // Only the thin inner rim is available against the top of the screen.
+                    let scale = k.min((y + 9.0 * k) / 20.0);
+                    hive(c, Point::new(x, (y - 4.0 * scale).max(10.5 * scale)), scale, tilt);
+                }
                 let mut x = rail.x + radius + r;
                 let mut i = 0;
                 while x + r < rail.right() - radius {
-                    let p = Point::new(x, edge(x) + if inset { r * 1.2 } else { 0.0 });
-                    match (self, i % 6) {
+                    let slot = i % 6;
+                    let center = x;
+                    x += [12.0, 13.0, 9.0, 10.0, 19.0, 16.0][slot] * k;
+                    i += 1;
+                    if hives.iter().flatten().any(|(cx, _)| (center - cx).abs() < 3.6 * r) {
+                        continue;
+                    }
+                    let p = Point::new(center, edge(center) + if inset { r * 1.2 } else { 0.0 });
+                    match (self, slot) {
                         (Self::Hearts, 0) => skull(c, p, r * 1.15),
                         (Self::Hearts, 1 | 4) => c.fill_circle(p, r * 0.38, LILAC),
                         (Self::Hearts, 2) => heart(c, p, r, -0.3, PINK),
@@ -80,8 +94,6 @@ impl Season {
                         (_, 0) => comb(c, p, r, HONEY_ACCENT),
                         _ => comb(c, p, r, GOLD),
                     }
-                    x += [12.0, 13.0, 9.0, 10.0, 19.0, 16.0][i % 6] * k;
-                    i += 1;
                 }
             }
         }
@@ -177,6 +189,41 @@ fn skull(c: &mut Canvas, p: Point, r: f32) {
         c.fill_circle(Point::new(p.x + s * r * 0.28, p.y + r * 0.83), r * 0.32, PINK);
         c.fill_circle(Point::new(p.x + s * r * 0.40, p.y), r * 0.25, VELVET);
     }
+}
+
+fn hive_positions(rail: Rect, radius: f32) -> [Option<(f32, f32)>; 2] {
+    let span = rail.w - 2.0 * radius;
+    let mid = rail.center().x;
+    if span >= 200.0 {
+        [Some((mid - span * 0.27, -0.32)), Some((mid + span * 0.27, 0.39))]
+    } else if rail.w >= 28.0 {
+        [Some((mid, -0.32)), None]
+    } else {
+        [None; 2]
+    }
+}
+
+fn hive(c: &mut Canvas, p: Point, k: f32, tilt: f32) {
+    let (s, co) = tilt.sin_cos();
+    let at = |x: f32, y: f32| Point::new(p.x + k * (x * co - y * s), p.y + k * (x * s + y * co));
+    let curve = |a: Point, b: Point, d: Point| CubicTo(a.x, a.y, b.x, b.y, d.x, d.y);
+    // Overlapping coils of straw, lit from the upper left.
+    for (y, w, color) in [
+        (5.7, 7.9, 0xDF8123), (2.2, 9.0, 0xFFA329), (-1.3, 8.0, 0xFFBD34),
+        (-4.7, 6.3, 0xFFD256), (-7.5, 3.7, 0xFFE592),
+    ] {
+        let left = at(-w, y);
+        let right = at(w, y);
+        c.path(&[
+            MoveTo(left.x, left.y),
+            curve(at(-w, y - 3.6), at(w, y - 3.6), right),
+            curve(at(w, y + 3.6), at(-w, y + 3.6), left),
+            Close,
+        ], Some(Color::hex(color)), Some((Color::hex(0x8D471C), 0.85 * k)));
+    }
+    c.fill_circle(at(0.4, 3.0), 3.05 * k, WAX);
+    c.fill_circle(at(0.4, 3.2), 2.4 * k, STRIPE);
+    c.fill_circle(at(-4.6, -1.6), 1.0 * k, WAX);
 }
 
 fn comb(c: &mut Canvas, p: Point, r: f32, color: Color) {
