@@ -49,10 +49,10 @@ impl Aura {
         let pool = |i: usize| {
             let phase = t - i as f32 / 3.0;
             let lift = wave(phase * 2.0);
-            let u = (i as f32 + 0.5) / 3.0 + 0.095 * wave(phase);
+            let u = (i as f32 + 0.5) / 3.0 + 0.05 * wave(phase);
             let center = Point::new(body.x + body.w * u, body.bottom() - 3.0 + 2.0 * lift);
-            let rx = (body.w * 0.37 + reach * 0.42).min(body.w * u.min(1.0 - u) + reach);
-            let ry = reach * (0.89 + 0.11 * lift);
+            let rx = body.w * u.min(1.0 - u) + reach;
+            let ry = reach * (0.93 + 0.07 * lift);
             (Rect::from_center(center, 2.0 * rx, 2.0 * ry), colors[i].mul_alpha(0.91 + 0.08 * lift))
         };
         Self {
@@ -83,6 +83,13 @@ mod tests {
                     for (r, color) in a.lights {
                         assert!(r.x >= room.x - 0.001 && r.right() <= room.right() + 0.001 && r.bottom() <= room.bottom());
                         assert!(body.contains(r.center()) && (0.0..=1.0).contains(&color.a));
+                    }
+                    // Keep the inner half of each bottom light overlapping its neighbour on the closed notch.
+                    if w <= 208.0 {
+                        let middle = a.lights[4].0;
+                        for (outer, _) in &a.lights[2..4] {
+                            assert!((outer.center().x - middle.center().x).abs() < (outer.w + middle.w) * 0.25);
+                        }
                     }
                     let spill = a.lights[4].0.bottom() - body.bottom();
                     assert!(spill > previous && spill > 18.0);
