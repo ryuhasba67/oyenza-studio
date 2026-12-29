@@ -664,6 +664,7 @@ impl App {
     ) -> Result<Self> {
         let monitor = window::pick_monitor(settings.monitor);
         let gfx = Gfx::new(monitor.dpi as f32, hwnd)?;
+        crate::fonts::select(&settings.app_font);
         let mut st = AppState::new(settings, store);
         st.now = clock::mono();
         st.local = clock::local_now();
@@ -2843,6 +2844,12 @@ impl App {
 
     /// Apply side effects of a settings change (from the menu, a reload or a page).
     fn settings_changed(&mut self, before: &Settings) {
+        if before.app_font != self.st.settings.app_font {
+            crate::fonts::select(&self.st.settings.app_font);
+            for dock in &mut self.dock_windows {
+                dock.paint();
+            }
+        }
         // Show over games and Hide in full-screen apps follow each other.
         self.st.settings.pair_game_stats(before);
         let now = &self.st.settings;

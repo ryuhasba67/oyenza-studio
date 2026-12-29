@@ -334,6 +334,7 @@ pub struct Settings {
     #[serde(default = "version_zero")]
     pub settings_version: u32,
     pub theme: Theme,
+    pub app_font: String,
     pub idle_style: IdleStyle,
     /// The edge light (fork); files from before it have none.
     #[serde(default)]
@@ -552,6 +553,7 @@ impl Default for Settings {
         Self {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Classic,
+            app_font: "Theme".into(),
             idle_style: IdleStyle::Clock,
             glow: GlowStyle::Off,
             glow_color: GlowColor::Theme,
@@ -841,6 +843,7 @@ mod tests {
         // Files written before themes existed keep the black island.
         let s: Settings = serde_json::from_str(r#"{"idle_style":"eyes"}"#).unwrap();
         assert_eq!(s.theme, Theme::Classic);
+        assert_eq!(s.app_font, "Theme");
         let s: Settings = serde_json::from_str(r#"{"theme":"oyen"}"#).unwrap();
         assert_eq!(s.theme, Theme::Oyen);
         let s: Settings = serde_json::from_str(r#"{"theme":"glass"}"#).unwrap();
@@ -1078,7 +1081,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let s = Settings::default();
+        let s = Settings { app_font: "Dancing Script".into(), ..Settings::default() };
         let j = serde_json::to_string_pretty(&s).unwrap();
         let back: Settings = serde_json::from_str(&j).unwrap();
         assert_eq!(s, back);

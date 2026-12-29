@@ -278,6 +278,7 @@ pub enum Key {
     Clock24,
     SystemHistory,
     IdleLook,
+    AppFont,
     /// The edge light (fork).
     Glow,
     GlowColor,
@@ -560,7 +561,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     lights.push(item(Key::AuraRgb, "Custom colour", None, Ctl::Rgb(s.aura_rgb)));
                 }
             } else {
-                lights.push(item(Key::GlowColor, "Light colour", Some("Theme or preset"), Ctl::Choice(
+                lights.push(item(Key::GlowColor, "Light colour", None, Ctl::Choice(
                     GlowColor::ALL.iter().map(|c| c.name()).collect(),
                     GlowColor::ALL.iter().position(|c| *c == s.glow_color),
                 )));
@@ -577,8 +578,11 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             vec![
                 Block::Themes,
                 Block::Group(
-                    Some("Island at rest"),
-                    vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))],
+                    None,
+                    vec![
+                        item(Key::AppFont, "App font", Some("Mèo nhỏ đón nắng  ·  10:08  ·  26°"), Ctl::Stepper(crate::fonts::choice(&s.app_font, 0).into())),
+                        item(Key::IdleLook, "Idle look", None, Ctl::Choice(look_names, looks.iter().position(|l| *l == shown))),
+                    ],
                 ),
                 Block::Group(Some("Edge light"), lights),
             ]
@@ -902,6 +906,10 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::Sounds => s.sounds = !s.sounds,
         Key::Clock24 => s.use_24h = !s.use_24h,
         Key::SystemHistory => s.system_history = !s.system_history,
+        Key::AppFont => match act {
+            Act::Step(-1 | 1) => s.app_font = crate::fonts::choice(&s.app_font, step).into(),
+            _ => return,
+        },
         Key::IdleLook => {
             let looks = status::looks(theme);
             match act {
@@ -1720,7 +1728,7 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
     let ctl_w = match &it.ctl {
         Ctl::Switch(_) => SWITCH_W,
         Ctl::Choice(names, _) => picker_width(ui, names),
-        Ctl::Stepper(_) => 2.0 * STEP_BTN + STEP_VALUE_W,
+        Ctl::Stepper(_) => 2.0 * STEP_BTN + if it.key == Key::AppFont { 148.0 } else { STEP_VALUE_W },
         Ctl::Button(label) => ui.pill_width(label, true, true),
         Ctl::Rgb(_) => inner.w,
     };
@@ -1777,7 +1785,15 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
                 }
                 let fill = if lit <= 0.5 { Color::lerp(palette::SURFACE, palette::SURFACE_HOVER, lit * 2.0) } else { Color::lerp(palette::SURFACE_HOVER, palette::SURFACE_PRESSED, lit * 2.0 - 1.0) };
                 ui.c.fill_circle(r.center(), STEP_BTN / 2.0, fill);
-                ui.c.icon(icon, Rect::from_center(r.center(), 12.0, 12.0), palette::TEXT);
+                if it.key == Key::AppFont {
+                    let p = r.center();
+                    let dx = d as f32 * 2.0;
+                    for dy in [-4.0, 4.0] {
+                        ui.c.line(Point::new(p.x - dx, p.y + dy), Point::new(p.x + dx, p.y), palette::TEXT, 1.6);
+                    }
+                } else {
+                    ui.c.icon(icon, Rect::from_center(r.center(), 12.0, 12.0), palette::TEXT);
+                }
                 if resp.clicked {
                     act = Some(Act::Step(d));
                 }
@@ -2042,7 +2058,8 @@ fn draw_themes(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surface
         let ty = screen.bottom() + 4.0;
         let tw = c.w - 24.0 - if on { 20.0 } else { 0.0 };
         ui.c.text(name, Rect::new(tx, ty, tw, 19.0), &TextStyle::body().weight(Weight::Semibold));
-        ui.c.text(line, Rect::new(tx, ty + 20.0, (c.w - 24.0).min(THEME_LINE_W), 34.0), &TextStyle::footnote().color(palette::TEXT_DIM).wrap().top());
+        let line_w = if crate::fonts::current(None).is_some() { c.w - 24.0 } else { THEME_LINE_W };
+        ui.c.text(line, Rect::new(tx, ty + 20.0, line_w, 34.0), &TextStyle::footnote().color(palette::TEXT_DIM).wrap().top());
         if ring > 0.0 {
             let dot = Point::new(c.right() - 20.0, ty + 9.5);
             ui.c.with_alpha(ring, |cv| {

@@ -757,7 +757,7 @@ pub struct Gfx {
     /// The fonts shipped in the exe, once loaded (`None` until a look wants
     /// them, or when this Windows can't load fonts from memory).
     embedded: Option<IDWriteFontCollection>,
-    embedded_tried: bool,
+    font_name: Option<&'static str>,
     /// How content is painted (the theme).
     look: &'static Look,
     formats: HashMap<(u32, Weight, bool), IDWriteTextFormat>,
@@ -822,26 +822,32 @@ fn pick_font_family(dwrite: &IDWriteFactory) -> Vec<u16> {
     wide("Segoe UI").into_iter().chain(Some(0)).collect()
 }
 
-/// Fonts shipped inside the exe: Outfit (SIL Open Font License 1.1, see
-/// `res/fonts/OFL.txt`), the Oyenza Studio website's typeface, in the four weights
-/// the island uses.
-const EMBEDDED_FONTS: [&[u8]; 4] = [
-    include_bytes!("../res/fonts/Outfit-Regular.ttf"),
-    include_bytes!("../res/fonts/Outfit-Medium.ttf"),
-    include_bytes!("../res/fonts/Outfit-SemiBold.ttf"),
-    include_bytes!("../res/fonts/Outfit-Bold.ttf"),
-];
+// All windows use DirectWrite's shared factory. Load each selected family once.
+fn embedded_fonts(dwrite: &IDWriteFactory, name: &'static str) -> Option<IDWriteFontCollection> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<&'static str, Option<IDWriteFontCollection>>> = Default::default();
+    }
+    CACHE.with_borrow_mut(|cache| {
+        cache.entry(name).or_insert_with(|| match load_embedded_fonts(dwrite, name) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                crate::pwarn!("fonts: {name} unavailable ({e}); using the system font");
+                None
+            }
+        }).clone()
+    })
+}
 
 /// A font collection of the embedded fonts (needs Windows 10 1703+). Letters
 /// they lack (Japanese, Korean, emoji, ...) still come from the system fonts
 /// through DirectWrite's fallback.
-fn load_embedded_fonts(dwrite: &IDWriteFactory) -> Result<IDWriteFontCollection> {
+fn load_embedded_fonts(dwrite: &IDWriteFactory, name: &str) -> Result<IDWriteFontCollection> {
     unsafe {
         let f5: IDWriteFactory5 = dwrite.cast()?;
         let loader = f5.CreateInMemoryFontFileLoader()?;
         f5.RegisterFontFileLoader(&loader)?;
         let builder = f5.CreateFontSetBuilder()?;
-        for data in EMBEDDED_FONTS {
+        for data in crate::fonts::files(name) {
             // No owner object: DirectWrite keeps its own copy of the bytes.
             let file = loader.CreateInMemoryFontFileReference(&f5, data.as_ptr() as *const c_void, data.len() as u32, None::<&windows::core::IUnknown>)?;
             builder.AddFontFile(&file)?;
@@ -917,7 +923,7 @@ impl Gfx {
                 system_family: family.clone(),
                 family,
                 embedded: None,
-                embedded_tried: false,
+                font_name: None,
                 look: &look::CLASSIC,
                 formats: HashMap::new(),
                 layouts: HashMap::new(),
@@ -971,35 +977,26 @@ impl Gfx {
         }
     }
 
-    /// Paint with `look` from the next frame on. A new font throws away the
-    /// cached text formats and layouts.
     pub fn set_look(&mut self, look: &'static Look) {
-        if std::ptr::eq(self.look, look) {
+        self.look = look;
+    }
+
+    fn sync_font(&mut self) {
+        let name = crate::fonts::current(self.look.font);
+        if self.font_name == name {
             return;
         }
-        self.look = look;
-        let family = match look.font {
-            Some(name) => {
-                if !self.embedded_tried {
-                    self.embedded_tried = true;
-                    match load_embedded_fonts(&self.dwrite) {
-                        Ok(c) => self.embedded = Some(c),
-                        Err(e) => crate::pwarn!("fonts: embedded fonts unavailable ({e}); using the system font"),
-                    }
-                }
-                let w: Vec<u16> = wide(name).into_iter().chain(Some(0)).collect();
-                match &self.embedded {
-                    Some(c) if has_family(c, &w) => w,
-                    _ => self.system_family.clone(),
-                }
+        self.font_name = name;
+        self.embedded = name.and_then(|n| embedded_fonts(&self.dwrite, n));
+        self.family = match (name, &self.embedded) {
+            (Some(n), Some(c)) => {
+                let w: Vec<u16> = wide(n).into_iter().chain(Some(0)).collect();
+                if has_family(c, &w) { w } else { self.system_family.clone() }
             }
-            None => self.system_family.clone(),
+            _ => self.system_family.clone(),
         };
-        if family != self.family {
-            self.family = family;
-            self.formats.clear();
-            self.layouts.clear();
-        }
+        self.formats.clear();
+        self.layouts.clear();
     }
 
     pub fn renderer(&self) -> Renderer {
@@ -1239,6 +1236,7 @@ impl Gfx {
     /// Start a frame; `dirty` is the part of the surface (pixels) that changes.
     /// Returns a canvas in DIPs.
     pub fn begin(&mut self, dirty: RECT) -> Result<Canvas<'_>> {
+        self.sync_font();
         self.ensure_gpu();
         self.used_bitmaps.clear();
         self.layers_used = 0;
@@ -1502,8 +1500,8 @@ impl Gfx {
                 Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
             })?;
             layout.SetParagraphAlignment(if st.vcenter { DWRITE_PARAGRAPH_ALIGNMENT_CENTER } else { DWRITE_PARAGRAPH_ALIGNMENT_NEAR })?;
-            if st.line > 0.0 {
-                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, st.line * st.size, 0.8 * st.line * st.size)?;
+            if let Some((height, baseline)) = crate::fonts::spacing(self.font_name, st.line, st.size) {
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, baseline)?;
             }
             if st.tabular && !text.is_empty() {
                 let typo = self.dwrite.CreateTypography()?;

@@ -54,6 +54,9 @@ mod tests {
         assert_eq!(p.hit(0,0),None);
         p.scroll(true);
         assert_eq!(p.page,1);
+        crate::fonts::select("Mali");
+        p.draw_preview().unwrap();
+        crate::fonts::select("Theme");
         p.scroll(false);
         assert_eq!(p.page,0);
         drop(p);
@@ -77,9 +80,9 @@ mod tests {
         assert_eq!(grid.switch_point(back.x as i32, back.y as i32, true), Some(false));
         grid.advance_switch(0.1,false);
         grid.tool = None;
-        grid.draw_switch().unwrap();
+        grid.draw_preview().unwrap();
         grid.chrome.as_mut().unwrap().request_capture(r);
-        grid.draw_switch().unwrap();
+        grid.draw_preview().unwrap();
         let mut px = grid.chrome.as_mut().unwrap().take_capture();
         assert_eq!(px.len(), (r.right * r.bottom * 4) as usize);
         if let Some(dir) = std::env::var_os("PONI_DOCK_SHOTS") {
@@ -466,7 +469,7 @@ impl Preview {
         }
     }
 
-    fn draw_switch(&mut self) -> Result<()> {
+    fn draw_preview(&mut self) -> Result<()> {
         let tools = self.tools();
         let w = self.bounds.right - self.bounds.left;
         let h = self.bounds.bottom - self.bounds.top;
@@ -480,6 +483,28 @@ impl Preview {
         let s = gfx.scale();
         let b = Rect::new(0.0, 0.0, w as f32 / s, h as f32 / s);
         let mut c = gfx.begin(RECT { left: 0, top: 0, right: w, bottom: h })?;
+        if !self.switch {
+            // Use DirectWrite for private fonts without installing them in GDI.
+            let head = self.header as f32 / s;
+            let pad = self.pad as f32 / s;
+            let style = TextStyle::new(13.0).weight(Weight::Medium).color(Color::hex(0xF6F7FA));
+            c.fill_rect(b, Color::hex(0x1B1C22));
+            for (i, t) in self.thumbs.iter().enumerate() {
+                let r = Rect::new(t.bounds.left as f32 / s, t.bounds.top as f32 / s, self.tile_w as f32 / s, self.tile_h as f32 / s);
+                let hot = self.hot.is_some_and(|(slot, _)| slot == i);
+                c.fill_rect(r, Color::hex(if hot { 0x363947 } else { 0x26282E }));
+                c.text(&String::from_utf16_lossy(&t.title), Rect::new(r.x + pad, r.y, r.w - head - pad, head), &style);
+                let close = Rect::new(r.right() - head, r.y, head, head);
+                if self.hot == Some((i, true)) { c.fill_rect(close, Color::hex(0xC34349)); }
+                c.icon(Icon::Close, Rect::from_center(close.center(), 12.0, 12.0), Color::white(1.0));
+            }
+            if self.sources.len() > self.capacity {
+                let label = format!("‹     {} / {}    ·    Scroll for more     ›", self.page + 1, self.sources.len().div_ceil(self.capacity));
+                c.text(&label, Rect::new(0.0, b.h - head, b.w, head), &style.center());
+            }
+            drop(c);
+            return gfx.end();
+        }
         let accent = self.accent;
         let base = Color::lerp(Color::hex(0x14151A), accent, 0.048);
         c.fill_rect(b, base);
@@ -545,7 +570,7 @@ impl Preview {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(self.hwnd,&mut ps);
-            if self.switch && self.draw_switch().is_ok() {
+            if (self.switch || crate::fonts::current(None).is_some()) && self.draw_preview().is_ok() {
                 let _ = self.chrome.as_ref().unwrap().blit(dc, ps.rcPaint);
                 let _ = EndPaint(self.hwnd, &ps);
                 return;

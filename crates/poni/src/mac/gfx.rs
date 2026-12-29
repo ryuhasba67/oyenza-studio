@@ -10,7 +10,7 @@
 //! Differences that are on purpose:
 //! * Colours are sRGB, like the Windows island, whatever the display's own space.
 //! * Text uses the system font (SF Pro, with monospaced digits for `tabular`)
-//!   unless the look brings its own (Outfit for Oyen, embedded in the app).
+//!   unless the theme or the user's preference selects an embedded font.
 //! * [`Canvas::layered`] is a Core Graphics transparency layer: the group still
 //!   fades as one picture, and its text is drawn live through the transform
 //!   (macOS doesn't hint glyphs, so scaled text glides without re-snapping).
@@ -297,17 +297,6 @@ fn cgrect(r: Rect) -> CGRect {
 
 // ---------------------------------------------------------------- fonts and text layout
 
-/// Fonts shipped inside the app: Outfit (SIL Open Font License 1.1, see
-/// `res/fonts/OFL.txt`), the Oyenza Studio website's typeface, in the island's
-/// four weights. Letters Outfit lacks (Japanese, Korean, emoji, ...) come
-/// from the system's fonts through Core Text's fallback.
-const EMBEDDED_FONTS: [&[u8]; 4] = [
-    include_bytes!("../../res/fonts/Outfit-Regular.ttf"),
-    include_bytes!("../../res/fonts/Outfit-Medium.ttf"),
-    include_bytes!("../../res/fonts/Outfit-SemiBold.ttf"),
-    include_bytes!("../../res/fonts/Outfit-Bold.ttf"),
-];
-
 /// `kNumberSpacingType` / `kMonospacedNumbersSelector` (SFNTLayoutTypes.h).
 const NUMBER_SPACING: i32 = 6;
 const MONOSPACED_NUMBERS: i32 = 0;
@@ -317,7 +306,6 @@ struct FontKey {
     size: u32,
     weight: Weight,
     tabular: bool,
-    embedded: bool,
 }
 
 /// Text layouts are cached by everything that shapes them (not colour).
@@ -333,8 +321,7 @@ struct LayoutKey {
 struct TextLayout {
     /// Each line and its visible width (trailing spaces excluded).
     lines: Vec<(CFRetained<CTLine>, f32)>,
-    ascent: f32,
-    leading: f32,
+    baseline: f32,
     line_h: f32,
     /// Widest line including trailing spaces (what `measure` reports).
     width: f32,
@@ -348,7 +335,7 @@ pub struct Gfx {
     srgb: CFRetained<CGColorSpace>,
     fonts: HashMap<FontKey, CFRetained<CTFont>>,
     embedded: Option<Vec<CFRetained<CTFontDescriptor>>>,
-    embedded_tried: bool,
+    font_name: Option<&'static str>,
     ellipsis: HashMap<FontKey, CFRetained<CTLine>>,
     layouts: HashMap<LayoutKey, (Rc<TextLayout>, u64)>,
     images: HashMap<u64, (CFRetained<CGImage>, u64)>,
@@ -365,7 +352,7 @@ impl Gfx {
             srgb,
             fonts: HashMap::new(),
             embedded: None,
-            embedded_tried: false,
+            font_name: None,
             ellipsis: HashMap::new(),
             layouts: HashMap::new(),
             images: HashMap::new(),
@@ -390,6 +377,14 @@ impl Gfx {
     /// Start drawing on `ctx`, whose transform already maps DIPs (top left,
     /// y down) to its pixels.
     pub fn canvas<'a>(&'a mut self, ctx: &'a CGContext) -> Canvas<'a> {
+        let name = crate::fonts::current(self.look.font);
+        if name != self.font_name {
+            self.font_name = name;
+            self.fonts.clear();
+            self.ellipsis.clear();
+            self.layouts.clear();
+            self.embedded = name.and_then(Self::embedded);
+        }
         self.frame_no += 1;
         if self.frame_no % 120 == 0 {
             let keep = self.frame_no.saturating_sub(240);
@@ -408,47 +403,39 @@ impl Gfx {
         Canvas { g: self, ctx, alpha: 1.0, base, stack: 0 }
     }
 
-    fn embedded(&mut self) -> Option<&Vec<CFRetained<CTFontDescriptor>>> {
-        if !self.embedded_tried {
-            self.embedded_tried = true;
-            let mut out = Vec::new();
-            for data in EMBEDDED_FONTS {
-                let d = CFData::from_static_bytes(data);
-                let arr = unsafe { CTFontManagerCreateFontDescriptorsFromData(&d) };
-                let arr: &objc2_core_foundation::CFArray<CTFontDescriptor> = unsafe { arr.cast_unchecked() };
-                let found = arr.get(0);
-                match found {
-                    Some(desc) => out.push(desc),
-                    None => {
-                        pwarn!("embedded font could not be loaded; using the system font");
-                        return None;
-                    }
-                }
-            }
-            self.embedded = Some(out);
+    fn embedded(name: &str) -> Option<Vec<CFRetained<CTFontDescriptor>>> {
+        let mut out = Vec::new();
+        for &data in crate::fonts::files(name) {
+            let d = CFData::from_static_bytes(data);
+            let arr = unsafe { CTFontManagerCreateFontDescriptorsFromData(&d) };
+            let arr: &objc2_core_foundation::CFArray<CTFontDescriptor> = unsafe { arr.cast_unchecked() };
+            let Some(desc) = arr.get(0) else {
+                pwarn!("embedded font {name} could not be loaded; using the system font");
+                return None;
+            };
+            out.push(desc);
         }
-        self.embedded.as_ref()
+        Some(out)
     }
 
     fn font(&mut self, size: f32, weight: Weight, tabular: bool) -> CFRetained<CTFont> {
-        let key = FontKey { size: size.to_bits(), weight, tabular, embedded: self.look.font.is_some() };
+        let key = FontKey { size: size.to_bits(), weight, tabular };
         if let Some(f) = self.fonts.get(&key) {
             return f.clone();
         }
-        let embedded = if key.embedded {
-            self.embedded().map(|d| d[weight.index()].clone()).map(|desc| {
-                let desc = if tabular {
-                    let ty = CFNumber::new_i32(NUMBER_SPACING);
-                    let sel = CFNumber::new_i32(MONOSPACED_NUMBERS);
-                    unsafe { desc.copy_with_feature(&ty, &sel) }
-                } else {
-                    desc
-                };
-                unsafe { CTFont::with_font_descriptor(&desc, size as CGFloat, ptr::null()) }
-            })
-        } else {
-            None
-        };
+        let embedded = self.embedded.as_ref().and_then(|faces| {
+            // Single regular face, regular/bold pair, or Outfit's four weights.
+            faces.get(weight.index() * faces.len() / 4)
+        }).map(|desc| {
+            let desc = if tabular {
+                let ty = CFNumber::new_i32(NUMBER_SPACING);
+                let sel = CFNumber::new_i32(MONOSPACED_NUMBERS);
+                unsafe { desc.copy_with_feature(&ty, &sel) }
+            } else {
+                desc.clone()
+            };
+            unsafe { CTFont::with_font_descriptor(&desc, size as CGFloat, ptr::null()) }
+        });
         let f = embedded.unwrap_or_else(|| system_font(size, weight, tabular));
         self.fonts.insert(key, f.clone());
         f
@@ -476,7 +463,7 @@ impl Gfx {
     /// every frame would be most of the frame.
     fn layout(&mut self, s: &str, st: &TextStyle, w: f32) -> Rc<TextLayout> {
         let w = w.max(1.0);
-        let fkey = FontKey { size: st.size.to_bits(), weight: st.weight, tabular: st.tabular, embedded: self.look.font.is_some() };
+        let fkey = FontKey { size: st.size.to_bits(), weight: st.weight, tabular: st.tabular };
         let key = LayoutKey { text: s.to_string(), font: fkey.clone(), wrap: st.wrap, line: st.line.to_bits(), w: w.to_bits() };
         let frame = self.frame_no;
         if let Some((l, used)) = self.layouts.get_mut(&key) {
@@ -485,7 +472,7 @@ impl Gfx {
         }
         let font = self.font(st.size, st.weight, st.tabular);
         let (ascent, descent, leading) = unsafe { (font.ascent() as f32, font.descent() as f32, font.leading() as f32) };
-        let line_h = if st.line > 0.0 { st.line * st.size } else { ascent + descent + leading };
+        let (line_h, baseline) = crate::fonts::spacing(self.font_name, st.line, st.size).unwrap_or((ascent + descent + leading, ascent + leading / 2.0));
         let mut lines = Vec::new();
         let mut width = 0.0f32;
         if let Some(attr) = Self::attributed(&font, s) {
@@ -522,7 +509,7 @@ impl Gfx {
                 }
             }
         }
-        let layout = Rc::new(TextLayout { lines, ascent, leading, line_h, width });
+        let layout = Rc::new(TextLayout { lines, baseline, line_h, width });
         self.layouts.insert(key, (layout.clone(), frame));
         layout
     }
@@ -1046,7 +1033,6 @@ impl<'a> Canvas<'a> {
         self.set_text_fill(st.color);
         let total = lay.lines.len() as f32 * lay.line_h;
         let mut y = if st.vcenter { r.y + (r.h - total) / 2.0 } else { r.y };
-        let base = if st.line > 0.0 { 0.8 * lay.line_h } else { lay.leading / 2.0 + lay.ascent };
         // Glyphs are drawn upright in this y-down space.
         CGContext::set_text_matrix(self.cg(), CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 0.0 });
         for (line, lw) in &lay.lines {
@@ -1055,7 +1041,7 @@ impl<'a> Canvas<'a> {
                 Align::Center => r.x + (r.w - lw) / 2.0,
                 Align::Right => r.right() - lw,
             };
-            CGContext::set_text_position(self.cg(), x as CGFloat, (y + base) as CGFloat);
+            CGContext::set_text_position(self.cg(), x as CGFloat, (y + lay.baseline) as CGFloat);
             unsafe { line.draw(self.ctx) };
             y += lay.line_h;
         }

@@ -608,6 +608,7 @@ impl App {
         let screen = window::pick_screen(mtm).unwrap_or(ScreenInfo { x: 0.0, y: 0.0, w: 1440.0, h: 900.0, scale: 2.0, notch: None, cx: 720.0 });
         pinfo!("screen {}x{} pt at {}x, notch {:?}", screen.w, screen.h, screen.scale, screen.notch);
         let gfx = Gfx::new(screen.scale);
+        crate::fonts::select(&settings.app_font);
         let mut st = AppState::new(settings, store);
         // The Downloader (Studio Pro): the Mac has it too.
         st.downloader_offered = true;
@@ -981,6 +982,9 @@ impl App {
 
     /// Apply side effects of a settings change (from the menu, a reload or a page).
     fn settings_changed(&mut self, before: &Settings) {
+        if before.app_font != self.st.settings.app_font {
+            crate::fonts::select(&self.st.settings.app_font);
+        }
         // The Settings window shows the change.
         if let Some(s) = self.settings_ui.as_mut() {
             s.view.dirty = true;
