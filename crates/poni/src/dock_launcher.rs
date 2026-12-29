@@ -17,6 +17,7 @@ pub(super) struct Start {
     // Keep the outgoing page only until the horizontal transition lands.
     outgoing: Option<(Vec<Row>, f32)>,
     progress: f32,
+    added: Vec<String>,
     hidden: Vec<String>,
     has_pins: bool,
     folder: Option<Folder>,
@@ -109,6 +110,7 @@ impl Menu {
             query: String::new(),
             outgoing: None,
             progress: 1.0,
+            added: d.options.added_start_pins.clone(),
             hidden: d.options.hidden_start_pins.clone(),
             has_pins: false,
             folder: None,
@@ -118,6 +120,9 @@ impl Menu {
     }
     pub fn is_start(&self) -> bool {
         self.start.is_some()
+    }
+    pub(in crate::dock_host) fn start_layout(&self) -> Option<Arc<Layout>> {
+        self.start.as_ref()?.layout.clone()
     }
     pub fn loaded(&mut self) {
         let Some(s) = &mut self.start else { return };
@@ -223,7 +228,7 @@ impl Menu {
         s.has_pins = false;
         if let Some(layout) = &s.layout {
             let mut i = 0;
-            for mut t in layout.pinned.iter().cloned() {
+            for mut t in layout.pinned.iter().cloned().chain(layout.added(&s.added)) {
                 if !s.hidden.is_empty() && !t.visible(&s.hidden) {
                     continue;
                 }
@@ -479,11 +484,14 @@ impl Menu {
 }
 
 impl DockWindow {
-    pub(crate) fn sync_start_pins(&mut self, hidden: &[String]) {
-        self.options.hidden_start_pins = hidden.to_vec();
+    pub(crate) fn sync_start_pins(&mut self, options: &DockOptions) {
+        self.options.added_start_pins.clone_from(&options.added_start_pins);
+        self.options.hidden_start_pins.clone_from(&options.hidden_start_pins);
         let Some(menu) = self.menu.as_mut() else { return };
         let Some(start) = menu.start.as_mut() else { return };
-        start.hidden = hidden.to_vec();
+        start.added.clone_from(&options.added_start_pins);
+        start.hidden.clone_from(&options.hidden_start_pins);
+        if start.all { return; }
         start.folder = None;
         menu.popup = None;
         menu.rebuild();
@@ -697,7 +705,7 @@ impl Start {
             let message = if self.layout.as_ref().is_some_and(|v| !v.pinned.is_empty()) {
                 "All pins are hidden in Oyenza"
             } else if self.layout.is_some() {
-                "Open Windows Start to see your pins"
+                "Right-click an app in All apps to pin it here"
             } else {
                 "Loading your apps…"
             };

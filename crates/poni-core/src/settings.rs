@@ -286,7 +286,9 @@ pub struct DockOptions {
     pub windows_pins: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed_recommendations: Vec<String>,
-    /// Pins hidden only in Oyenza when Windows refuses an unpin request.
+    /// Local changes to the Start layout exported by Windows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added_start_pins: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_start_pins: Vec<String>,
     pub sync_windows_pins: bool,
@@ -303,7 +305,7 @@ impl Default for DockOptions {
             icon_scale: 100, opacity: 86, glass_blur: true, follow_theme: true, reserve_space: false, previews: true, number_keys: true, win_v: true, alt_tab: true,
             start: true, search: true, sound: true, clock: false,
             size: 48, gap: 8, pins: None, windows_pins: None, removed_recommendations: Vec::new(),
-            hidden_start_pins: Vec::new(), sync_windows_pins: true,
+            added_start_pins: Vec::new(), hidden_start_pins: Vec::new(), sync_windows_pins: true,
         }
     }
 }
@@ -723,13 +725,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_start_pins_are_optional_and_independent_of_the_taskbar() {
+    fn start_pins_are_optional_and_independent_of_the_taskbar() {
         let mut dock: DockOptions = serde_json::from_str("{}").unwrap();
+        assert!(dock.added_start_pins.is_empty());
         assert!(dock.hidden_start_pins.is_empty());
-        assert!(!serde_json::to_string(&dock).unwrap().contains("hidden_start_pins"));
+        assert!(!serde_json::to_string(&dock).unwrap().contains("_start_pins"));
+        dock.added_start_pins.push("New.lnk".into());
         dock.hidden_start_pins.push("App.lnk".into());
         let saved = serde_json::to_string(&dock).unwrap();
         let loaded: DockOptions = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.added_start_pins, ["New.lnk"]);
         assert_eq!(loaded.hidden_start_pins, ["App.lnk"]);
         assert_eq!(loaded.pins, None);
         assert!(loaded.removed_recommendations.is_empty());

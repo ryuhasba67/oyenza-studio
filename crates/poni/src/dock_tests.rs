@@ -169,6 +169,7 @@ fn start_and_win_x_anchors() {
                 profile: Profile { name: "Alex".into(), email: "alex@example.org".into(), photo: None },
                 pinned: ["Mail", "Calculator", "Calendar", "Camera", "Photos", "Notes"].map(tile).to_vec(),
                 recent: vec![tile("Paint"), tile("Notes")],
+                local: vec![],
             };
             layout.pinned[0].children = vec![tile("Notes"); 32];
             *dock_start::CACHE.lock().unwrap() = (Some(std::sync::Arc::new(layout)), false);
@@ -629,10 +630,10 @@ fn dock_interaction_and_rendering() {
         }
         d.hover_changed(None, false);
     }
-    let start_layout = dock_start::load(&[]);
+    let start_layout = dock_start::load(&[], &[]);
     let recent = start_layout.recent.first().map(|a| a.path.clone());
     if let Some(path) = recent {
-        let filtered = dock_start::load(std::slice::from_ref(&path));
+        let filtered = dock_start::load(std::slice::from_ref(&path), &[]);
         assert!(filtered.recent.iter().all(|a| !a.path.eq_ignore_ascii_case(&path)));
     }
     *dock_start::CACHE.lock().unwrap() = (Some(std::sync::Arc::new(start_layout)), false);
@@ -709,7 +710,9 @@ fn dock_interaction_and_rendering() {
         let hidden = layout.pinned[i].children[0].path.clone();
         start_menu.check_start_pins(count, false);
         d.menu = Some(start_menu);
-        d.sync_start_pins(&[hidden]);
+        let mut options = d.options.clone();
+        options.hidden_start_pins.push(hidden);
+        d.sync_start_pins(&options);
         let view = d.menu.as_mut().unwrap();
         view.check_start_pins(count - 1, true);
         view.loaded();
@@ -718,7 +721,8 @@ fn dock_interaction_and_rendering() {
         d.menu = Some(dock_menu::Menu::start(&d, start_index).unwrap());
         d.menu.as_mut().unwrap().check_start_pins(count - 1, true);
         assert!(matches!(d.choose_menu(), Action::RestoreStartPins));
-        d.sync_start_pins(&[]);
+        options.hidden_start_pins.clear();
+        d.sync_start_pins(&options);
         start_menu = d.menu.take().unwrap();
         start_menu.check_start_pins(count, false);
         start_menu.advance(false, time, dt);

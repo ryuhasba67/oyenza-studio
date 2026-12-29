@@ -364,8 +364,8 @@ fn run_deferred(d: Deferred) {
             };
             with_app(|app| {
                 let Some(d)=app.dock_windows.iter_mut().find(|d|d.hwnd==request.dock) else {return};
-                if let Selection::HideStart(path) = result {
-                    app.update_start_pins(Some(path));
+                if let Selection::Start(pin) = result {
+                    app.update_start_pins(Some(pin));
                     return;
                 }
                 if d.menu.as_ref().is_some_and(|m| m.hwnd==request.owner) {d.menu=None;}
@@ -861,17 +861,15 @@ impl App {
         unsafe { PostQuitMessage(code) };
     }
 
-    fn update_start_pins(&mut self, hide: Option<String>) {
-        let hidden = &mut self.st.settings.dock_options.hidden_start_pins;
-        if let Some(path) = hide {
-            if !hidden.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
-                hidden.push(path);
-            }
+    fn update_start_pins(&mut self, pin: Option<dock_host::dock_start::StartPin>) {
+        let options = &mut self.st.settings.dock_options;
+        if let Some(pin) = pin {
+            pin.toggle(options);
         } else {
-            hidden.clear();
+            options.hidden_start_pins.clear();
         }
         for dock in &mut self.dock_windows {
-            dock.sync_start_pins(hidden);
+            dock.sync_start_pins(options);
         }
         self.save_settings();
         self.request_dock_frame();
@@ -1603,7 +1601,7 @@ impl App {
                     })).or_else(|| docks.iter().position(|d| d.can_start()));
                 if let Some(i) = index.filter(|_| !self.locked && !self.display_off) {
                     if matches!(self.dock_windows[i].toggle_start(), dock_host::Action::LoadStart) {
-                        dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options.removed_recommendations);
+                        dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options);
                     }
                     self.request_dock_frame();
                 }
@@ -2073,7 +2071,7 @@ impl App {
             dock_host::Action::WindowsCommand(commands,cmd)=>deferred.push(Deferred::DockCommand(commands,cmd)),
             dock_host::Action::EmptyBin => dock_host::dock_bin::empty(SendHwnd::new(self.helper)),
             dock_host::Action::LoadStart => {
-                dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options.removed_recommendations);
+                dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options);
                 self.request_dock_frame();
             }
             dock_host::Action::ToggleTray => {
@@ -2179,7 +2177,7 @@ impl App {
             if options.start && !self.in_selftest && !self.locked && !self.display_off {
                 services::search::start(self.sink.clone());
                 if !dock_host::dock_start::has_snapshot() {
-                    dock_host::dock_start::refresh(self.sink.clone(), &options.removed_recommendations);
+                    dock_host::dock_start::refresh(self.sink.clone(), options);
                 }
             }
             self.dock_windows.clear();

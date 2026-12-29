@@ -32,6 +32,20 @@ pub(super) struct Tile {
     pub children: Vec<Tile>,
 }
 impl Tile {
+    fn find<'a>(tiles: &'a [Tile], path: &str, id: &str) -> Option<&'a str> {
+        tiles.iter().find_map(|t| {
+            if !t.children.is_empty() {
+                Self::find(&t.children, path, id)
+            } else if t.path.eq_ignore_ascii_case(path)
+                || crate::dock_pins::app_id(&t.path).is_some_and(|app| app.eq_ignore_ascii_case(id))
+            {
+                Some(t.path.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
     // Filter the displayed copy after grouping. Filtering the flattened
     // export would shift the boundaries of every folder after this pin.
     pub(super) fn visible(&mut self, hidden: &[String]) -> bool {
@@ -239,8 +253,55 @@ pub(super) struct Layout {
     pub profile: Profile,
     pub pinned: Vec<Tile>,
     pub recent: Vec<Tile>,
+    pub local: Vec<Tile>,
 }
-pub(super) fn load(removed: &[String]) -> Layout {
+
+#[derive(Clone)]
+pub(crate) struct StartPin {
+    path: String,
+    pub(super) pinned: bool,
+    pub(super) windows: bool,
+}
+
+impl StartPin {
+    pub(super) fn new(layout: Option<&Layout>, options: &DockOptions, path: &str, id: &str) -> Self {
+        let native = layout.and_then(|l| Tile::find(&l.pinned, path, id));
+        let path = native.unwrap_or(path);
+        let hidden = options.hidden_start_pins.iter().any(|p| p.eq_ignore_ascii_case(path));
+        let added = options.added_start_pins.iter().any(|p| p.eq_ignore_ascii_case(path));
+        Self { path: path.to_owned(), pinned: !hidden && (native.is_some() || added), windows: native.is_some() }
+    }
+
+    pub(crate) fn toggle(self, options: &mut DockOptions) {
+        options.hidden_start_pins.retain(|p| !p.eq_ignore_ascii_case(&self.path));
+        options.added_start_pins.retain(|p| !p.eq_ignore_ascii_case(&self.path));
+        if self.pinned && self.windows {
+            options.hidden_start_pins.push(self.path);
+        } else if !self.pinned && !self.windows {
+            options.added_start_pins.push(self.path);
+        }
+    }
+}
+
+pub(super) fn pinnable(path: &str) -> bool {
+    if let Some(id) = crate::dock_pins::app_id(path) {
+        return crate::shell::app_id_ok(id);
+    }
+    let path = std::path::Path::new(path);
+    path.is_absolute() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("exe"))
+}
+
+impl Layout {
+    pub(super) fn added<'a>(&'a self, paths: &'a [String]) -> impl Iterator<Item = Tile> + 'a {
+        paths.iter()
+            .filter(move |p| pinnable(p) && Tile::find(&self.pinned, p, "").is_none())
+            // The open menu can have newer pins than the background snapshot.
+            .map(move |p| self.local.iter().find(|t| t.path.eq_ignore_ascii_case(p)).cloned()
+                .unwrap_or_else(|| Tile::app(p.clone())))
+    }
+}
+
+pub(super) fn load(removed: &[String], added: &[String]) -> Layout {
     let pinned = export().map(|v| pinned_list(&v["pinnedList"])).unwrap_or_default();
     let pinned = if pinned.is_empty() {
         pinned
@@ -263,7 +324,8 @@ pub(super) fn load(removed: &[String]) -> Layout {
         .take(6)
         .map(|(_, e)| Tile::app(e.target))
         .collect();
-    Layout { pinned, recent, profile: profile() }
+    let local = added.iter().filter(|p| pinnable(p)).cloned().map(Tile::app).collect();
+    Layout { pinned, recent, local, profile: profile() }
 }
 
 // Warm the first snapshot when Start becomes available. Refresh on open,
@@ -278,18 +340,19 @@ pub(crate) fn invalidate() {
         cache.0 = None;
     }
 }
-pub(crate) fn refresh(sink: crate::events::EventSink, removed: &[String]) {
+pub(crate) fn refresh(sink: crate::events::EventSink, options: &DockOptions) {
     let Ok(mut cache) = CACHE.lock() else { return };
     if cache.1 {
         return;
     }
     cache.1 = true;
-    let removed = removed.to_vec();
+    let removed = options.removed_recommendations.clone();
+    let added = options.added_start_pins.clone();
     if std::thread::Builder::new()
         .name("poni-start".into())
         .spawn(move || {
             let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let layout = load(&removed);
+            let layout = load(&removed, &added);
             if com.is_ok() {
                 unsafe {
                     CoUninitialize();
@@ -310,6 +373,29 @@ pub(crate) fn refresh(sink: crate::events::EventSink, removed: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_start_pins_toggle_and_restore_folder_items_without_duplicates() {
+        let tile = |path: &str| Tile { label: "App".into(), path: path.into(), icon: None, children: vec![] };
+        let native = r"shell:AppsFolder\Tools!App";
+        let local = r"C:\Apps\Editor.lnk";
+        let layout = Layout {
+            pinned: group(vec![tile(native)], vec![("Tools".into(), 1)]),
+            local: vec![tile(local)],
+            ..Default::default()
+        };
+        let mut options = DockOptions::default();
+        StartPin::new(Some(&layout), &options, local, "").toggle(&mut options);
+        assert_eq!(layout.added(&options.added_start_pins).next().unwrap().path, local);
+        StartPin::new(Some(&layout), &options, native, "").toggle(&mut options);
+        assert_eq!(options.hidden_start_pins, [native]);
+        StartPin::new(Some(&layout), &options, r"C:\Tools.lnk", "Tools!App").toggle(&mut options);
+        assert!(options.hidden_start_pins.is_empty());
+        assert_eq!(options.added_start_pins, [local]);
+        StartPin::new(Some(&layout), &options, r"C:\APPS\editor.lnk", "").toggle(&mut options);
+        assert!(options.added_start_pins.is_empty());
+        assert_eq!(layout.added(&[native.into()]).count(), 0);
+    }
+
     #[test]
     fn hidden_pins_preserve_other_folders_and_the_original_layout() {
         let app = |path: &str| Tile {

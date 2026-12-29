@@ -1,6 +1,6 @@
-//! The shell owns the commands and their localized labels, including Start pin
-//! state. Keep its HMENU alive while Oyenza renders the rows and invokes a verb.
+//! Keep the shell's HMENU alive while Oyenza renders the rows and invokes a verb.
 use super::*;
+use dock_start::StartPin;
 use windows::core::{PCSTR, PWSTR};
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, IContextMenu, IContextMenu2, IContextMenu3, IShellItem, IShellItem2, SHCreateItemFromParsingName, CMF_EXTENDEDVERBS,
@@ -11,6 +11,7 @@ const PIN: usize = 0x7001;
 pub(super) const REMOVE: usize = 0x7002;
 const OPEN: usize = 0x7003;
 const LOCATION: usize = 0x7004;
+const START: usize = 0x7005;
 const LAST: u32 = 0x6FFF;
 
 pub(crate) struct Request {
@@ -21,6 +22,7 @@ pub(crate) struct Request {
     exe: String,
     id: String,
     pinned: Option<String>,
+    start: Option<StartPin>,
     recent: bool,
 }
 
@@ -28,7 +30,7 @@ pub(crate) enum Selection {
     Cancel,
     Shell,
     Pin { path: String, unpin: bool },
-    HideStart(String),
+    Start(StartPin),
     Remove(String),
 }
 
@@ -70,8 +72,17 @@ fn verb(cm: &IContextMenu, id: usize) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..buf.iter().position(|&v| v == 0).unwrap_or(buf.len())]))
 }
 
-fn denied_unpin(code: windows::core::HRESULT, verb: &str) -> bool {
-    code == windows::Win32::Foundation::E_ACCESSDENIED && verb.eq_ignore_ascii_case("UnpinFromStartScreen")
+fn start_unpin(verb: &str) -> Option<bool> {
+    match verb.to_ascii_lowercase().as_str() {
+        "pintostartscreen" | "pintostart" | "startpin" => Some(false),
+        "unpinfromstartscreen" | "unpinfromstart" | "startunpin" => Some(true),
+        _ => None,
+    }
+}
+
+fn start_label(name: &str) -> bool {
+    matches!(name.to_lowercase().split(" (").next().unwrap_or_default(),
+        "pin to start" | "unpin from start" | "ghim vào bắt đầu" | "bỏ ghim khỏi bắt đầu")
 }
 
 fn label(text: &str) -> String {
@@ -160,6 +171,7 @@ impl Commands {
     fn read(&mut self) {
         let menu = self.current();
         self.entries.clear();
+        let mut has_start = false;
         let mut divider = !self.stack.is_empty();
         if divider {
             self.entries.push(Entry {
@@ -202,6 +214,27 @@ impl Commands {
                 }
                 if name.is_empty() {
                     continue;
+                }
+                if let Some(start) = &self.request.start {
+                    if let Some(unpin) = canonical.as_deref().and_then(start_unpin) {
+                        // A local pin or hidden tile reverses the action offered by Windows.
+                        if has_start || unpin != start.pinned || start.windows != start.pinned || item.fState.0 & MFS_DISABLED.0 != 0 {
+                            continue;
+                        }
+                        has_start = true;
+                    } else if item.hSubMenu.is_invalid() && canonical.as_deref().unwrap_or_default().is_empty() && start_label(&name) {
+                        // Use our own command when the shell supplies only a label.
+                        continue;
+                    }
+                    if id == PIN && !has_start {
+                        self.entries.push(Entry {
+                            label: if start.pinned { "Unpin from Start" } else { "Pin to Start" }.into(),
+                            icon: if start.pinned { Icon::PinFill } else { Icon::Pin },
+                            command: Some(Command::Run(START)),
+                            divider,
+                        });
+                        divider = false;
+                    }
                 }
                 let command = if item.fState.0 & MFS_DISABLED.0 != 0 {
                     None
@@ -310,6 +343,10 @@ fn registered_app(path: &str, exe: &str) -> Option<IShellItem> {
 impl Request {
     pub(super) fn new(d: &DockWindow, owner: HWND, path: &str, recent: bool, point: POINT) -> Self {
         let id = shell_id(path);
+        let start = dock_start::pinnable(path).then(|| {
+            let layout = d.menu.as_ref().and_then(|m| m.start_layout()).or_else(dock_start::snapshot);
+            StartPin::new(layout.as_deref(), &d.options, path, &id)
+        });
         let exe = target(path);
         let pinned = d
             .pins
@@ -333,6 +370,7 @@ impl Request {
             exe,
             id,
             pinned,
+            start,
             recent,
             point,
         }
@@ -411,6 +449,7 @@ impl Request {
             }
             match cmd {
                 0 => return Ok(Selection::Cancel),
+                START => return Ok(self.start.clone().map_or(Selection::Cancel, Selection::Start)),
                 PIN => {
                     return Ok(Selection::Pin {
                         path: self.pinned.clone().unwrap_or_else(|| self.path.clone()),
@@ -437,11 +476,12 @@ impl Request {
                     };
                     let canonical = verb(cm, n);
                     if let Err(e) = cm.InvokeCommand(&info) {
-                        // Windows 11 can offer this verb to a third-party menu
-                        // but reject it at invocation. Never infer it from a
-                        // localized label or reinterpret another failed verb.
-                        if canonical.is_some_and(|v| denied_unpin(e.code(), &v)) {
-                            return Ok(Selection::HideStart(self.path.clone()));
+                        // Windows 11 may expose Start verbs but deny third-party callers.
+                        if e.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+                            let unpin = canonical.as_deref().and_then(start_unpin);
+                            if let Some(start) = self.start.as_ref().filter(|s| Some(s.pinned) == unpin) {
+                                return Ok(Selection::Start(start.clone()));
+                            }
                         }
                         return Err(e);
                     }
@@ -489,13 +529,15 @@ mod tests {
         assert_eq!(removal_icon("Pin to Start"), None);
     }
     #[test]
-    fn only_a_denied_start_unpin_changes_local_visibility() {
-        use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL};
-        assert!(denied_unpin(E_ACCESSDENIED, "UnpinFromStartScreen"));
-        for other in ["Unpin from Start", "taskbarunpin", "PinToStartScreen", "uninstall", ""] {
-            assert!(!denied_unpin(E_ACCESSDENIED, other));
+    fn only_start_verbs_can_change_local_pins() {
+        assert_eq!(start_unpin("PinToStartScreen"), Some(false));
+        assert_eq!(start_unpin("UnpinFromStartScreen"), Some(true));
+        assert!(start_label(&label("&Pin to Start")));
+        assert!(start_label(&label("Bỏ ghim khỏi Bắt đầu (&U)")));
+        assert!(!start_label("Pin to taskbar"));
+        for other in ["Pin to Start", "Unpin from Start", "taskbarpin", "taskbarunpin", "uninstall", ""] {
+            assert_eq!(start_unpin(other), None);
         }
-        assert!(!denied_unpin(E_FAIL, "UnpinFromStartScreen"));
     }
     #[test]
     fn shell_label_keeps_literal_ampersands() {
