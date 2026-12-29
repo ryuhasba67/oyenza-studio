@@ -4122,6 +4122,12 @@ impl App {
                     // band at the top edge) takes the mouse too.
                     canvas.fill_rect(r, Color::black(1.0 / 255.0));
                 }
+                let glow = !hidden_idle && self.st.settings.glow != GlowStyle::Off;
+                let glow_time = if self.st.power.saver { 0.0 } else { now };
+                let backlight = glow && self.st.settings.glow == GlowStyle::Aura && canvas.on_gpu();
+                if backlight {
+                    canvas.aura(&poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, glow_time));
+                }
                 if let Some(p) = glass.as_ref() {
                     canvas.glass(p, canvas_r);
                 } else {
@@ -4137,9 +4143,8 @@ impl App {
                     }
                 }
 
-                if !hidden_idle && self.st.settings.glow != GlowStyle::Off {
-                    let time = if self.st.power.saver { 0.0 } else { now };
-                    draw_glow(&mut canvas, body, geom.r, floating, &self.st.settings, self.st.accent, time);
+                if glow && !backlight {
+                    draw_glow(&mut canvas, body, geom.r, floating, &self.st.settings, self.st.accent, glow_time);
                 }
                 if season_live {
                     season.fall(&mut canvas, body, geom.r, now);
@@ -5699,7 +5704,7 @@ fn along(points: &[(f32, f32)], lens: &[f32], s: f32) -> Option<(f32, f32)> {
     Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
 }
 
-/// Aura spills over the rim. The other lights follow the inset outline.
+/// Lights drawn over the island after its background.
 fn draw_glow(canvas: &mut Canvas<'_>, body: Rect, radius: f32, floating: bool, settings: &Settings, accent: Color, now: f64) {
     use poni_core::svgpath::Seg;
     let style = settings.glow;
@@ -5734,13 +5739,16 @@ fn draw_glow(canvas: &mut Canvas<'_>, body: Rect, radius: f32, floating: bool, s
     match style {
         GlowStyle::Off => {}
         GlowStyle::Aura => {
-            let outline = if floating {
-                pill::shape::segments(pill::shape::snap(body, canvas.scale()), radius)
+            // Software windows take clicks on every visible pixel. Keep a faint wash inside.
+            if floating {
+                let rect = pill::shape::snap(body, canvas.scale());
+                canvas.push_outline_mask(&pill::shape::segments(rect, radius));
             } else {
-                crate::gfx::notch_segments(body, radius, SHOULDER)
-            };
+                canvas.push_shape_mask(body, radius, SHOULDER);
+            }
             let aura = poni_core::aura::Aura::new(settings, accent, body, now);
-            pill::shape::draw_aura(canvas, outline, floating, &aura);
+            canvas.with_alpha(0.24, |c| c.aura(&aura));
+            canvas.pop_shape_mask();
         }
         GlowStyle::Steady | GlowStyle::Soft => {
             let k = if style == GlowStyle::Soft { (0.62 + 0.38 * (now * 1.5 * speed).sin()) as f32 } else { 1.0 };

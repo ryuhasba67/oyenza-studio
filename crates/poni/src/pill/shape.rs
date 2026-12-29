@@ -77,22 +77,6 @@ pub fn hairline(scale: f32) -> f32 {
     (s + 0.25).floor().max(1.0) / s
 }
 
-/// Windows software rendering uses pixel alpha for clicks. Confine the glow
-/// there, while GPU and Mac windows let the halo spill over the desktop.
-pub fn draw_aura(c: &mut Canvas, mut outline: Vec<Seg>, floating: bool, aura: &poni_core::aura::Aura) {
-    let clip = !c.on_gpu();
-    if clip {
-        c.push_outline_mask(&outline);
-    }
-    if !floating {
-        outline.pop(); // Leave the top open where it touches the screen.
-    }
-    c.aura(&outline, aura);
-    if clip {
-        c.pop_shape_mask();
-    }
-}
-
 /// The island's body: `fill` in the floating outline over its soft shadow,
 /// with a `border` hairline all the way round, just inside the edge.
 ///

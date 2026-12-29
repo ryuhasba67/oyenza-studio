@@ -84,7 +84,7 @@ pub enum GlowStyle {
     Orbit,
     /// Colours drifting round the whole edge.
     Rainbow,
-    /// A flowing gradient with a soft halo inside the rim.
+    /// Moving lights behind the island.
     Aura,
 }
 

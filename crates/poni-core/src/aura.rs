@@ -1,20 +1,20 @@
-//! The same moving band of light for Direct2D and Core Graphics.
+//! Moving pools of light behind the island. Each ellipse fades into the desktop.
 use crate::geom::{Color, Point, Rect};
 use crate::settings::{AuraColor, GlowWidth, Settings, Theme};
 
 pub struct Aura {
-    pub start: Point,
-    pub end: Point,
-    pub stops: [(f32, Color); 13],
-    pub layers: [(f32, f32); 15],
+    pub lights: [(Rect, Color); 5],
 }
 
 impl Aura {
-    /// Maximum spread in DIPs, independent of the pointer hit area.
-    pub const REACH: f32 = 30.0;
+    pub const REACH: f32 = 56.0;
+    pub const RAMP: [(f32, f32); 10] = [
+        (0.0, 1.0), (0.07, 0.96), (0.15, 0.84), (0.24, 0.69), (0.36, 0.49),
+        (0.50, 0.29), (0.64, 0.14), (0.78, 0.05), (0.90, 0.01), (1.0, 0.0),
+    ];
 
     pub fn new(settings: &Settings, accent: Color, body: Rect, now: f64) -> Self {
-        let tones = |c| [c, Color::lerp(c, Color::white(1.0), 0.52), Color::lerp(c, Color::black(1.0), 0.43)];
+        let tones = |c| [Color::lerp(c, Color::black(1.0), 0.18), c, Color::lerp(c, Color::white(1.0), 0.20)];
         let colors = match settings.aura_color {
             AuraColor::Theme => match settings.theme {
                 Theme::Kuromi => [accent, Color::hex(0xFF91C4), Color::hex(0x8A4BFF)],
@@ -34,37 +34,29 @@ impl Aura {
         // Keep time in f64 until after wrapping, even after days of uptime.
         let t = (now * settings.glow_speed.factor() / 8.0).rem_euclid(1.0) as f32;
         let wave = |x: f32| (x * std::f32::consts::TAU).sin();
-        let stops = std::array::from_fn(|i| {
-            let x = i as f32 / 12.0;
-            let phase = (x - t + 0.055 * wave(x + t)).rem_euclid(1.0) * 3.0;
-            let j = phase.floor() as usize;
-            let u = phase.fract();
-            let shade = Color::lerp(colors[j % 3], colors[(j + 1) % 3], u * u * (3.0 - 2.0 * u));
-            // A pearl highlight moves against the colour bands.
-            let gleam = (0.5 + 0.5 * wave(2.0 * x + t)).powi(6);
-            (x, Color::lerp(shade, Color::white(1.0), 0.38 * gleam))
-        });
-        let tilt = body.h.min(body.w * 0.28) * (0.5 + 0.35 * wave(t));
-        let w = settings.glow_width.px();
         let reach = match settings.glow_width {
-            GlowWidth::Thin => 18.0,
-            GlowWidth::Normal => 24.0,
+            GlowWidth::Thin => 32.0,
+            GlowWidth::Normal => 44.0,
             GlowWidth::Bold => Self::REACH,
-        } * (0.94 + 0.06 * wave(2.0 * t));
-        // Sample most densely at the bright rim. The outermost stroke fades to 1/255.
-        let layers = std::array::from_fn(|i| {
-            if i == 14 {
-                return (1.5 * w, 0.98);
-            }
-            let x = (14 - i) as f32 / 14.0;
-            let distance = w + (reach - w) * x * (0.50 + 0.50 * x);
-            (2.0 * distance, 0.004 + 0.17 * (1.0 - x).powi(3))
-        });
+        };
+        // Move the sources, keeping the colours stable so the renderer can reuse its brushes.
+        let side = |x, phase, color: Color| {
+            let y = body.center().y + wave(t + phase) * body.h.min(reach) * 0.12;
+            let rx = reach * (0.86 + 0.12 * wave(t + phase));
+            let ry = body.h * 0.5 + reach * 0.72;
+            (Rect::from_center(Point::new(x, y), 2.0 * rx, 2.0 * ry), color.mul_alpha(0.76))
+        };
+        let pool = |i: usize| {
+            let phase = t - i as f32 / 3.0;
+            let lift = wave(phase * 2.0);
+            let u = (i as f32 + 0.5) / 3.0 + 0.095 * wave(phase);
+            let center = Point::new(body.x + body.w * u, body.bottom() - 3.0 + 2.0 * lift);
+            let rx = (body.w * 0.37 + reach * 0.42).min(body.w * u.min(1.0 - u) + reach);
+            let ry = reach * (0.89 + 0.11 * lift);
+            (Rect::from_center(center, 2.0 * rx, 2.0 * ry), colors[i].mul_alpha(0.91 + 0.08 * lift))
+        };
         Self {
-            start: Point::new(body.x, body.center().y - tilt),
-            end: Point::new(body.right(), body.center().y + tilt),
-            stops,
-            layers,
+            lights: [side(body.x + 3.0, 0.0, colors[0]), side(body.right() - 3.0, 0.5, colors[2]), pool(0), pool(2), pool(1)],
         }
     }
 }
@@ -76,18 +68,26 @@ mod tests {
     use crate::settings::{GlowSpeed, GlowStyle};
 
     #[test]
-    fn halo_fades_out_and_fits_the_visual_margin_at_every_width() {
+    fn backlight_fades_to_clear_and_stays_in_the_paint_margin() {
+        assert_eq!(Aura::RAMP.last(), Some(&(1.0, 0.0)));
+        assert!(Aura::RAMP.windows(2).all(|v| v[0].0 < v[1].0 && v[0].1 > v[1].1));
         let mut s = Settings::default();
-        let body = Rect::new(20.0, 0.0, 208.0, 32.0);
-        for step in 0..96 {
-            let mut previous = 0.0;
-            for width in [GlowWidth::Thin, GlowWidth::Normal, GlowWidth::Bold] {
-                s.glow_width = width;
-                let a = Aura::new(&s, KUROMI_ACCENT, body, step as f64 / 12.0);
-                let reach = a.layers[0].0 / 2.0;
-                assert!(reach > previous && reach <= Aura::REACH && reach > 15.0);
-                assert!(a.layers.windows(2).all(|v| v[0].0 > v[1].0 && v[0].1 < v[1].1));
-                previous = reach;
+        for (w, h) in [(68.0, 20.0), (208.0, 32.0), (620.0, 420.0)] {
+            let body = Rect::new(80.0, 8.0, w, h);
+            let room = body.inset(-Aura::REACH, -Aura::REACH);
+            for step in 0..96 {
+                let mut previous = 0.0;
+                for width in [GlowWidth::Thin, GlowWidth::Normal, GlowWidth::Bold] {
+                    s.glow_width = width;
+                    let a = Aura::new(&s, KUROMI_ACCENT, body, step as f64 / 12.0);
+                    for (r, color) in a.lights {
+                        assert!(r.x >= room.x - 0.001 && r.right() <= room.right() + 0.001 && r.bottom() <= room.bottom());
+                        assert!(body.contains(r.center()) && (0.0..=1.0).contains(&color.a));
+                    }
+                    let spill = a.lights[4].0.bottom() - body.bottom();
+                    assert!(spill > previous && spill > 18.0);
+                    previous = spill;
+                }
             }
         }
     }
@@ -98,7 +98,7 @@ mod tests {
         assert_eq!(s.glow, GlowStyle::Chase);
         assert_eq!(s.aura_color, AuraColor::Theme);
         let frame = |s: &Settings, accent, t| Aura::new(s, accent, Rect::new(10.0, 0.0, 208.0, 32.0), t);
-        let colors = |s: &Settings, accent| frame(s, accent, 0.0).stops;
+        let colors = |s: &Settings, accent| frame(s, accent, 0.0).lights;
         let purple = colors(&s, KUROMI_ACCENT);
         assert_ne!(purple, colors(&s, HONEY_ACCENT));
         s.glow = GlowStyle::Aura;
@@ -115,8 +115,8 @@ mod tests {
         }
         let normal = frame(&s, HONEY_ACCENT, 1.0);
         s.glow_speed = GlowSpeed::Slow;
-        assert_eq!(normal.stops, frame(&s, HONEY_ACCENT, 2.0).stops);
-        assert_eq!(normal.stops, frame(&s, HONEY_ACCENT, 86402.0).stops);
-        assert_ne!(normal.stops, frame(&s, HONEY_ACCENT, 0.0).stops);
+        assert_eq!(normal.lights, frame(&s, HONEY_ACCENT, 2.0).lights);
+        assert_eq!(normal.lights, frame(&s, HONEY_ACCENT, 86402.0).lights);
+        assert_ne!(normal.lights, frame(&s, HONEY_ACCENT, 0.0).lights);
     }
 }

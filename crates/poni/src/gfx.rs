@@ -1806,20 +1806,17 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Reuse one geometry and gradient brush for all halo widths.
-    pub fn aura(&mut self, segs: &[Seg], aura: &poni_core::aura::Aura) {
-        let Ok(geo) = self.g.path_geometry(segs, false) else { return };
-        let stops = aura.stops.map(|(position, c)| D2D1_GRADIENT_STOP { position, color: d2d_color(c) });
-        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: pt(aura.start.x, aura.start.y),
-            endPoint: pt(aura.end.x, aura.end.y),
-        };
-        unsafe {
-            let Ok(coll) = self.g.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
-            let Ok(brush) = self.g.rt.CreateLinearGradientBrush(&props, None, &coll) else { return };
-            for (width, opacity) in aura.layers {
-                brush.SetOpacity(self.alpha * opacity);
-                self.g.rt.DrawGeometry(&geo, &brush, width, &self.g.round_stroke);
+    /// The same cached radial brushes as the pill shadow, placed behind the island.
+    pub fn aura(&mut self, aura: &poni_core::aura::Aura) {
+        for (bounds, color) in aura.lights {
+            let Some((brush, _)) = self.g.shadow_brushes(&poni_core::aura::Aura::RAMP, color) else { continue };
+            let center = bounds.center();
+            unsafe {
+                brush.SetOpacity(self.alpha * color.a);
+                brush.SetCenter(pt(center.x, center.y));
+                brush.SetRadiusX(bounds.w * 0.5);
+                brush.SetRadiusY(bounds.h * 0.5);
+                self.g.rt.FillRectangle(&rectf(bounds), &brush);
             }
         }
     }

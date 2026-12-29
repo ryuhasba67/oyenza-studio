@@ -866,24 +866,21 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub fn aura(&mut self, segs: &[Seg], aura: &poni_core::aura::Aura) {
-        let path = cg_path(segs);
-        let colors = aura.stops.map(|(_, c)| self.components(c));
-        let positions = aura.stops.map(|(t, _)| t as CGFloat);
-        let Some(grad) = (unsafe {
-            CGGradient::with_color_components(Some(&self.g.srgb), colors.as_flattened().as_ptr(), positions.as_ptr(), positions.len())
-        }) else { return };
-        let point = |p: Point| CGPoint { x: p.x as CGFloat, y: p.y as CGFloat };
-        let extend = CGGradientDrawingOptions::DrawsBeforeStartLocation | CGGradientDrawingOptions::DrawsAfterEndLocation;
-        for (width, opacity) in aura.layers {
+    pub fn aura(&mut self, aura: &poni_core::aura::Aura) {
+        let ramp = poni_core::aura::Aura::RAMP;
+        let positions = ramp.map(|(t, _)| t as CGFloat);
+        let origin = CGPoint { x: 0.0, y: 0.0 };
+        for (bounds, color) in aura.lights {
+            let colors = ramp.map(|(_, a)| self.components(color.mul_alpha(a)));
+            let Some(grad) = (unsafe {
+                CGGradient::with_color_components(Some(&self.g.srgb), colors.as_flattened().as_ptr(), positions.as_ptr(), positions.len())
+            }) else { continue };
+            let center = bounds.center();
             CGContext::save_g_state(self.cg());
-            CGContext::begin_path(self.cg());
-            CGContext::add_path(self.cg(), Some(&path));
-            CGContext::set_line_width(self.cg(), width as CGFloat);
-            CGContext::replace_path_with_stroked_path(self.cg());
-            CGContext::clip(self.cg());
-            CGContext::set_alpha(self.cg(), opacity as CGFloat);
-            CGContext::draw_linear_gradient(self.cg(), Some(&grad), point(aura.start), point(aura.end), extend);
+            CGContext::clip_to_rect(self.cg(), cgrect(bounds));
+            CGContext::translate_ctm(self.cg(), center.x as CGFloat, center.y as CGFloat);
+            CGContext::scale_ctm(self.cg(), bounds.w as CGFloat * 0.5, bounds.h as CGFloat * 0.5);
+            CGContext::draw_radial_gradient(self.cg(), Some(&grad), origin, 0.0, origin, 1.0, CGGradientDrawingOptions::DrawsAfterEndLocation);
             CGContext::restore_g_state(self.cg());
         }
     }

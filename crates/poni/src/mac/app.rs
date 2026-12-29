@@ -3466,6 +3466,14 @@ impl App {
         let (repaint, anim, focus, live) = {
             let mut canvas = self.gfx.canvas(ctx);
             let body_started = started.map(|_| std::time::Instant::now());
+            let aura = !hidden && self.st.settings.glow == poni_core::settings::GlowStyle::Aura;
+            if aura {
+                let time = if self.st.power.saver { 0.0 } else { now };
+                let light = poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, time);
+                // The Mac glass is translucent and would let the lights show through the text.
+                let alpha = if look.material == Material::Glass { 0.35 } else { 1.0 };
+                canvas.with_alpha(alpha, |c| c.aura(&light));
+            }
             if look.material == Material::Glass {
                 glass::draw_body(&mut canvas, body, geom.r, shoulder, notch, hidden, false);
             } else {
@@ -3479,17 +3487,6 @@ impl App {
                 } else {
                     canvas.notch(body, geom.r, shoulder, palette::ISLAND, border);
                 }
-            }
-            let aura = !hidden && self.st.settings.glow == poni_core::settings::GlowStyle::Aura;
-            if aura {
-                let outline = if floating {
-                    notch::pill_outline(body, geom.r, shoulder, detach)
-                } else {
-                    crate::gfx::notch_segments(body, geom.r, shoulder)
-                };
-                let time = if self.st.power.saver { 0.0 } else { now };
-                let light = poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, time);
-                pill::shape::draw_aura(&mut canvas, outline, floating, &light);
             }
             let season = crate::seasonal::Season::of(self.st.settings.theme);
             let season_live = season != crate::seasonal::Season::None && !hidden && !self.away.0 && !self.away.1
