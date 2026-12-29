@@ -131,6 +131,17 @@ fn icon(id: usize, name: &str) -> Icon {
 }
 
 impl Commands {
+    #[cfg(test)]
+    pub(super) fn check_local_start(&self, label: &str) -> StartPin {
+        let entries: Vec<_> = self.entries.iter().filter(|e| start_label(&e.label)).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, label);
+        // Never invoke a native shell verb from a test.
+        assert!(matches!(entries[0].command, Some(Command::Run(START))));
+        let Selection::Start(pin) = self.invoke(START).unwrap() else { panic!("missing local Start action") };
+        pin
+    }
+
     fn current(&self) -> HMENU {
         self.stack.last().copied().unwrap_or(self.root.0)
     }

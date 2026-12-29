@@ -32,6 +32,12 @@ pub(super) struct Tile {
     pub children: Vec<Tile>,
 }
 impl Tile {
+    pub(super) fn same_pins(a: &[Tile], b: &[Tile]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+            a.path == b.path && a.label == b.label && Self::same_pins(&a.children, &b.children)
+        })
+    }
+
     fn find<'a>(tiles: &'a [Tile], path: &str, id: &str) -> Option<&'a str> {
         tiles.iter().find_map(|t| {
             if !t.children.is_empty() {
@@ -301,13 +307,18 @@ impl Layout {
     }
 }
 
-pub(super) fn load(removed: &[String], added: &[String]) -> Layout {
-    let pinned = export().map(|v| pinned_list(&v["pinnedList"])).unwrap_or_default();
-    let pinned = if pinned.is_empty() {
-        pinned
-    } else {
-        group(pinned, grid().unwrap_or_default())
+pub(super) fn windows_pins(data: Option<&serde_json::Value>) -> Vec<Tile> {
+    let Some(list) = data.and_then(|v| v.get("pinnedList")).filter(|v| v.is_array()) else {
+        // A transient shell failure is different from a successful export of zero pins.
+        return snapshot().map(|l| l.pinned.clone()).unwrap_or_default();
     };
+    let pinned = pinned_list(list);
+    if pinned.is_empty() { return pinned; }
+    group(pinned, grid().unwrap_or_default())
+}
+
+pub(super) fn load(removed: &[String], added: &[String]) -> Layout {
+    let pinned = windows_pins(export().as_ref());
     let mut links: Vec<_> = crate::services::search::shortcuts()
         .into_iter()
         .filter_map(|e| {

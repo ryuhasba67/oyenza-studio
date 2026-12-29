@@ -1,5 +1,6 @@
 use super::super::dock_start::{Layout, Tile};
 use super::*;
+use poni_core::geom::Point;
 use std::sync::Arc;
 pub(super) const FOOTER: f32 = 72.0;
 const POWER: [(&str, Icon, &str); 5] = [
@@ -12,6 +13,7 @@ const POWER: [(&str, Icon, &str); 5] = [
 
 pub(super) struct Start {
     layout: Option<Arc<Layout>>,
+    refresh_pending: bool,
     all: bool,
     query: String,
     // Keep the outgoing page only until the horizontal transition lands.
@@ -26,12 +28,29 @@ pub(super) struct Start {
 
 struct Folder {
     name: String,
+    anchor: Point,
+    progress: f32,
+    closing: bool,
     behind: Vec<Row>,
     origin: usize,
     bounds: Rect,
     view: Rect,
     offset: f32,
     limit: f32,
+}
+
+impl Folder {
+    fn visibility(&self) -> f32 {
+        self.progress * self.progress * (3.0 - 2.0 * self.progress)
+    }
+    fn scale(&self) -> f32 {
+        0.84 + 0.16 * self.visibility()
+    }
+    // Invert the same transform used to paint the card, even mid-transition.
+    fn local(&self, p: Point) -> Point {
+        let a = self.anchor;
+        Point::new(a.x + (p.x - a.x) / self.scale(), a.y + (p.y - a.y) / self.scale())
+    }
 }
 
 impl Menu {
@@ -61,8 +80,13 @@ impl Menu {
                 false,
             ));
         }
+        let mut anchor = self.rows[i].rect.center();
+        anchor.y -= self.scroll;
         self.start.as_mut().unwrap().folder = Some(Folder {
             name: tile.label,
+            anchor,
+            progress: 0.0,
+            closing: false,
             behind: std::mem::replace(&mut self.rows, rows),
             origin: i,
             bounds: card,
@@ -70,23 +94,45 @@ impl Menu {
             offset: 0.0,
             limit: (height - view.h).max(0.0),
         });
+        self.from = None;
         self.selected = None;
         self.heat = 1.0;
         let _ = self.paint();
     }
     pub fn dismiss_folder(&mut self) -> bool {
-        let Some(folder) = self.start.as_mut().and_then(|s| s.folder.take()) else {
+        let Some(folder) = self.start.as_mut().and_then(|s| s.folder.as_mut()) else {
             return false;
         };
+        folder.closing = true;
         self.scroll_to = None;
-        self.rows = folder.behind;
-        self.selected = Some(folder.origin);
-        self.heat = 1.0;
-        let _ = self.paint();
         true
+    }
+    pub(crate) fn folder_closing(&self) -> bool {
+        self.start.as_ref().and_then(|s| s.folder.as_ref()).is_some_and(|f| f.closing)
+    }
+    pub(super) fn advance_start(&mut self, dt: f32) {
+        let Some(s) = self.start.as_mut() else { return };
+        s.progress = (s.progress + dt / 0.235).min(1.0);
+        if s.progress >= 1.0 { s.outgoing = None; }
+        let Some(f) = &mut s.folder else { return };
+        if !f.closing {
+            f.progress = (f.progress + dt / 0.19).min(1.0);
+        } else {
+            f.progress -= dt / 0.145;
+            if f.progress <= 0.0 {
+                let folder = s.folder.take().unwrap();
+                self.rows = folder.behind;
+                self.selected = Some(folder.origin);
+                self.from = None;
+                self.heat = 1.0;
+                self.resume_start_refresh();
+            }
+        }
     }
     pub(super) fn folder_hit(&self, p: poni_core::geom::Point) -> Option<usize> {
         let folder = self.start.as_ref()?.folder.as_ref()?;
+        if folder.closing || folder.progress == 0.0 { return None; }
+        let p = folder.local(p);
         self.rows
             .iter()
             .position(|row| (matches!(row.choice, Choice::Back) || folder.view.contains(p)) && row.rect.contains(p))
@@ -106,6 +152,7 @@ impl Menu {
     pub(in crate::dock_host) fn start(d: &DockWindow, index: usize) -> Result<Self> {
         let start = Start {
             layout: dock_start::snapshot(),
+            refresh_pending: false,
             all: false,
             query: String::new(),
             outgoing: None,
@@ -125,12 +172,28 @@ impl Menu {
         self.start.as_ref()?.layout.clone()
     }
     pub fn loaded(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LBUTTON, VK_RBUTTON};
+        if !self.is_start() { return; }
+        let pressed = [VK_LBUTTON, VK_RBUTTON].iter().any(|key| unsafe { GetKeyState(key.0 as i32) } < 0);
+        self.refresh_start(pressed);
+    }
+    pub(crate) fn resume_start_refresh(&mut self) {
+        if self.start.as_ref().is_some_and(|s| s.refresh_pending) { self.loaded(); }
+    }
+    pub(in crate::dock_host) fn refresh_start(&mut self, pressed: bool) {
         let Some(s) = &mut self.start else { return };
-        if s.folder.is_some() || self.popup.is_some() || self.closing {
+        s.refresh_pending = pressed || s.folder.is_some() || self.popup.is_some() || self.child.is_some();
+        if s.refresh_pending || self.closing {
             return;
         }
-        if s.layout.is_some() { return; } // Use refreshed pins on the next open, never move a tile under a click.
-        s.layout = dock_start::snapshot();
+        let Some(latest) = dock_start::snapshot() else { return };
+        if s.layout.as_ref().is_some_and(|old| Arc::ptr_eq(old, &latest) || Tile::same_pins(&old.pinned, &latest.pinned)) {
+            return;
+        }
+        // The cache may predate an Explorer pin. Update this open menu as soon
+        // as the shell replies, without disturbing a search or an active press.
+        s.layout = Some(latest);
+        if s.all { return; }
         self.rebuild();
         let _ = self.fit().and_then(|_| self.paint());
     }
@@ -346,7 +409,7 @@ impl Menu {
             .start
             .as_ref()
             .and_then(|s| s.folder.as_ref())
-            .is_some_and(|f| !f.bounds.contains(p))
+            .is_some_and(|f| !f.bounds.contains(f.local(p)))
         {
             return self.dismiss_folder();
         }
@@ -542,11 +605,8 @@ impl Row {
 }
 
 impl Start {
-    pub(super) fn sliding(&self) -> bool { self.outgoing.is_some() }
-
-    pub(super) fn advance(&mut self, dt: f32) {
-        self.progress = (self.progress + dt / 0.235).min(1.0);
-        if self.progress >= 1.0 { self.outgoing = None; }
+    pub(super) fn sliding(&self) -> bool {
+        self.outgoing.is_some() || self.folder.as_ref().is_some_and(|f| f.closing || f.progress < 1.0)
     }
 
     pub(super) fn has_folder(&self) -> bool {
@@ -585,7 +645,18 @@ impl Start {
             self.all, dir * (1.0 - t) * b.w, true, if self.folder.is_none() { from } else { None },
         );
         let Some(f) = &self.folder else { return };
-        c.fill_rrect(b, 15.0, Color::hex(0x06050B).with_alpha(if c.look().light { 0.31 } else { 0.58 }));
+        let alpha = f.visibility();
+        if alpha == 0.0 { return; }
+        let dim = if c.look().light { 0.31 } else { 0.58 };
+        c.fill_rrect(b, 15.0, Color::hex(0x06050B).with_alpha(dim * alpha));
+        let draw = |c: &mut crate::gfx::Canvas<'_>| Self::paint_folder(c, f, rows, selected, accent, lift);
+        if alpha < 1.0 {
+            c.layered(f.bounds, alpha, crate::gfx::scale_about(f.anchor, f.scale()), draw);
+        } else {
+            draw(c);
+        }
+    }
+    fn paint_folder(c: &mut crate::gfx::Canvas, f: &Folder, rows: &[Row], selected: Option<usize>, accent: Color, lift: f32) {
         let card = f.bounds;
         c.fill_rrect(card, 21.0, Color::lerp(c.look().ground, accent, 0.075).with_alpha(0.96));
         c.stroke_rrect(card.inset(0.5, 0.5), 20.5, accent.with_alpha(0.35), 1.0);

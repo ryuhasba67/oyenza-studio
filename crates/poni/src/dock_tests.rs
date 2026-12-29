@@ -199,12 +199,28 @@ fn start_and_win_x_anchors() {
             d.choose_menu();
             let mut menu = d.menu.take().unwrap();
             assert!(menu.in_folder());
+            assert!(menu.advance(true, 2.0, dt));
+            for n in 1..5 { assert!(menu.advance(true, 2.0 + n as f64 * dt, dt)); }
+            menu.capture("folder-opening.png");
             menu.scroll(-120);
             assert!(menu.advance(true, 2.2, dt));
             menu.advance(false, 2.3, dt);
             menu.capture("folder-scroll.png");
             assert!(menu.dismiss_folder());
-            assert!(!menu.advance(true, 2.4, dt));
+            assert!(menu.advance(true, 2.4, dt));
+            assert!(menu.folder_closing());
+            menu.capture("folder-closing.png");
+            for frame in 1..15 { menu.advance(true, 2.4 + frame as f64 * dt, dt); }
+            assert!(!menu.in_folder());
+            assert!(!menu.advance(true, 2.7, dt));
+            // Close before the opening animation has finished, without a jump.
+            d.menu = Some(menu);
+            d.choose_menu();
+            let mut menu = d.menu.take().unwrap();
+            assert!(menu.advance(true, 2.8, dt));
+            assert!(menu.dismiss_folder());
+            assert!(!menu.advance(true, 2.8 + dt, dt));
+            assert!(!menu.in_folder());
             *dock_start::CACHE.lock().unwrap() = (None, false);
         }
         for edge in [DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right] {
@@ -233,6 +249,69 @@ fn start_and_win_x_anchors() {
             menu.check_power_placement(&d);
         }
     }
+}
+
+#[test]
+#[ignore = "requires a hidden Windows menu, uses a simulated Explorer export"]
+fn explorer_pins_refresh_on_first_open() {
+    use dock_start::{windows_pins, Layout};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+    register(proc).unwrap();
+    let monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    let options = DockOptions {
+        start: true, reserve_space: false, glass_blur: false, pins: Some(vec![]),
+        added_start_pins: vec![r"C:\Windows\System32\notepad.exe".into()],
+        ..Default::default()
+    };
+    let mut d = DockWindow::new(monitor, false, &options).unwrap();
+    let publish = |pins| {
+        let layout = Layout { pinned: pins, ..Default::default() };
+        *dock_start::CACHE.lock().unwrap() = (Some(std::sync::Arc::new(layout)), false);
+    };
+    publish(vec![]);
+    let mut menu = dock_menu::Menu::start(&d, d.start_index().unwrap()).unwrap();
+    menu.advance(false, 0.0, 0.016);
+    menu.check_start_pins(1, false);
+    let export = serde_json::json!({"pinnedList": [
+        {"desktopAppLink": r"%ProgramData%\Microsoft\Windows\Start Menu\Programs\Explorer Test.lnk"},
+        {"desktopAppId": "Microsoft.Windows.Explorer"}
+    ]});
+    let pins = windows_pins(Some(&export));
+    assert_eq!(pins.len(), 2);
+    publish(pins);
+    menu.refresh_start(true);
+    menu.check_start_pins(1, false);
+    menu.resume_start_refresh();
+    menu.check_start_pins(3, false);
+    menu.capture("explorer-first-open.png");
+    publish(windows_pins(None));
+    menu.refresh_start(false);
+    menu.check_start_pins(3, false);
+    publish(windows_pins(Some(&serde_json::json!({"pinnedList": []}))));
+    menu.refresh_start(false);
+    menu.check_start_pins(1, false);
+    // A missing shortcut has no shell verbs, so the command must be local.
+    let path = std::env::temp_dir().join("Oyenza-absent-test-shortcut.lnk");
+    assert!(!path.exists());
+    d.menu = Some(menu);
+    for (label, count) in [("Pin to Start", 2), ("Unpin from Start", 1)] {
+        let owner = d.menu.as_ref().unwrap().hwnd;
+        let req = dock_context::Request::new(&d, owner, path.to_str().unwrap(), false, POINT::default());
+        let commands = req.commands().unwrap();
+        let mut updated = d.options.clone();
+        commands.check_local_start(label).toggle(&mut updated);
+        d.sync_start_pins(&updated);
+        d.menu.as_mut().unwrap().check_start_pins(count, false);
+        d.menu = Some(dock_menu::Menu::start(&d, d.start_index().unwrap()).unwrap());
+        d.menu.as_mut().unwrap().check_start_pins(count, false);
+    }
+    assert_eq!(d.options.added_start_pins, options.added_start_pins);
+    assert_eq!(d.options.pins, options.pins);
+    dock_start::invalidate();
 }
 
 #[test]
@@ -668,6 +747,7 @@ fn dock_interaction_and_rendering() {
         d.menu = Some(start_menu);
         d.choose_menu();
         start_menu = d.menu.take().unwrap();
+        start_menu.advance(false, time, dt);
         start_menu.capture("folder.png");
         start_menu.step(true);
         start_menu.step(true);
@@ -698,6 +778,8 @@ fn dock_interaction_and_rendering() {
         assert!(start_menu.in_folder());
         start_menu.point(14, 14);
         assert!(start_menu.click_outside_popup(14, 14));
+        assert!(start_menu.advance(true, time, dt));
+        start_menu.advance(false, time + dt, dt);
         assert!(!start_menu.in_folder());
         start_menu.capture("folder-dismissed.png");
         // Simulate Windows refusing the unpin without changing any real pins.

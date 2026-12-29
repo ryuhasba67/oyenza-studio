@@ -766,7 +766,7 @@ impl Menu {
             (self.opening + dt / 0.19).min(1.0)
         };
         if (sliding || scrolling) && !self.closing {
-            if sliding { self.start.as_mut().unwrap().advance(dt); }
+            if sliding { self.advance_start(dt); }
             if scrolling { self.advance_scroll(dt); }
             self.heat = (self.heat + dt / 0.115).min(1.0);
             let _ = self.paint();

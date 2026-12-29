@@ -1865,6 +1865,9 @@ impl App {
             let menu = if hwnd != root.hwnd || (root.child.is_some() && matches!(msg, WM_KEYDOWN | WM_MOUSEWHEEL)) {
                 root.child.as_mut().unwrap().as_mut()
             } else { root };
+            if menu.folder_closing() && matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_KEYDOWN) {
+                return Some(LRESULT(0));
+            }
             if menu.closing() {
                 return match msg {
                     WM_CLOSE | WM_CANCELMODE | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN | WM_MOUSEMOVE => Some(LRESULT(0)),
@@ -1923,7 +1926,11 @@ impl App {
                 WM_LBUTTONUP => {
                     let (x,y) = xy(lp);
                     menu.point(x,y);
-                    if menu.click_outside_popup(x,y) { return Some(LRESULT(0)); }
+                    if menu.click_outside_popup(x,y) {
+                        menu.resume_start_refresh();
+                        self.request_dock_frame();
+                        return Some(LRESULT(0));
+                    }
                 }
                 WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize && menu.is_start() => {
                     if !menu.dismiss_popup() && !menu.dismiss_folder() && !menu.back_from_apps() { menu.toggle(); }
@@ -1940,6 +1947,9 @@ impl App {
                 _ => return None,
             }
             let result = d.choose_menu();
+            if let Some(menu) = d.menu.as_mut() {
+                menu.resume_start_refresh();
+            }
             if d.menu.is_none() {
                 self.dock_policy_dirty = true;
                 unsafe { SetTimer(d.hwnd, 3, 250, None); }
