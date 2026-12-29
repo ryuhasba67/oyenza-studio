@@ -1,0 +1,2 @@
+4189f4e1253a631bca2713c7fafb06c87f716cda3334945d8a83eec42054ce78  Oyenza-Studio-R29-Setup.exe
+1b957142793db76a26b705b33907c00e29c37c0f13936a13e7dbdd18c5b14071  Oyenza-Studio-R29-Portable.zip

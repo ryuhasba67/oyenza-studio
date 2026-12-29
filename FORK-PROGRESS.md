@@ -1,5 +1,12 @@
 # Tiến độ fork Oyenza Studio
 
+## Round 29 · 29/12/2026 · Start, Search, chủ đề và Aura
+
+- Start cập nhật ghim từ Explorer khi mở. Recommended nhận shortcut mới tạo qua Arke. Search tìm được ứng dụng portable theo tên tệp, kể cả khi tên chứa chữ uninstall. Kéo thả để sắp xếp ứng dụng, tạo thư mục, thêm hoặc lấy ứng dụng ra khỏi thư mục. Thư mục có hoạt ảnh khi mở và đóng.
+- Thêm Kuromi, Honey và bảy phông chữ viết tay hỗ trợ tiếng Việt. Aura có màu theo chủ đề, bảng màu và RGB tùy chỉnh. Độ rộng Soft, Wide và Extra wide lần lượt là 20, 32 và 44 DIP. Giảm biên độ trôi ngang của Soft để ánh sáng liền mạch.
+- 23 bài kiểm tra liên quan đến Aura, hiệu ứng và cài đặt đều đạt. Trong lượt kiểm tra Start và Search trước đó, ba bài HTTP và DPAPI vẫn lỗi như các vòng trước. Xem target/qa-start-arke/ và target/qa-aura-spread/.
+- Bản Windows x64 0.2.33.29 tại builds/R29/ có SHA256SUMS.txt. Setup 4.661.866 byte, Portable 4.392.713 byte, kèm giấy phép phông chữ. Đã kiểm tra phiên bản, chữ ký MSIX tự ký và cùng SHA-256 của poni.exe trong hai gói. Honey từ MSIX dùng bộ dựng hình phần mềm và Kuromi từ Portable dùng GPU đều đạt 73/73 cảnh. Chưa cài đè hay đo RAM nghỉ.
+
 ## Round 28 · 27/12/2026 · Phản hồi của Hidden items
 
 - Mũi tên đổi hướng theo lần nhả chuột hợp lệ cuối cùng, kể cả khi khay còn đang thu lại. Hướng mũi tên theo cạnh đặt taskbar. Các lần bấm giữa hai khung hình chỉ tạo một đích đến. Hoạt ảnh đổi chiều từ độ hiển thị hiện tại và mất tối đa 110 ms ở tốc độ Normal theo đồng hồ hoạt ảnh.
