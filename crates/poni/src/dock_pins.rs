@@ -102,6 +102,30 @@ pub fn display_name(entry: &str) -> Option<String> {
     }
 }
 
+// Portable applications can have an absolute path as their desktop AppID.
+// Keep these as file targets, never pass them as AppsFolder command arguments.
+pub(crate) fn desktop_target(id: &str) -> Option<String> {
+    let path = std::path::Path::new(id);
+    if path.is_absolute() && matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+        && !id[2..].contains([':', '"']) && !id.chars().any(char::is_control)
+        && !path.components().any(|c| c == std::path::Component::ParentDir)
+        && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("lnk"))
+    {
+        return Some(id.to_owned());
+    }
+    crate::shell::app_id_ok(id).then(|| format!("{APPS_FOLDER}{id}"))
+}
+
+#[test]
+fn portable_ids_remain_paths_and_packaged_ids_stay_in_apps_folder() {
+    let exe = r"D:\Apps\Portable Tools\AVLUninstallerMaster.exe";
+    assert_eq!(desktop_target(exe).as_deref(), Some(exe));
+    assert_eq!(desktop_target("Tools!App").as_deref(), Some(r"shell:AppsFolder\Tools!App"));
+    for bad in [r"D:\folder\..\other.exe", r"D:\foo.exe:ads.exe", r"\\server\share\a.exe", r"D:\setup.cmd", "https://example.org/a.exe"] {
+        assert!(desktop_target(bad).is_none(), "{bad}");
+    }
+}
+
 pub(crate) fn installed_apps() -> Vec<crate::services::search::Entry> {
     use crate::services::search::{Entry, Kind};
     use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems};
@@ -117,8 +141,8 @@ pub(crate) fn installed_apps() -> Vec<crate::services::search::Entry> {
             let Some(name) = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(take_string) else { continue };
             let Some(path) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok().and_then(take_string) else { continue };
             let id = path.strip_prefix(APPS_PARSING).unwrap_or(&path);
-            if crate::shell::app_id_ok(id) {
-                out.push(Entry { name, target: format!("{APPS_FOLDER}{id}"), kind: Kind::App });
+            if let Some(target) = desktop_target(id) {
+                out.push(Entry { name, target, kind: Kind::App });
             }
         }
     }

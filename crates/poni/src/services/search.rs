@@ -85,23 +85,37 @@ const SETTINGS: &[(&str, &str)] = &[
     ("Keyboard", "ms-settings:easeofaccess-keyboard"),
 ];
 
-/// Read the Start menu once, off the UI thread.
+/// Enumerate shell apps once. Re-read shortcut changes on opening Search,
+/// even when Start hasn't been opened since an app was added.
 pub fn start(sink: EventSink) {
-    if SINK.set(sink).is_err() { return; }
-    let _ = std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let _ = SINK.set(sink);
+    if BUSY.swap(true, Ordering::AcqRel) { return; }
+    if std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
         let _com = crate::services::http::MtaGuard::new();
-        let mut found = shortcuts();
-        found.extend(crate::dock_pins::installed_apps());
-        found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        found.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
-        for &(name, target) in SETTINGS {
-            found.push(Entry { name: name.to_owned(), kind: Kind::Setting, target: target.to_owned() });
-        }
-        if let Ok(mut index) = INDEX.write() {
-            *index = found;
-        }
-        if let Some(sink) = SINK.get() { sink.send(AppEvent::AppsReady); }
-    });
+        INSTALLED.get_or_init(crate::dock_pins::installed_apps);
+        refresh_shortcuts(&shortcuts());
+        BUSY.store(false, Ordering::Release);
+    }).is_err() { BUSY.store(false, Ordering::Release); }
+}
+
+static INSTALLED: OnceLock<Vec<Entry>> = OnceLock::new();
+
+pub(crate) fn refresh_shortcuts(links: &[Entry]) {
+    let Some(installed) = INSTALLED.get() else { return };
+    let mut found = links.to_vec();
+    found.extend_from_slice(installed);
+    found.sort_by_cached_key(|e| e.name.to_lowercase());
+    found.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
+    for &(name, target) in SETTINGS {
+        found.push(Entry { name: name.to_owned(), kind: Kind::Setting, target: target.to_owned() });
+    }
+    if let Ok(mut index) = INDEX.write() {
+        if index.iter().map(|e| (&e.name, &e.target)).eq(found.iter().map(|e| (&e.name, &e.target))) { return; }
+        *index = found;
+    }
+    if let Some(sink) = SINK.get() { sink.send(AppEvent::AppsReady); }
 }
 
 pub(crate) fn shortcuts() -> Vec<Entry> {
@@ -114,6 +128,21 @@ pub(crate) fn shortcuts() -> Vec<Entry> {
     found
 }
 
+fn auxiliary_shortcut(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "uninstall" | "readme" | "license" | "help"))
+}
+
+#[test]
+fn app_names_can_contain_uninstall_and_help() {
+    for app in ["AVLUninstallerMaster", "Revo Uninstaller", "HelpDesk"] {
+        assert!(!auxiliary_shortcut(app));
+    }
+    for action in ["Uninstall App", "App - Uninstall", "Readme", "App_Help", "LICENSE.txt"] {
+        assert!(auxiliary_shortcut(action));
+    }
+}
+
 fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
     let Ok(read) = std::fs::read_dir(dir) else { return };
     for item in read.flatten() {
@@ -124,8 +153,7 @@ fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
             }
         } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
             let Some(name) = path.file_stem().and_then(|n| n.to_str()) else { continue };
-            let lower = name.to_lowercase();
-            if lower.contains("uninstall") || lower.contains("readme") || lower.contains("license") || lower.contains("help") {
+            if auxiliary_shortcut(name) {
                 continue;
             }
             out.push(Entry { name: name.to_owned(), kind: Kind::App, target: path.to_string_lossy().into_owned() });
@@ -152,35 +180,56 @@ pub(crate) fn seed_test_apps() {
     assert_eq!(query("C", 10).len(), 5);
 }
 
+fn app_term(q: &str) -> &str {
+    q.strip_suffix(".exe").or_else(|| q.strip_suffix(".lnk")).filter(|s| !s.is_empty()).unwrap_or(q)
+}
+
+#[cfg(test)]
+pub(crate) fn index_for_test() {
+    INSTALLED.get_or_init(crate::dock_pins::installed_apps);
+    refresh_shortcuts(&shortcuts());
+}
+
 pub fn apps(text: &str) -> Vec<Entry> {
-    let q = text.trim().to_lowercase();
+    let raw = text.trim().trim_matches('"');
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        if crate::dock_pins::desktop_target(raw).is_none() || !path.is_file() { return Vec::new(); }
+        return vec![Entry { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            kind: Kind::App, target: raw.to_owned() }];
+    }
+    let q = raw.to_lowercase();
     INDEX.read().map(|items| items.iter()
-        .filter(|e| e.kind == Kind::App && e.name.to_lowercase().contains(&q))
+        .filter(|e| e.kind == Kind::App && e.name.to_lowercase().contains(app_term(&q)))
         .cloned().collect()).unwrap_or_default()
 }
 
 /// The best matches, names that begin with the text first.
 pub fn query(text: &str, limit: usize) -> Vec<Entry> {
     if limit == 0 { return Vec::new(); }
-    let q = text.trim().to_lowercase();
+    let raw = text.trim().trim_matches('"');
+    let q = raw.to_lowercase();
     if q.is_empty() {
         return HISTORY.lock().map(|items| items.iter().take(limit).cloned().collect()).unwrap_or_default();
     }
-    let raw = text.trim().trim_matches('"');
     if Path::new(raw).is_absolute() {
-        return vec![Entry { name: raw.to_owned(), kind: Kind::File, target: raw.to_owned() }];
+        let name = Path::new(raw).file_name().and_then(|n| n.to_str()).unwrap_or(raw);
+        return vec![Entry { name: name.to_owned(), kind: Kind::File, target: raw.to_owned() }];
     }
     let Ok(index) = INDEX.read() else { return Vec::new() };
     let mut hits: Vec<(u8, usize, &Entry)> = index
         .iter()
         .filter_map(|e| {
             let n = e.name.to_lowercase();
-            let rank = if n.starts_with(&q) {
+            let term = if e.kind == Kind::App { app_term(&q) } else { &q };
+            let rank = if n == term {
                 0
-            } else if n.split_whitespace().any(|w| w.starts_with(&q)) {
+            } else if n.starts_with(term) {
                 1
-            } else if n.contains(&q) {
+            } else if n.split_whitespace().any(|w| w.starts_with(term)) {
                 2
+            } else if n.contains(term) {
+                3
             } else {
                 return None;
             };
@@ -208,7 +257,7 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
 /// query worker exists; while it runs, later keystrokes replace its pending
 /// query. No recursive file scan or polling while the page is closed.
 pub fn files(text: &str) {
-    let text = text.trim().to_lowercase();
+    let text = text.trim().trim_matches('"').to_lowercase();
     if text.len() < 2 || Path::new(&text).is_absolute() { return; }
     let Ok(mut state) = FILES.lock() else { return };
     if state.requested == text { return; }

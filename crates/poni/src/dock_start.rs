@@ -1,5 +1,6 @@
 //! Read the same shell export as Export-StartLayout. Never alter Windows pins.
 use super::*;
+use poni_core::settings::StartSlot;
 use std::sync::{Arc, Mutex};
 use windows::core::{IUnknown_Vtbl, GUID, HRESULT};
 use windows::Win32::System::Com::{CoCreateGuid, CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -192,8 +193,10 @@ fn pinned_list(value: &serde_json::Value) -> Vec<Tile> {
             }
             let path = if let Some(s) = v["desktopAppLink"].as_str() {
                 shortcut_path(s)?
+            } else if let Some(id) = v["desktopAppId"].as_str() {
+                crate::dock_pins::desktop_target(id)?
             } else {
-                let id = v["packagedAppId"].as_str().or_else(|| v["desktopAppId"].as_str())?;
+                let id = v["packagedAppId"].as_str()?;
                 if !crate::shell::app_id_ok(id) {
                     return None;
                 }
@@ -270,6 +273,13 @@ pub(crate) struct StartPin {
 }
 
 impl StartPin {
+    pub(crate) fn add(options: &mut DockOptions, path: &str) {
+        if !pinnable(path) { return; }
+        let layout = snapshot();
+        let pin = Self::new(layout.as_deref(), options, path, &shortcut_app_id(path));
+        if !pin.pinned { pin.toggle(options); }
+    }
+
     pub(super) fn new(layout: Option<&Layout>, options: &DockOptions, path: &str, id: &str) -> Self {
         let native = layout.and_then(|l| Tile::find(&l.pinned, path, id));
         let path = native.unwrap_or(path);
@@ -298,6 +308,40 @@ pub(super) fn pinnable(path: &str) -> bool {
 }
 
 impl Layout {
+    // Only arrange targets still supplied by Windows or the user's local pins.
+    // New pins retain their original grouping and appear after the saved slots.
+    pub(super) fn arranged(&self, added: &[String], hidden: &[String], slots: &[StartSlot]) -> Vec<Tile> {
+        let mut tiles: Vec<_> = self.pinned.iter().cloned().chain(self.added(added)).collect();
+        if !hidden.is_empty() { tiles.retain_mut(|t| t.visible(hidden)); }
+        if slots.is_empty() { return tiles; }
+        let mut available = std::collections::HashMap::new();
+        for t in &tiles {
+            let items = if t.children.is_empty() { std::slice::from_ref(t) } else { &t.children };
+            for item in items { available.insert(item.path.to_ascii_lowercase(), item); }
+        }
+        let mut arranged = Vec::new();
+        for slot in slots {
+            let mut children: Vec<Tile> = slot.paths.iter()
+                .filter_map(|p| available.remove(&p.to_ascii_lowercase()).cloned()).collect();
+            if children.is_empty() { continue; }
+            if let Some(label) = &slot.folder {
+                arranged.push(Tile { label: label.clone(), path: String::new(), icon: None, children });
+            } else {
+                arranged.append(&mut children);
+            }
+        }
+        for tile in &tiles {
+            if tile.children.is_empty() {
+                if available.contains_key(&tile.path.to_ascii_lowercase()) { arranged.push(tile.clone()); }
+            } else {
+                let mut folder = tile.clone();
+                folder.children.retain(|c| available.contains_key(&c.path.to_ascii_lowercase()));
+                if !folder.children.is_empty() { arranged.push(folder); }
+            }
+        }
+        arranged
+    }
+
     pub(super) fn added<'a>(&'a self, paths: &'a [String]) -> impl Iterator<Item = Tile> + 'a {
         paths.iter()
             .filter(move |p| pinnable(p) && Tile::find(&self.pinned, p, "").is_none())
@@ -319,7 +363,9 @@ pub(super) fn windows_pins(data: Option<&serde_json::Value>) -> Vec<Tile> {
 
 pub(super) fn load(removed: &[String], added: &[String]) -> Layout {
     let pinned = windows_pins(export().as_ref());
-    let mut links: Vec<_> = crate::services::search::shortcuts()
+    let shortcuts = crate::services::search::shortcuts();
+    crate::services::search::refresh_shortcuts(&shortcuts);
+    let mut links: Vec<_> = shortcuts
         .into_iter()
         .filter_map(|e| {
             let meta = std::fs::metadata(&e.target).ok()?;
@@ -384,6 +430,28 @@ pub(crate) fn refresh(sink: crate::events::EventSink, options: &DockOptions) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_folders_only_reorder_live_pins_and_keep_new_apps() {
+        let tile = |name: &str| Tile { label: name.into(), path: name.into(), icon: None, children: vec![] };
+        let layout = Layout {
+            pinned: group(vec![tile("a"), tile("b"), tile("c"), tile("new")],
+                vec![("Tools".into(), 2), ("C".into(), 0), ("New".into(), 0)]),
+            ..Default::default()
+        };
+        let saved = [
+            StartSlot { folder: Some("Custom".into()), paths: vec!["C".into(), "a".into(), "removed".into()] },
+            StartSlot { folder: None, paths: vec!["c".into()] },
+        ];
+        let view = layout.arranged(&[], &[], &saved);
+        assert_eq!(view.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Custom", "Tools", "New"]);
+        assert_eq!(view[0].children.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        assert_eq!(view[1].children[0].path, "b");
+        let hidden = layout.arranged(&[], &["c".into(), "a".into()], &saved);
+        assert_eq!(hidden.len(), 2);
+        assert_eq!(hidden[0].label, "Tools");
+        assert_eq!(layout.pinned[0].children.len(), 2);
+    }
+
     #[test]
     fn local_start_pins_toggle_and_restore_folder_items_without_duplicates() {
         let tile = |path: &str| Tile { label: "App".into(), path: path.into(), icon: None, children: vec![] };

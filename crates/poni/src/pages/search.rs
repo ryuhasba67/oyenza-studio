@@ -68,7 +68,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         }
     }
     let r = Rect::new(area.x, area.y, area.w, INPUT_H);
-    let resp = ui.text_input_row(input, r, &mut st.ui.search_input, "Search apps, settings and files", 60, accent, Some(Icon::Search));
+    let resp = ui.text_input_row(input, r, &mut st.ui.search_input, "Search apps, settings and files", 1024, accent, Some(Icon::Search));
     if resp.changed || resp.cancelled || moves != 0 {
         st.ui.search_arm = None;
     }
@@ -152,6 +152,54 @@ fn arrows_follow_the_selected_app_and_never_submit_a_replacement() {
     assert_eq!(selection(&hits, &mut selected, 0), Some(0));
     assert_eq!(selection(&hits[1..], &mut selected, 0), None);
     assert_eq!(selection(&[], &mut selected, 1), None);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires PONI_TEST_ICON_EXE pointing to a real application with a matching Start shortcut"]
+fn search_recent_portable_application() {
+    use windows::Win32::Foundation::{HWND, RECT};
+    let _com = crate::services::http::MtaGuard::new();
+    let target = std::env::var("PONI_TEST_ICON_EXE").unwrap();
+    let path = std::path::Path::new(&target);
+    assert!(path.is_file());
+    let name = path.file_stem().unwrap().to_str().unwrap();
+    let exe = path.file_name().unwrap().to_str().unwrap();
+    search::index_for_test();
+    let link = search::shortcut(name).unwrap();
+    assert!(std::path::Path::new(&link).is_file());
+    for q in [name.chars().take(3).collect(), name.to_lowercase(), exe.to_string(), exe.to_uppercase(), format!("\"{exe}\"")] {
+        assert!(search::apps(&q).iter().any(|e| e.target == link), "All apps: {q}");
+        let hits = search::query(&q, MAX_ROWS);
+        assert!(hits.iter().any(|e| e.target == link), "Search: {q}");
+        println!("{q}: found in Search and All apps");
+    }
+    let mut gfx = crate::gfx::Gfx::new(96.0, HWND::default()).unwrap().software_only();
+    gfx.set_surface(520, 160).unwrap();
+    let area = RECT { left: 0, top: 0, right: 520, bottom: 160 };
+    for (q, file) in [(exe.to_string(), "search-exe.png"), (format!("\"{target}\""), "search-path.png")] {
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.ui.search_focus = true;
+        let mut input = crate::ui::Input::default();
+        input.keys.extend(q.chars().map(KeyInput::Char));
+        gfx.request_capture(area);
+        let mut canvas = gfx.begin(area).unwrap();
+        canvas.fill_rect(Rect::new(0.0, 0.0, 520.0, 160.0), poni_core::look::NOEL.ground);
+        let mut hits = Vec::new();
+        let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, 0.0);
+        draw(&mut ui, &mut st, Rect::new(10.0, 8.0, 500.0, 144.0));
+        gfx.end().unwrap();
+        assert_eq!(st.ui.search_input, q);
+        let expected = if q.starts_with('"') { &target } else { &link };
+        assert_eq!(&search::query(&st.ui.search_input, MAX_ROWS)[0].target, expected);
+        assert_eq!(&search::apps(&q)[0].target, expected);
+        let mut pixels = gfx.take_capture();
+        if let Some(dir) = std::env::var_os("PONI_DOCK_SHOTS") {
+            for p in pixels.chunks_exact_mut(4) { p.swap(0, 2); }
+            crate::png::save_rgba(std::path::Path::new(&dir).join(file), 520, 160, &pixels).unwrap();
+        }
+        println!("Rendered {} chars, first result matched", q.chars().count());
+    }
 }
 
 #[cfg(windows)]

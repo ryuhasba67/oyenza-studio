@@ -1,7 +1,10 @@
 use super::super::dock_start::{Layout, Tile};
 use super::*;
 use poni_core::geom::Point;
+use poni_core::settings::StartSlot;
 use std::sync::Arc;
+#[path = "dock_start_drag.rs"]
+mod drag;
 pub(super) const FOOTER: f32 = 72.0;
 const POWER: [(&str, Icon, &str); 5] = [
     ("Sign out", Icon::Lock, "/l"),
@@ -20,6 +23,9 @@ pub(super) struct Start {
     outgoing: Option<(Vec<Row>, f32)>,
     progress: f32,
     added: Vec<String>,
+    slots: Vec<StartSlot>,
+    drag: Option<drag::Drag>,
+    cancelled_drag: bool,
     hidden: Vec<String>,
     has_pins: bool,
     folder: Option<Folder>,
@@ -112,6 +118,7 @@ impl Menu {
     }
     pub(super) fn advance_start(&mut self, dt: f32) {
         let Some(s) = self.start.as_mut() else { return };
+        if let Some(d) = s.drag.as_mut() { d.dirty = false; }
         s.progress = (s.progress + dt / 0.235).min(1.0);
         if s.progress >= 1.0 { s.outgoing = None; }
         let Some(f) = &mut s.folder else { return };
@@ -158,6 +165,9 @@ impl Menu {
             outgoing: None,
             progress: 1.0,
             added: d.options.added_start_pins.clone(),
+            slots: d.options.start_slots.clone(),
+            drag: None,
+            cancelled_drag: false,
             hidden: d.options.hidden_start_pins.clone(),
             has_pins: false,
             folder: None,
@@ -182,12 +192,13 @@ impl Menu {
     }
     pub(in crate::dock_host) fn refresh_start(&mut self, pressed: bool) {
         let Some(s) = &mut self.start else { return };
-        s.refresh_pending = pressed || s.folder.is_some() || self.popup.is_some() || self.child.is_some();
+        s.refresh_pending = pressed || s.drag.is_some() || s.folder.is_some() || self.popup.is_some() || self.child.is_some();
         if s.refresh_pending || self.closing {
             return;
         }
         let Some(latest) = dock_start::snapshot() else { return };
-        if s.layout.as_ref().is_some_and(|old| Arc::ptr_eq(old, &latest) || Tile::same_pins(&old.pinned, &latest.pinned)) {
+        if s.layout.as_ref().is_some_and(|old| Arc::ptr_eq(old, &latest)
+            || (Tile::same_pins(&old.pinned, &latest.pinned) && Tile::same_pins(&old.recent, &latest.recent))) {
             return;
         }
         // The cache may predate an Explorer pin. Update this open menu as soon
@@ -209,14 +220,30 @@ impl Menu {
         }
     }
 
+    pub(crate) fn accepts_start_text(&self) -> bool {
+        self.all_apps() && self.child.is_none()
+    }
+
+    pub(crate) fn paste_start(&mut self, text: &str) {
+        if !self.accepts_start_text() { return; }
+        let query = &mut self.start.as_mut().unwrap().query;
+        query.extend(text.chars().filter(|ch| !ch.is_control()).take(1024usize.saturating_sub(query.chars().count())));
+        self.filter_apps();
+    }
+
     pub fn start_char(&mut self, code: u32) -> bool {
         let Some(start) = self.start.as_mut() else { return false };
         if !start.all || self.popup.is_some() || self.child.is_some() { return false; }
         match char::from_u32(code) {
             Some('\u{8}') => { start.query.pop(); }
-            Some(ch) if !ch.is_control() && start.query.len() < 128 => start.query.push(ch),
+            Some(ch) if !ch.is_control() && start.query.chars().count() < 1024 => start.query.push(ch),
             _ => return false,
         }
+        self.filter_apps();
+        true
+    }
+
+    fn filter_apps(&mut self) {
         self.scroll = 0.0;
         self.rebuild();
         self.add_footer();
@@ -224,7 +251,6 @@ impl Menu {
             self.selected = Some(1);
         }
         let _ = self.paint();
-        true
     }
 
     pub fn back_from_apps(&mut self) -> bool {
@@ -291,10 +317,7 @@ impl Menu {
         s.has_pins = false;
         if let Some(layout) = &s.layout {
             let mut i = 0;
-            for mut t in layout.pinned.iter().cloned().chain(layout.added(&s.added)) {
-                if !s.hidden.is_empty() && !t.visible(&s.hidden) {
-                    continue;
-                }
+            for t in layout.arranged(&s.added, &s.hidden, &s.slots) {
                 let r = Rect::new(16.0 + (i % cols) as f32 * cw, y + (i / cols) as f32 * 76.0, cw, 76.0);
                 self.rows.push(Row::tile(t, r, false));
                 i += 1;
@@ -549,16 +572,20 @@ impl Menu {
 impl DockWindow {
     pub(crate) fn sync_start_pins(&mut self, options: &DockOptions) {
         self.options.added_start_pins.clone_from(&options.added_start_pins);
+        self.options.start_slots.clone_from(&options.start_slots);
         self.options.hidden_start_pins.clone_from(&options.hidden_start_pins);
         let Some(menu) = self.menu.as_mut() else { return };
         let Some(start) = menu.start.as_mut() else { return };
         start.added.clone_from(&options.added_start_pins);
+        start.slots.clone_from(&options.start_slots);
+        start.drag = None;
         start.hidden.clone_from(&options.hidden_start_pins);
         if start.all { return; }
         start.folder = None;
         menu.popup = None;
         menu.rebuild();
         let _ = menu.fit().and_then(|_| menu.paint());
+        menu.resume_start_refresh();
     }
 
     pub fn start_context(&mut self, x: i32, y: i32) -> Option<dock_context::Request> {
@@ -606,7 +633,8 @@ impl Row {
 
 impl Start {
     pub(super) fn sliding(&self) -> bool {
-        self.outgoing.is_some() || self.folder.as_ref().is_some_and(|f| f.closing || f.progress < 1.0)
+        self.outgoing.is_some() || self.drag.as_ref().is_some_and(|d| d.dirty)
+            || self.folder.as_ref().is_some_and(|f| f.closing || f.progress < 1.0)
     }
 
     pub(super) fn has_folder(&self) -> bool {

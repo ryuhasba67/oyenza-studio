@@ -166,6 +166,7 @@ pub enum Action {
     Disable,
     Quit,
     Pins(Vec<String>),
+    StartFiles(Vec<String>),
     TrayOrder(Vec<String>, Vec<String>),
     CheckTray,
     ToggleTray,
@@ -374,7 +375,7 @@ fn icon_of(path: &str) -> Option<Image> {
             return image;
         }
     }
-    let resolved = target(path);
+    let resolved = resolve_target(path, true);
     let path = if resolved.is_empty() { path } else { &resolved };
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: Plain shell and GDI calls on handles that are released below.
@@ -480,6 +481,10 @@ pub(crate) fn image_from_icon(handle: HICON) -> Option<Image> {
 /// Resolve pinned shortcuts to their executable for grouping. The original
 /// shortcut is kept for launching so its arguments and working directory work.
 pub fn target(path: &str) -> String {
+    resolve_target(path, false)
+}
+
+fn resolve_target(path: &str, for_icon: bool) -> String {
     if let Some(id) = crate::dock_pins::app_id(path) {
         return crate::dock_pins::program_of_app(id).unwrap_or_default();
     }
@@ -493,7 +498,21 @@ pub fn target(path: &str) -> String {
             file.Load(&HSTRING::from(path), STGM_READ)?;
             let mut buf = [0u16; 1024];
             let mut data = WIN32_FIND_DATAW::default();
-            link.GetPath(&mut buf, &mut data, 0)?;
+            if link.GetPath(&mut buf, &mut data, 0).is_err() || buf[0] == 0 {
+                // Arke's portable shortcuts may expose only the working folder.
+                // Try its matching exe for artwork only. Launch the original .lnk.
+                if !for_icon { return Ok(String::new()); }
+                link.GetWorkingDirectory(&mut buf)?;
+                let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+                let folder = String::from_utf16_lossy(&buf[..end]);
+                let dir = std::path::Path::new(&folder);
+                let Some(stem) = std::path::Path::new(path).file_stem() else { return Ok(String::new()) };
+                if dir.is_absolute() && folder.as_bytes().get(1) == Some(&b':') {
+                    let exe = dir.join(format!("{}.exe", stem.to_string_lossy()));
+                    if exe.is_file() { return Ok(exe.to_string_lossy().into_owned()); }
+                }
+                return Ok(String::new());
+            }
             let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
             Ok(String::from_utf16_lossy(&buf[..end]))
         })();
@@ -1106,6 +1125,9 @@ impl DockWindow {
             DragFinish(drop);
             (point, files)
         };
+        if self.start_at(point.x, point.y) {
+            return Action::StartFiles(files);
+        }
         if let Some(item) = self
             .item_at(point.x, point.y)
             .and_then(|i| self.items.get(i))

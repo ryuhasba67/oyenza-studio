@@ -251,6 +251,13 @@ pub enum DockSpeed { Slow, #[default] Normal, Fast }
 #[serde(rename_all = "snake_case")]
 pub enum DockAlign { Start, #[default] Centre }
 
+/// A visual grouping of existing pins. Never used as a source of launch targets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartSlot {
+    pub folder: Option<String>,
+    pub paths: Vec<String>,
+}
+
 /// The dock has its own settings, independent of the island's display and size.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -307,6 +314,8 @@ pub struct DockOptions {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added_start_pins: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub start_slots: Vec<StartSlot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_start_pins: Vec<String>,
     pub sync_windows_pins: bool,
 }
@@ -323,6 +332,7 @@ impl Default for DockOptions {
             start: true, search: true, sound: true, clock: false,
             size: 48, gap: 8, pins: None, windows_pins: None, removed_recommendations: Vec::new(),
             added_start_pins: Vec::new(), hidden_start_pins: Vec::new(), sync_windows_pins: true,
+            start_slots: Vec::new(),
         }
     }
 }

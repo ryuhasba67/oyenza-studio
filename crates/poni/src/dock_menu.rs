@@ -617,6 +617,7 @@ impl Menu {
                     if self.popup.is_some() { 1.0 } else { self.heat },
                     if self.popup.is_some() { None } else { self.from },
                 );
+                start.paint_drag(&mut c, b, rows, color, self.scroll);
             }
             if let Some(p) = &self.popup {
                 c.fill_rrect(b, 15.0, Color::hex(0).with_alpha(0.29));

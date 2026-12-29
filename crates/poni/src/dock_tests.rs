@@ -252,6 +252,131 @@ fn start_and_win_x_anchors() {
 }
 
 #[test]
+#[ignore = "hidden Windows Start menu, optionally checks a real recently added shortcut"]
+fn start_drags_recent_apps_and_saves_folders() {
+    use dock_start::{Layout, Tile};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+    register(proc).unwrap();
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    let tile = |label: &str| Tile {
+        label: label.into(), path: format!(r"C:\Apps\{label}.lnk"), icon: None, children: vec![],
+    };
+    let recent = if let Ok(name) = std::env::var("PONI_TEST_RECENT") {
+        let links = crate::services::search::shortcuts();
+        assert!(links.iter().any(|e| e.name == name));
+        let layout = dock_start::load(&[], &[]);
+        assert_eq!(layout.recent.first().unwrap().label, name);
+        if let Ok(exe) = std::env::var("PONI_TEST_ICON_EXE") {
+            assert_eq!(resolve_target(&layout.recent[0].path, true), exe);
+            assert!(layout.recent[0].icon.is_some());
+        }
+        println!("Most recent shortcuts: {:?}", layout.recent.iter().take(2).map(|t| &t.label).collect::<Vec<_>>());
+        layout.recent
+    } else {
+        vec![tile("AVLUninstallerMaster"), tile("Editor")]
+    };
+    let label = recent[0].label.clone();
+    let path = recent[0].path.clone();
+    for dpi in [96, 144, 192] {
+        monitor.dpi = dpi;
+        let mut opts = DockOptions {
+            start: true, reserve_space: false, glass_blur: false, pins: Some(vec![]), ..Default::default()
+        };
+        let mut d = DockWindow::new(monitor, false, &opts).unwrap();
+        let mut data = Layout { pinned: vec![tile("One"), tile("Two"), tile("Three")], ..Default::default() };
+        let publish = |layout| *dock_start::CACHE.lock().unwrap() = (Some(std::sync::Arc::new(layout)), false);
+        publish(data);
+        let i = d.start_index().unwrap();
+        let mut m = dock_menu::Menu::start(&d, i).unwrap();
+        m.advance(false, 0.0, 0.016);
+        data = Layout { pinned: vec![tile("One"), tile("Two"), tile("Three")], recent: recent.clone(), ..Default::default() };
+        publish(data);
+        m.refresh_start(false);
+        let (x,y) = m.test_tile(&label);
+        if dpi == 96 { m.capture("recent.png"); }
+        if let Ok(exe) = std::env::var("PONI_TEST_ICON_EXE") {
+            crate::services::search::index_for_test();
+            m.step(true);
+            d.menu = Some(m);
+            d.choose_menu();
+            m = d.menu.take().unwrap();
+            m.advance(false, 0.1, 0.016);
+            assert!(m.accepts_start_text());
+            m.paste_start(&format!("{label}.exe"));
+            m.test_tile(&label);
+            if dpi == 96 { m.capture("all-apps-exe.png"); }
+            assert!(m.back_from_apps());
+            m.advance(false, 0.2, 0.016);
+            m.step(true);
+            d.menu = Some(m);
+            d.choose_menu();
+            m = d.menu.take().unwrap();
+            m.advance(false, 0.3, 0.016);
+            m.paste_start(&format!("\"{exe}\""));
+            m.test_tile(&format!("{label}.exe"));
+            assert!(m.back_from_apps());
+            m.advance(false, 0.4, 0.016);
+        }
+        assert!(m.begin_start_drag(x,y));
+        assert!(!m.end_start_drag(x+2,y,&mut opts));
+        assert!(m.begin_start_drag(x,y));
+        m.move_start_drag(12,30);
+        m.cancel_start_drag();
+        assert!(m.cancelled_start_release());
+        assert!(!m.cancelled_start_release());
+        assert!(opts.start_slots.is_empty());
+        d.menu = Some(m);
+        let request = d.start_context(x, y).unwrap();
+        let commands = request.commands().unwrap();
+        let mut from_menu = opts.clone();
+        commands.check_local_start("Pin to Start").toggle(&mut from_menu);
+        assert_eq!(from_menu.added_start_pins, [path.clone()]);
+        let drag = |d: &mut DockWindow, options: &mut DockOptions, from: &str, to: &str| {
+            let m = d.menu.as_mut().unwrap();
+            let (x, y) = m.test_tile(from);
+            let (a, b) = m.test_tile(to);
+            assert!(m.begin_start_drag(x,y));
+            m.move_start_drag(a,b);
+            m.advance(true, 0.5, 0.016);
+            if dpi == 96 && from == label { m.capture("drag-into-folder.png"); }
+            assert!(m.end_start_drag(a,b,options));
+            d.sync_start_pins(options);
+        };
+        drag(&mut d, &mut opts, "Two", "One");
+        assert_eq!(opts.start_slots[0].paths.len(), 2);
+        drag(&mut d, &mut opts, &label, "Folder");
+        assert_eq!(opts.start_slots[0].paths[2], path);
+        assert_eq!(opts.added_start_pins, [path.clone()]);
+        assert_eq!(opts.pins, Some(vec![]));
+        let saved: DockOptions = serde_json::from_str(&serde_json::to_string(&opts).unwrap()).unwrap();
+        d.sync_start_pins(&saved);
+        let mut m = dock_menu::Menu::start(&d, i).unwrap();
+        m.advance(false, 1.0, 0.016);
+        let (x,y) = m.test_tile("Folder");
+        m.point(x,y);
+        d.menu = Some(m);
+        d.choose_menu();
+        let m = d.menu.as_mut().unwrap();
+        m.advance(false, 1.1, 0.016);
+        assert!(m.in_folder());
+        if dpi == 96 { m.capture("folder-with-recent.png"); }
+        let (x,y) = m.test_tile(&label);
+        assert!(m.begin_start_drag(x,y));
+        assert!(m.end_start_drag(4,4,&mut opts));
+        assert_eq!(opts.start_slots[0].paths.len(), 2);
+        assert_eq!(opts.start_slots[1].paths, [path.clone()]);
+        d.sync_start_pins(&opts);
+        d.menu.as_mut().unwrap().check_start_pins(4, false);
+        if dpi == 96 { d.menu.as_mut().unwrap().capture("extracted.png"); }
+    }
+    dock_start::invalidate();
+}
+
+#[test]
 #[ignore = "requires a hidden Windows menu, uses a simulated Explorer export"]
 fn explorer_pins_refresh_on_first_open() {
     use dock_start::{windows_pins, Layout};

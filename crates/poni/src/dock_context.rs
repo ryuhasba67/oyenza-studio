@@ -228,6 +228,9 @@ impl Commands {
                 }
                 if let Some(start) = &self.request.start {
                     if let Some(unpin) = canonical.as_deref().and_then(start_unpin) {
+                        // Pin locally even when a desktop shell verb would report
+                        // success without adding the shortcut to the Windows grid.
+                        if !unpin { continue; }
                         // A local pin or hidden tile reverses the action offered by Windows.
                         if has_start || unpin != start.pinned || start.windows != start.pinned || item.fState.0 & MFS_DISABLED.0 != 0 {
                             continue;

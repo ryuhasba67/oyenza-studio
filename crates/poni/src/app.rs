@@ -427,6 +427,7 @@ pub struct App {
     expanded: bool,
     drag_hover: bool,
     text_focus: bool,
+    search_open: bool,
     prev_foreground: HWND,
     monitor: MonitorInfo,
     /// The Settings window, while it is open.
@@ -692,6 +693,7 @@ impl App {
             expanded: false,
             drag_hover: false,
             text_focus: false,
+            search_open: false,
             prev_foreground: HWND::default(),
             monitor,
             settings_win: None,
@@ -868,6 +870,11 @@ impl App {
         } else {
             options.hidden_start_pins.clear();
         }
+        self.sync_start_edits();
+    }
+
+    fn sync_start_edits(&mut self) {
+        let options = &self.st.settings.dock_options;
         for dock in &mut self.dock_windows {
             dock.sync_start_pins(options);
         }
@@ -1865,6 +1872,46 @@ impl App {
             let menu = if hwnd != root.hwnd || (root.child.is_some() && matches!(msg, WM_KEYDOWN | WM_MOUSEWHEEL)) {
                 root.child.as_mut().unwrap().as_mut()
             } else { root };
+            if msg == WM_LBUTTONUP && menu.cancelled_start_release() {
+                menu.resume_start_refresh();
+                return Some(LRESULT(0));
+            }
+            if menu.dragging_start() {
+                let (x, y) = xy(lp);
+                match msg {
+                    WM_MOUSEMOVE => {
+                        menu.move_start_drag(x, y);
+                        self.request_dock_frame();
+                        return Some(LRESULT(0));
+                    }
+                    WM_LBUTTONUP => {
+                        let mut options = self.st.settings.dock_options.clone();
+                        let dragged = menu.end_start_drag(x, y, &mut options);
+                        unsafe { let _ = ReleaseCapture(); }
+                        if dragged {
+                            if options != self.st.settings.dock_options {
+                                self.st.settings.dock_options = options;
+                                self.sync_start_edits();
+                            } else {
+                                menu.resume_start_refresh();
+                            }
+                            return Some(LRESULT(0));
+                        }
+                    }
+                    WM_CAPTURECHANGED | WM_CANCELMODE | WM_CLOSE | WM_ACTIVATE | WM_RBUTTONDOWN | WM_KEYDOWN => {
+                        menu.cancel_start_drag();
+                        unsafe { if GetCapture() == hwnd { let _ = ReleaseCapture(); } }
+                        if msg == WM_KEYDOWN && wp.0 == VK_ESCAPE.0 as usize { return Some(LRESULT(0)); }
+                    }
+                    WM_MOUSELEAVE => { menu.tracking = false; return Some(LRESULT(0)); }
+                    WM_MOUSEWHEEL => {
+                        menu.scroll((wp.0 >> 16) as u16 as i16);
+                        self.request_dock_frame();
+                        return Some(LRESULT(0));
+                    }
+                    _ => {}
+                }
+            }
             if menu.folder_closing() && matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_KEYDOWN) {
                 return Some(LRESULT(0));
             }
@@ -1887,7 +1934,17 @@ impl App {
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
                     // Hold the hit target still between press and release.
                     menu.stop_scroll();
+                    let (x, y) = xy(lp);
+                    if msg == WM_LBUTTONDOWN && menu.begin_start_drag(x, y) {
+                        unsafe { SetCapture(hwnd); }
+                        self.request_dock_frame();
+                        return Some(LRESULT(0));
+                    }
                     return None;
+                }
+                WM_KEYDOWN if wp.0 == VK_V.0 as usize && menu.accepts_start_text() && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                    if let Some(text) = services::clipboard::read_text(hwnd) { menu.paste_start(&text); }
+                    return Some(LRESULT(0));
                 }
                 WM_CHAR if menu.start_char(wp.0 as u32) => return Some(LRESULT(0)),
                 WM_RBUTTONUP if menu.is_start() => {
@@ -2079,6 +2136,12 @@ impl App {
         match action {
             dock_host::Action::WindowsMenu(request)=>deferred.push(Deferred::DockContext(request)),
             dock_host::Action::RestoreStartPins => self.update_start_pins(None),
+            dock_host::Action::StartFiles(files) => {
+                for path in files {
+                    dock_host::dock_start::StartPin::add(&mut self.st.settings.dock_options, &path);
+                }
+                self.sync_start_edits();
+            }
             dock_host::Action::WindowsCommand(commands,cmd)=>deferred.push(Deferred::DockCommand(commands,cmd)),
             dock_host::Action::EmptyBin => dock_host::dock_bin::empty(SendHwnd::new(self.helper)),
             dock_host::Action::LoadStart => {
@@ -2132,7 +2195,6 @@ impl App {
             services::control::send(services::control::Cmd::Refresh);
         }
         if page == PageKind::Search {
-            services::search::start(self.sink.clone());
             self.st.ui.search_focus = true;
             self.focus_text();
         }
@@ -3906,7 +3968,9 @@ impl App {
         } else {
             self.st.ui.clips.close();
         }
-        if self.expanded && self.st.page == PageKind::Search && !self.in_selftest { services::search::start(self.sink.clone()); }
+        let search_open = self.expanded && self.st.page == PageKind::Search && !self.in_selftest;
+        if search_open && !self.search_open { services::search::start(self.sink.clone()); }
+        self.search_open = search_open;
         if self.expanded && self.st.page == PageKind::Control && !self.in_selftest {
             services::control::start(self.sink.clone());
         }
@@ -4533,7 +4597,6 @@ impl App {
                 self.blur_text();
             }
             if p == PageKind::Search && !self.in_selftest {
-                services::search::start(self.sink.clone());
                 self.st.ui.search_focus = true;
                 self.focus_text();
             } else if p == PageKind::Oyenza {
