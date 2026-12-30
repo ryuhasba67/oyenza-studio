@@ -6,7 +6,9 @@
 
 **Nhánh kiểm thử Windows [`feature/settings-backup`](https://github.com/ryuhasba67/oyenza-studio/tree/feature/settings-backup)** chứa mã đến mốc 0.2.38 (`f17417a`). Các nhánh trước theo thứ tự là `feature/remove-japanese` (`1b94039`), `perf/idle-windows` (`d23fd65`), `feature/search-start` (`f9bfeb9`) và `feature/automatic-savings` (`77b528e`). Nhánh `latest` vẫn ở `e4b89bb`. Chỉ chia sẻ nhánh thử. Chưa tăng phiên bản hay đóng gói bản mới.
 
-**Bước tiếp theo** là kiểm thử 0.2.39 trên Windows thật. Ưu tiên kiểm tra sao lưu và khôi phục, đo lại tài nguyên khi nghỉ, kiểm tra Glass sáng và thử cập nhật trong ứng dụng từ 0.2.34 khi có bản mới hơn theo [kênh riêng](docs/updates.md).
+**Đang làm trên `feature/clipboard-pins` cục bộ** từ `origin/feature/settings-backup` (`fdda6ab`), mã đến `89096f9`. Đã thêm ghim Clipboard, sửa bài kiểm thử Portable và dock, sửa cách đóng Phone Drop và trả lỗi khi không tạo được chứng chỉ ghép nối. Đã fetch lại origin. Không có nhánh `release`. `latest` khớp `origin/latest` tại `e4b89bb`. Chưa tích hợp, tăng phiên bản, đóng gói hoặc đẩy nhánh này.
+
+**Bước tiếp theo** là thử ghim, khởi động lại và dán trên Windows có hồ sơ người dùng đầy đủ, chạy lại các ca DPAPI, DTLS và mạng cục bộ. Tiếp tục kiểm thử 0.2.39, nhất là khôi phục thiết lập, tài nguyên lúc nghỉ và cập nhật từ 0.2.34 khi có bản mới hơn theo [kênh riêng](docs/updates.md).
 
 ### Phạm vi đã chốt
 
@@ -65,11 +67,23 @@
 ### 0.2.39 · Kiểm thử bản ổn định
 
 - [x] Gom năm commit từ 0.2.35 đến 0.2.38 trên nhánh thử riêng `feature/settings-backup` để kiểm tra trên Windows thật.
-- [x] Thêm bài thử Windows cho Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI và đưa vào workflow cá nhân. Đã kiểm tra biên dịch chéo, chưa chạy bài này trên Windows.
+- [x] Bài thử Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI đã chạy đạt trên Windows với thao tác mô phỏng.
+- [x] Thêm ghim và bỏ ghim văn bản, ảnh trên Clipboard của notch. Kiểm tra giao diện, định dạng tệp, đọc lại dữ liệu mẫu, không nhận kết quả cũ và tạo gói dán Windows.
+- [ ] Kiểm tra ghim với DPAPI thật sau khi xóa lịch sử, tắt máy và mở lại. Kiểm tra dán sang ứng dụng khác và bỏ ghim. Chạy lại 18 bài còn lỗi bên ngoài sandbox.
 
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 30/12/2026 · Ghim Clipboard và rà soát Windows
+
+- `9f3831b` lưu mỗi mục ghim thành một tệp riêng ở `%LOCALAPPDATA%\Poni\clipboard-pins\` bằng DPAPI của người dùng và ghi nguyên tử. Không ghi bản rõ khi mã hóa thất bại. Không xuất theo Settings. Tải ghim trước lịch sử Windows, giữ bản xem trước khi mở trang, đọc lại bản gốc để dán. Bỏ ghim chỉ xóa bản riêng. Không có bộ theo dõi clipboard, luồng chờ hoặc lịch chạy mới khi nghỉ.
+- `f297fed` sửa cách lấy phiên bản mẫu cập nhật Portable. Trên Windows cả sáu ca sai hash, sai phiên bản, hủy, đường dẫn sai, hoàn tác và thành công đều đạt. Hai SHA-256 ở `builds/0.2.34/` khớp. Notices, design tokens và `git diff --check` đạt.
+- `5b3fd1b` đăng ký lớp cửa sổ dock một lần để chạy chung nhiều bài. 11/11 bài giao diện chạy riêng khỏi bộ mặc định, cùng tiến trình, một luồng kiểm thử, đạt trên Windows. Có Search, Settings, Start, dock, khay và Clipboard ở bốn mức DPI. Đây là thao tác mô phỏng. Kiểm tra dữ liệu gói dán bằng văn bản dài, tiếng Việt, emoji, ảnh và cả hai định dạng cùng lúc, không thay clipboard thật.
+- `87e6b30` dùng sự kiện WinSock trong lúc mở Phone Drop. Trước đó khi kết nối về máy bị chặn, lệnh đóng chờ luồng nhận vô hạn. Bài dọn tệp và dừng khi nhàn rỗi đạt 20 lần liên tiếp cho mỗi bài. Không thêm vòng thăm dò hay crate mới. `89096f9` trả lỗi kết nối nếu không tạo được chứng chỉ DTLS, tránh panic khi dựng phiên. Chưa xác minh truyền tệp với điện thoại thật.
+- Bản dựng thử cuối `target/release/poni.exe` từ `89096f9` có 7.379.456 byte, 567 cảnh báo khi biên dịch, SHA-256 `625ff4fd0b59c379a79a9c715bfcc8c630e88428e6c340b62fe6f2126b258564`. Chưa đóng gói. Nhật ký cục bộ ở `target/qa-verified*.log` và `target/qa-verified-glass_96_default_light/report.json`.
+- Windows x64 GNU, `cargo test --workspace --locked --offline --no-fail-fast` chạy hết, 1.182 đạt, 18 lỗi, 25 bỏ qua theo khai báo, trong đó 11 bài giao diện đã chạy riêng. Hai lỗi DPAPI 0x80070002 gồm kiểm thử có sẵn và mở lại ghim. Hai ca HTTP không kết nối được, chín ca Phone Drop bị chặn socket 10013, một ca STUN thiếu phản hồi, bốn ca Pair Drop không tạo được chứng chỉ DTLS. Môi trường không cho phép chạy thử DPAPI ngoài sandbox. Không đánh dấu đã xác minh ghim qua khởi động lại. Workflow Windows cá nhân chạy thêm nhóm `pages::clips::` kể cả bài giao diện.
+- Bản Portable 0.2.34 đạt 73/73 ở Oyen GPU và Glass phần mềm sáng, tối. Glass GPU sáng và đổi sáng/tối đạt 71/73, trượt `glass-lens` ở `game-stats` và `game-stats-allow`. Trên bản thử có ghim, cùng ngưỡng kiểm tra, Glass GPU 96 DPI sáng, tối và đổi sáng/tối cùng Glass phần mềm 192 DPI sáng đều đạt 73/73. Chưa đo CPU, RAM, GPU lúc nghỉ vì có phiên Oyenza đang chạy. Chưa cài thay phiên đó. Gói gần nhất vẫn là 0.2.34.
 
 ## Chuẩn bị kiểm thử 0.2.39 · 30/12/2026 · Nhánh thử Windows
 
