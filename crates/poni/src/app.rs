@@ -3321,11 +3321,18 @@ impl App {
                 self.fullscreen_on = on;
                 self.sync_game();
             }
-            AppEvent::Clips(generation, items, status) => {
-                let h = &mut self.st.ui.clips;
-                if h.loaded && h.generation == generation && self.expanded && self.st.page == PageKind::Clipboard {
-                    h.items = items;
-                    h.status = status;
+            AppEvent::ClipPinChanged(ok) => {
+                self.st.ui.clips.saved(ok, self.sink.clone());
+                self.request_frame();
+            }
+            AppEvent::ClipPaste(generation, data) => {
+                if self.clipboard_open() && self.st.ui.clips.finish_paste(generation, data) {
+                    self.send_clipboard_paste();
+                }
+                self.request_frame();
+            }
+            AppEvent::Clips(generation, items, status, failed) => {
+                if self.clipboard_open() && self.st.ui.clips.append(generation, items, status, failed) {
                     self.request_frame();
                 }
             }
@@ -4784,6 +4791,18 @@ impl App {
         }
     }
 
+    fn clipboard_open(&self) -> bool {
+        !self.locked && !self.display_off && self.expanded && self.st.page == PageKind::Clipboard && self.st.ui.clips.loaded
+    }
+
+    fn send_clipboard_paste(&mut self) {
+        let target = self.prev_foreground;
+        self.collapse();
+        if !target.is_invalid() && target != self.hwnd && unsafe { GetForegroundWindow() } == target {
+            crate::dock_keys::paste();
+        }
+    }
+
     fn run_commands(&mut self, deferred: &mut Vec<Deferred>) {
         let cmds = std::mem::take(&mut self.st.cmds);
         for c in cmds {
@@ -4876,20 +4895,17 @@ impl App {
                         self.maybe_schedule_collapse();
                     }
                 }
-                Command::PasteHistory(item) => {
-                    use windows::ApplicationModel::DataTransfer::{Clipboard, SetHistoryItemAsContentStatus};
-                    if !self.locked && self.expanded && self.st.page == PageKind::Clipboard {
-                        if Clipboard::SetHistoryItemAsContent(&item).ok() == Some(SetHistoryItemAsContentStatus::Success) {
-                            let target = self.prev_foreground;
-                            self.collapse();
-                            if !target.is_invalid() && target != self.hwnd && unsafe { GetForegroundWindow() } == target {
-                                crate::dock_keys::paste();
-                            }
-                        } else {
-                            self.st.ui.clips.close();
-                        }
-                        self.request_frame();
+                Command::ToggleClipPin(index) => {
+                    if self.clipboard_open() {
+                        self.st.ui.clips.toggle(index, self.sink.clone());
                     }
+                    self.request_frame();
+                }
+                Command::PasteHistory(index) => {
+                    if self.clipboard_open() && self.st.ui.clips.paste(index, self.sink.clone()) {
+                        self.send_clipboard_paste();
+                    }
+                    self.request_frame();
                 }
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),

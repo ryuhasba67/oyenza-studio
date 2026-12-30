@@ -49,7 +49,7 @@ pub fn delete(path: &Path) -> io::Result<()> {
     }
 }
 
-fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe {
@@ -58,7 +58,7 @@ fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
-fn unprotect(data: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn unprotect(data: &[u8]) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe {

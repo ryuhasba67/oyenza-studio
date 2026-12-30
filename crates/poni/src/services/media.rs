@@ -1082,6 +1082,15 @@ pub(crate) fn preview_bitmap(r: &IRandomAccessStreamReference) -> Option<crate::
     crate::services::imaging::decode_bytes(&read_stream_bytes(r).ok()?, 96).ok()
 }
 
+// Clipboard providers may be other processes too. Bound their response time.
+pub(crate) fn clipboard_result<T: RuntimeType + 'static>(op: &IAsyncOperation<T>) -> windows::core::Result<T> {
+    wait(op, OP_TIMEOUT).map_err(|_| E_FAIL.into())
+}
+
+pub(crate) fn clipboard_bitmap(r: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    read_stream_bytes(r).ok().filter(|b| !b.is_empty())
+}
+
 fn read_stream_bytes(r: &IRandomAccessStreamReference) -> Result<Vec<u8>, OpErr> {
     let stream = wait(&r.OpenReadAsync()?, OP_TIMEOUT)?;
     let size = stream.Size().unwrap_or(0);
@@ -1093,6 +1102,9 @@ fn read_stream_bytes(r: &IRandomAccessStreamReference) -> Result<Vec<u8>, OpErr>
         let mut out = Vec::new();
         if size > 0 {
             let got = wait(&reader.LoadAsync(size as u32)?.cast::<IAsyncOperation<u32>>()?, OP_TIMEOUT)?;
+            if got as u64 != size {
+                return Err(OpErr::Os(windows::core::Error::new(E_FAIL, "incomplete image stream")));
+            }
             out.resize(got as usize, 0);
             reader.ReadBytes(&mut out)?;
         } else {

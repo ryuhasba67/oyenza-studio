@@ -138,7 +138,9 @@ pub enum AppEvent {
     AppsReady,
     FontLoaded(&'static str, Option<Vec<Vec<u8>>>),
     #[cfg(windows)]
-    Clips(u64, Vec<crate::pages::clips::Clip>, &'static str),
+    Clips(u64, Vec<crate::pages::clips::Clip>, &'static str, bool),
+    ClipPinChanged(bool),
+    ClipPaste(u64, Option<windows::ApplicationModel::DataTransfer::DataPackage>),
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),
     /// Only the timeline/playback state of the current track changed.

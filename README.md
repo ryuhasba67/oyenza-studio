@@ -69,6 +69,12 @@ Open the Shelf, scan the code with your phone's camera, pick photos or files and
 
 [More on Show over games](#show-over-games)
 
+### Clipboard pins on Windows
+
+Open **Clipboard** on the island, or press **Win + V** if you enabled that shortcut in Oyenza. Click the pin beside a text snippet or picture to keep it at the top after a restart. Click a row to paste, or search and press **Enter** to paste the first match. Click the filled pin to remove the saved copy.
+
+Windows clipboard history supplies new items. You can still use saved pins if you turn history off or clear it. Pins are encrypted for your Windows account and stay out of Settings backups.
+
 ### Your whole computer on one page
 
 CPU, GPU, memory, drives, network and battery: rings and gauges, each core's load, the last minute of history and the apps using the most. Read straight from Windows' own counters, with no drivers and no admin rights, and it never leaves your PC. **System** is an [add-on](#add-ons): its tab shows once you switch it on, and until then nothing reads the counters.

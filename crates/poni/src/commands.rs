@@ -173,7 +173,9 @@ pub enum NotesCmd {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     #[cfg(windows)]
-    PasteHistory(windows::ApplicationModel::DataTransfer::ClipboardHistoryItem),
+    PasteHistory(usize),
+    #[cfg(windows)]
+    ToggleClipPin(usize),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.
     OpenPath(String),

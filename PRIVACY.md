@@ -69,11 +69,14 @@ Nothing else is sent anywhere. Music, volume, Bluetooth battery levels, the date
 
 ## What stays on your PC
 
+The island reads Windows clipboard history when you open Clipboard. It saves only the text and pictures you explicitly pin, encrypted for your Windows account. Pins survive clearing Windows history and restarting your PC. Settings backups exclude them. Unpin deletes the saved copy. If the original is still in Windows history, you can remove it there separately.
+
 | What | Where |
 |---|---|
 | Settings, tasks, focus count, your Stocks list and the shelf's list of files (the files themselves stay where they are), and any drinks logged by the Water page of older versions | `%APPDATA%\Poni\` |
 | Caffeine, once you switch it on: the drinks you added in the last 14 days (each one's kind, shots or servings, beans, time and mg, and the name of one you typed yourself) and the add-on's settings (bedtime, half-life, the limits and the reminder). Nothing about them is sent anywhere | `%APPDATA%\Poni\` (`data.json` and `settings.json`; on a Mac, `~/Library/Application Support/Poni/`) |
 | Lyrics cache and a log file (the log names songs that were looked up, to help fix problems) | `%LOCALAPPDATA%\Poni\` |
+| Clipboard pins in the Windows fork | `%LOCALAPPDATA%\Poni\clipboard-pins\` |
 | IELTS (versions 0.2.16 to 0.2.32): Oyen's voice clips and your answer being recorded, only while a session runs, each deleted once used | `%LOCALAPPDATA%\Poni\ielts\` (on a Mac, `~/Library/Caches/Poni/ielts/`) |
 | Meeting notes: a meeting's recording, from Take notes until its notes are saved (or you throw it away) | `%LOCALAPPDATA%\Poni\notes\` (on a Mac, `~/Library/Caches/Poni/notes/`) |
 | Meeting notes: the notes and transcripts Oyen wrote, as Markdown files, until you delete them | `Documents\Oyenza Studio\Notes\` (on a Mac, `~/Documents/Oyenza Studio/Notes/`) |
