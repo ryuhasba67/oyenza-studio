@@ -2,13 +2,11 @@
 
 ## Bàn giao hiện tại · 30/12/2026
 
-**Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
+**Đã đóng gói Windows x64 0.2.35 trên `latest` cục bộ.** Tag `v0.2.35` trỏ tới `36b3714` trên `feature/clipboard-pins`. Gói Setup, Portable và SHA-256 nằm trong [builds/0.2.35](builds/0.2.35/). [Ghi chú phát hành](docs/release-notes/v0.2.35.md). Các mốc 0.2.35–0.2.39 bên dưới là kế hoạch ban đầu. Lần phát hành này gom các thay đổi đã hoàn thành từ nhánh thử `feature/settings-backup` và ghim Clipboard vào một bản 0.2.35.
 
-**Nhánh kiểm thử Windows [`feature/settings-backup`](https://github.com/ryuhasba67/oyenza-studio/tree/feature/settings-backup)** chứa mã đến mốc 0.2.38 (`f17417a`). Các nhánh trước theo thứ tự là `feature/remove-japanese` (`1b94039`), `perf/idle-windows` (`d23fd65`), `feature/search-start` (`f9bfeb9`) và `feature/automatic-savings` (`77b528e`). Nhánh `latest` vẫn ở `e4b89bb`. Chỉ chia sẻ nhánh thử. Chưa tăng phiên bản hay đóng gói bản mới.
+**Đang chờ công khai.** Khi bàn giao, GitHub trả HTTP 401 cho GitHub CLI, Git không có thông tin đăng nhập. `origin/latest` vẫn ở `e4b89bb`, bản công khai gần nhất là [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34). Cần xác minh lại GitHub trước khi tiếp tục. Đẩy đồng thời `latest` và tag, tạo bản nháp, đối chiếu cả ba tệp và đánh dấu bản ổn định mới nhất theo [quy trình cập nhật](docs/updates.md).
 
-**Đang làm trên `feature/clipboard-pins` cục bộ** từ `origin/feature/settings-backup` (`fdda6ab`), mã đến `89096f9`. Đã thêm ghim Clipboard, sửa bài kiểm thử Portable và dock, sửa cách đóng Phone Drop và trả lỗi khi không tạo được chứng chỉ ghép nối. Đã fetch lại origin. Không có nhánh `release`. `latest` khớp `origin/latest` tại `e4b89bb`. Chưa tích hợp, tăng phiên bản, đóng gói hoặc đẩy nhánh này.
-
-**Bước tiếp theo** là thử ghim, khởi động lại và dán trên Windows có hồ sơ người dùng đầy đủ, chạy lại các ca DPAPI, DTLS và mạng cục bộ. Tiếp tục kiểm thử 0.2.39, nhất là khôi phục thiết lập, tài nguyên lúc nghỉ và cập nhật từ 0.2.34 khi có bản mới hơn theo [kênh riêng](docs/updates.md).
+**Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
 ### Phạm vi đã chốt
 
@@ -74,6 +72,14 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 30/12/2026 · Đóng gói Windows 0.2.35
+
+- [x] Dựng Windows GNU x64 với Cargo khóa phụ thuộc. Dùng SDK cục bộ, quy trình NSIS của R30 và chứng chỉ tự ký tạm thời vì máy thiếu Inno Setup. Giữ định danh gói và quyền đọc thông báo. Không cài chứng chỉ lên máy đang chạy.
+- [x] Giải nén lại Setup và Portable. Kiểm tra chữ ký MSIX, chứng chỉ, metadata 0.2.35.0, tệp thông báo bản quyền và cùng SHA-256 của `poni.exe` là `7f544213c8d5e0bd5905e5002652c05385bb624bc6a454b3849d544a112befa5`. Setup 3.814.282 byte, Portable 3.563.505 byte.
+- [x] Bản 0.2.35 đạt 73/73 cảnh Glass sáng và 73/73 Oyen trên GPU. Dùng trình cập nhật Portable của 0.2.34 trong thư mục thử, mô phỏng dừng và mở lại ứng dụng. Gói 0.2.35 thay đúng tệp, giữ nguyên settings mẫu. Chạy bản sau nâng cấp đạt 73/73 Glass đổi sáng/tối. Sáu ca kiểm thử Portable đạt.
+- [x] Kiểm thử workspace trên phiên bản mới vẫn có 1.182 đạt, 18 lỗi, 25 bỏ qua. Chạy riêng 11 bài giao diện Windows đạt đủ. Các giới hạn DPAPI, DTLS, mạng cục bộ được ghi bên dưới và trong ghi chú phát hành.
+- [ ] Xác minh GitHub Releases, SHA-256 của tệp công khai và cập nhật trong ứng dụng từ 0.2.34 cho cả hai gói.
 
 ## Nhật ký 30/12/2026 · Ghim Clipboard và rà soát Windows
 
