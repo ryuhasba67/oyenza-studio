@@ -26,6 +26,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+mod wake;
+
 /// The page the phone opens.
 pub const PAGE_HTML: &str = include_str!("page.html");
 
@@ -148,6 +151,8 @@ pub struct Server {
     shared: Arc<Shared>,
     addr: SocketAddr,
     accept: Option<JoinHandle<()>>,
+    #[cfg(windows)]
+    wake: Arc<wake::Event>,
 }
 
 impl Server {
@@ -168,8 +173,22 @@ impl Server {
             last_request: Mutex::new(Instant::now()),
         });
         let s = shared.clone();
-        let accept = thread::Builder::new().name("phone-drop".into()).spawn(move || accept_loop(listener, s))?;
-        Ok(Server { shared, addr, accept: Some(accept) })
+        #[cfg(windows)]
+        let wake = Arc::new(wake::Event::new(&listener)?);
+        #[cfg(windows)]
+        let ready = wake.clone();
+        let accept = thread::Builder::new().name("phone-drop".into()).spawn(move || {
+            #[cfg(windows)]
+            let incoming = ready.incoming(&listener, &s.stop);
+            #[cfg(not(windows))]
+            let incoming = listener.incoming();
+            accept_loop(incoming, &s);
+        })?;
+        Ok(Server {
+            shared, addr, accept: Some(accept),
+            #[cfg(windows)]
+            wake,
+        })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -222,7 +241,10 @@ impl Server {
             return;
         }
         self.shared.answered.notify_all();
-        // Wake the blocking accept() with a connection of our own.
+        // A firewall or a disconnected adapter can block a connection to ourselves.
+        #[cfg(windows)]
+        self.wake.signal();
+        #[cfg(not(windows))]
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(500));
         if let Some(h) = self.accept.take() {
             let _ = h.join();
@@ -246,8 +268,8 @@ impl Drop for Server {
     }
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
-    for conn in listener.incoming() {
+fn accept_loop(incoming: impl Iterator<Item = io::Result<TcpStream>>, shared: &Arc<Shared>) {
+    for conn in incoming {
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
@@ -900,6 +922,22 @@ mod tests {
         assert_eq!(json(&f.request("GET", &p("info"), b"").1)["generation"].as_u64(), Some(generation));
         f.server().set_offer(vec![shelf.join("Résumé.pdf")]);
         assert_eq!(json(&f.request("GET", &p("info"), b"").1)["generation"].as_u64(), Some(generation + 1));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stopping_an_idle_listener_needs_no_connection() {
+        // No phone or successful loopback connection is required to close
+        // the panel. Bound the wait so a broken wakeup cannot hang the suite.
+        let mut fixture = Fixture::new("idle-stop");
+        let server = fixture.server.take().unwrap();
+        let (tx, rx) = channel();
+        let worker = thread::spawn(move || {
+            server.stop();
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(3)).expect("idle listener did not stop");
+        worker.join().unwrap();
     }
 
     #[test]

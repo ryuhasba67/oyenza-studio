@@ -26,6 +26,8 @@ ruzstd = "0.9"
 # ours. On Windows its DTLS runs on the system's own crypto (CNG), so no C
 # library is built into poni.exe; elsewhere (Linux tests) on RustCrypto.
 [target.'cfg(windows)'.dependencies]
+# Reuse poni's WinSock bindings to wake the listener even if loopback is blocked.
+windows = { version = "=0.58.0", features = ["Win32_Networking_WinSock"] }
 str0m = { version = "0.24.1", default-features = false, features = ["wincrypto"] }
 
 [target.'cfg(not(windows))'.dependencies]

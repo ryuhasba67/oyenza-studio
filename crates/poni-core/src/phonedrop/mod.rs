@@ -16,8 +16,8 @@
 //!   files land under the names the person saw (made safe for Windows);
 //! * a transfer arrives whole or not at all (staged, then moved into place).
 //!
-//! Everything here uses `std` only, so the whole server runs in the tests on
-//! any OS. The Windows crate picks the address, makes the secret and the
+//! The server uses `std` sockets with a WinSock wake event on Windows.
+//! The Windows app picks the address, makes the secret and the
 //! inbox folder, and shows the questions on the island.
 
 pub mod http;
