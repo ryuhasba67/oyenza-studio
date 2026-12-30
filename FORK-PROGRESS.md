@@ -4,9 +4,9 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Nhánh cục bộ `feature/search-start`** tiếp tục mốc 0.2.36 từ `perf/idle-windows` (`d23fd65`) sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+**Nhánh cục bộ `feature/automatic-savings`** tiếp tục mốc 0.2.37 từ `feature/search-start` (`f9bfeb9`) sau `perf/idle-windows` (`d23fd65`) sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
 
-**Bước tiếp theo** là thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
+**Bước tiếp theo** là Settings và sao lưu trên máy. Khi có Windows cần thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
 
 ### Phạm vi đã chốt
 
@@ -52,8 +52,9 @@
 
 ### 0.2.37 · Tiết kiệm tài nguyên tự động
 
-- [ ] Thêm công tắc tự động. Giảm hiệu ứng khi dùng pin, dừng trang trí liên tục khi tiết kiệm pin, ưu tiên game và giữ Game Overlay.
-- [ ] Tận dụng tín hiệu nguồn, game, khóa và màn hình hiện có. Tạm dừng tác vụ thừa và khôi phục đúng khi quay lại. Giữ độ phản hồi chuột và bàn phím.
+- [x] Thêm công tắc tự động. Giảm hiệu ứng khi dùng pin, dừng trang trí liên tục khi tiết kiệm pin, ưu tiên game và giữ Game Overlay.
+- [x] Tận dụng tín hiệu nguồn, game, khóa và màn hình hiện có để tạm dừng và khôi phục hiệu ứng.
+- [ ] Kiểm tra trên Windows khi rút sạc, cắm lại, khóa máy, tắt màn hình, vào và thoát game. Đo độ phản hồi chuột và bàn phím.
 
 ### 0.2.38 · Settings và sao lưu
 
@@ -65,6 +66,11 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 0.2.37 · 30/12/2026 · Cục bộ
+
+- Công tắc Automatic power saving mặc định tắt. Khi bật, dùng pin hoặc có game phía trước sẽ dừng hiệu ứng liên tục của Aura, trang trí mùa, Oyen và thanh nhạc, tạm ngừng chụp hình nền Glass. Hoãn làm mới thời tiết khi chơi game. Nhận diện game khi tắt Overlay cũng hoạt động độc lập với bộ đếm FPS. Dùng lại sự kiện có sẵn, không thêm luồng hay bộ hẹn giờ.
+- Linux đạt 808 bài, một bài bỏ qua theo khai báo. Mô phỏng riêng 128 tổ hợp nguồn điện, game, Overlay, tiết kiệm và trạng thái vắng mặt bằng hai hàm trích từ mã ứng dụng. Kiểm tra chéo Windows gồm mã kiểm thử đạt, 403 cảnh báo. Notices đạt. Cần đo trên Windows thật.
 
 ## Nhật ký 0.2.36 · 30/12/2026 · Cục bộ
 

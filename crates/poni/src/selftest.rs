@@ -387,6 +387,7 @@ fn fake_game(scene: Scene, system: &mut Monitor) -> GameState {
         }
     }
     GameState {
+        detected: in_front,
         active: in_front,
         reading: in_front,
         app: in_front.then(|| "Harbor Racers".to_string()),

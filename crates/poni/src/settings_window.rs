@@ -289,6 +289,7 @@ pub enum Key {
     GlowWidth,
     GlowSpeed,
     GameDetect,
+    AutoPowerSaving,
     Dock,
     DockEdge,
     DockMonitors,
@@ -633,6 +634,9 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     ],
                 ),
                 Block::Group(Some("Where it shows"), shows),
+                Block::Group(Some("Performance"), vec![
+                    switch(Key::AutoPowerSaving, "Automatic power saving", Some("Reduce effects on battery and during games"), s.auto_power_saving),
+                ]),
             ]
         }
         Section::Taskbar => {
@@ -982,6 +986,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::GameCpuTemp => s.game_cpu_temp = !s.game_cpu_temp,
         Key::GameRam => s.game_ram = !s.game_ram,
         Key::GameStats => s.game_stats = !s.game_stats,
+        Key::AutoPowerSaving => s.auto_power_saving = !s.auto_power_saving,
         Key::Dock => s.dock = !s.dock,
         Key::DockEdge => if let Act::Pick(i) = act {
             use poni_core::settings::DockEdge;
@@ -2281,6 +2286,31 @@ mod tests {
         assert_eq!((s.expanded_width, s.pomodoro.focus_min, s.prayer.remind_before_min), (480.0, 1, 0));
         // Minutes go by five, and by one below five.
         assert_eq!((step_min(25, -1, 1, 180), step_min(5, -1, 1, 180), step_min(3, 1, 1, 180), step_min(5, 1, 1, 180)), (20, 4, 4, 10));
+    }
+
+    #[test]
+    fn automatic_savings_follow_power_and_games_without_disabling_the_overlay() {
+        let mut st = state();
+        st.power.has_battery = true;
+        st.power.on_ac = false;
+        assert!(!st.saving_effects());
+        apply(&mut st, Key::AutoPowerSaving, Act::Toggle);
+        assert_eq!(row(Section::Island, &st, Key::AutoPowerSaving).unwrap().ctl, Ctl::Switch(Some(true)));
+        assert!(st.saving_effects());
+        st.power.on_ac = true;
+        assert!(!st.saving_effects());
+        let awake = poni_core::sysmon::Rest { away: false, saver: false };
+        st.game.detected = true;
+        assert!(st.saving_effects());
+        assert!(!st.game.should_read(awake));
+        st.game.active = true;
+        assert!(st.saving_effects() && st.game.should_read(awake));
+        st.game.active = false;
+        st.game.detected = false;
+        assert!(!st.saving_effects());
+        apply(&mut st, Key::AutoPowerSaving, Act::Toggle);
+        st.power.saver = true;
+        assert!(st.saving_effects());
     }
 
     #[test]

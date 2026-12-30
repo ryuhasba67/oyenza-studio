@@ -427,7 +427,7 @@ pub(crate) fn night(st: &AppState) -> bool {
 /// Oyen at rest in the idle pill; he follows the cursor while it hovers.
 fn draw_oyen_rest(ui: &mut Ui, st: &AppState, body: Rect, cx: f32, w: f32, bar_y: f32) {
     let look = ui.input.mouse.map(|p| (p.x - body.center().x) / (body.w / 2.0));
-    let (frame, moving) = oyen::rest((!ui.input.still).then_some(st.now), night(st), look);
+    let (frame, moving) = oyen::rest((!ui.input.still && !st.saving_effects()).then_some(st.now), night(st), look);
     if moving {
         ui.request_live();
     }
@@ -458,7 +458,7 @@ fn draw_mascot_clock(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let bar_y = body.bottom() - 5.0;
     let playing = st.media.as_ref().is_some_and(|media| media.is_playing());
     if playing {
-        st.ui.notes.step(st.now, !st.power.saver);
+        st.ui.notes.step(st.now, !ui.input.still && !st.saving_effects());
         let sky = Rect::new(body.x + 2.0, body.y + 1.0, 58.0, body.h - 1.0);
         oyen::singing(ui.c, &st.ui.notes, st.now, Point::new(cx + 4.0, bar_y), sky, OYEN_MEDIA_W, crate::seasonal::Season::of(st.settings.theme));
         let eq = Rect::new(body.right() - 46.0, cy - 9.0, 24.0, 18.0);

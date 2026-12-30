@@ -2365,7 +2365,7 @@ impl App {
                 tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
             }
         }
-        let playing = !self.reduce_motion && !self.locked && !self.display_off && !self.st.power.saver && self.st.media.as_ref().is_some_and(|m| m.is_playing());
+        let playing = !self.reduce_motion && !self.locked && !self.display_off && !self.st.saving_effects() && self.st.media.as_ref().is_some_and(|m| m.is_playing());
         for d in &mut self.dock_windows {
             d.update_status(self.st.volume, self.st.power);
             d.update_theme(self.st.accent, self.st.settings.theme, self.glass.app_light);
@@ -3021,7 +3021,8 @@ impl App {
                 self.stop_notify();
             }
         }
-        if before.game_fps != self.st.settings.game_fps || before.game_stats != self.st.settings.game_stats || before.game_detect != self.st.settings.game_detect {
+        if before.game_fps != self.st.settings.game_fps || before.game_stats != self.st.settings.game_stats || before.game_detect != self.st.settings.game_detect
+            || before.auto_power_saving != self.st.settings.auto_power_saving {
             self.sync_game();
         }
         if self.st.game.reading && before.game_cpu_temp != self.st.settings.game_cpu_temp {
@@ -3308,7 +3309,7 @@ impl App {
             AppEvent::Foreground => {
                 self.dock_policy_dirty = true;
                 self.request_frame();
-                if self.st.settings.game_stats {
+                if self.st.settings.game_stats || self.st.settings.auto_power_saving {
                     self.sync_game();
                 }
                 self.start_raises();
@@ -3677,8 +3678,8 @@ impl App {
         // game engines, with explicit exclusions for ordinary fullscreen apps.
         let in_front = services::fullscreen::fullscreen_pid().or_else(services::fullscreen::foreground_pid);
         use poni_core::settings::GameDetect;
-        let want = self.st.settings.game_stats
-            && !self.st.settings.hide_in_fullscreen
+        let overlay = self.st.settings.game_stats && !self.st.settings.hide_in_fullscreen;
+        self.st.game.detected = (overlay || self.st.settings.auto_power_saving)
             && self.selftest.is_none()
             && in_front.is_some_and(|pid| {
                 !services::sysmon::is_not_a_game(pid)
@@ -3688,6 +3689,7 @@ impl App {
                             && (services::sysmon::windows_knows_game(pid) || services::sysmon::has_game_engine(pid)))
                         || (self.fullscreen_on && self.st.settings.game_detect == GameDetect::Any))
             });
+        let want = overlay && self.st.game.detected;
         let pid = in_front.filter(|_| want);
         if pid != self.game_pid {
             // The FPS trace belongs to one PID, even on a game-to-game switch.
@@ -4048,6 +4050,7 @@ impl App {
             }
         }
         if self.selftest.is_none() && !self.locked && !self.display_off && !self.st.power.saver && !self.fullscreen_hidden
+            && !(self.st.settings.auto_power_saving && self.st.game.detected)
             && ((!self.expanded && !self.st.media.as_ref().is_some_and(|m| m.is_playing())) || (self.expanded && self.st.page == PageKind::Oyenza)) {
             services::weather::refresh_if_due(self.sink.clone());
         }
@@ -4233,7 +4236,8 @@ impl App {
         let show_season = season != crate::seasonal::Season::None && !hidden_idle
             && !self.locked && !self.display_off && !self.st.power.saver
             && !self.expanded && self.mode != GAME_READOUT && body.h <= 60.0;
-        let season_live = show_season && !self.input.still;
+        let still_decor = self.input.still || self.st.saving_effects();
+        let season_live = show_season && !still_decor;
         let floating = self.island.floating();
         // Software renderer: what of the floating island's hit area isn't
         // drawn (the gap above it) is painted at 1/255 (see hit_mask_for).
@@ -4277,6 +4281,7 @@ impl App {
             && !self.locked
             && !self.display_off
             && !self.fullscreen_on
+            && !self.st.saving_effects()
             && matches!(self.gfx.renderer(), crate::gfx::Renderer::Gpu { .. });
         self.glass.sync(copy_on, self.hwnd, &self.sink, self.monitor.handle, window_px, &mut self.gfx);
         let mut glass_moving = false;
@@ -4304,7 +4309,7 @@ impl App {
                     canvas.fill_rect(r, Color::black(1.0 / 255.0));
                 }
                 let glow = !hidden_idle && self.st.settings.glow != GlowStyle::Off;
-                let decor_time = if self.input.still { 0.0 } else { now };
+                let decor_time = if still_decor { 0.0 } else { now };
                 let backlight = glow && self.st.settings.glow == GlowStyle::Aura && canvas.on_gpu();
                 if backlight {
                     canvas.aura(&poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, decor_time));
@@ -4464,8 +4469,8 @@ impl App {
         // n-th refresh (the equalizer near 60 fps, a drifting progress bar
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
-        let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let glow_live = self.shown && !hidden_idle && !self.fullscreen_hidden && !self.input.still
+        let eq_live = ambient_ok && !still_decor && activities::is_live(&self.mode, &self.st);
+        let glow_live = self.shown && !hidden_idle && !self.fullscreen_hidden && !still_decor
             && !matches!(self.st.settings.glow, GlowStyle::Off | GlowStyle::Steady);
         let drift_live = ambient_ok && (ui_live || glow_live);
         self.glass_moving = glass_moving;
@@ -4602,7 +4607,8 @@ impl App {
         // display events ask for a frame, which picks them up again).
         let singing = self.mode == Mode::Activity(activities::Activity::Media);
         let watched = visible && !((pill::on(self.st.settings.theme) || singing) && (self.locked || self.display_off));
-        if let Some(t) = activities::next_wake(&self.mode, &self.st, self.input.still).filter(|_| watched) {
+        let still_decor = self.input.still || self.st.saving_effects();
+        if let Some(t) = activities::next_wake(&self.mode, &self.st, still_decor).filter(|_| watched) {
             consider(t);
         }
         if let Mode::Expanded(p) = self.mode {
@@ -4610,7 +4616,7 @@ impl App {
             // page's countdown ticks every second); the lock and display
             // events ask for a frame, which picks them up again.
             let away = self.locked || self.display_off;
-            if let Some(t) = pages::next_wake(p, &self.st, self.input.still).filter(|_| visible && !away) {
+            if let Some(t) = pages::next_wake(p, &self.st, still_decor).filter(|_| visible && !away) {
                 consider(t + 0.005);
             }
         }

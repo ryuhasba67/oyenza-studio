@@ -132,7 +132,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
     let art = Rect::new(body.x + ART_INSET, cy - ART / 2.0, ART, ART);
     draw_art(ui, st, art, lerp(PAUSED_ART, 1.0, level));
     // The bars keep moving while they sink at a pause; on battery saver they stand.
-    let moving = (playing || level > 0.0) && !st.power.saver;
+    let moving = (playing || level > 0.0) && !ui.input.still && !st.saving_effects();
     let eq_x = body.right() - EQ_RIGHT - EQ_W;
     // The open card's equalizer colour, so the bars keep it through a morph.
     let bars = super::music::eq_color(accent, ui.c.look().light);
@@ -172,7 +172,7 @@ pub(crate) fn fit_w() -> f32 {
 /// still and the pill draws only when its text changes.
 pub fn is_live(st: &AppState) -> Option<bool> {
     let playing = st.media.as_ref().is_some_and(|m| m.is_playing());
-    Some(playing && !st.power.saver)
+    Some(playing && !st.saving_effects())
 }
 
 /// The next line and the end of the peek (the line takes over from the

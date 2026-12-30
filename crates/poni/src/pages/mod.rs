@@ -678,7 +678,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     if crate::oyen::on(st.settings.theme) && oyen_cx - OYEN_W / 2.0 > tabs_end + 12.0 {
         // Eyes on the cursor while it is over the island; asleep at night.
         let look = ui.input.mouse.map(|p| ((p.x - r.center().x) / (r.w / 2.0)).clamp(-1.0, 1.0));
-        let (frame, moving) = crate::oyen::rest((!ui.input.still).then_some(st.now), st.local.hour < 5, look);
+        let (frame, moving) = crate::oyen::rest((!ui.input.still && !st.saving_effects()).then_some(st.now), st.local.hour < 5, look);
         if moving {
             ui.request_live();
         }
@@ -752,7 +752,7 @@ fn draw_oyen_tab(ui: &mut Ui, st: &AppState, row: Rect, tab: Rect) {
     let c = Point::new(tab.x + TAB_W / 2.0, row.center().y);
     let look = ui.input.mouse.filter(|m| row.contains(*m)).map(|m| ((m.x - c.x) / (row.w / 2.0)).clamp(-1.0, 1.0));
     let clip = Rect::new(tab.x, tab.y, TAB_W, tab.h);
-    if crate::oyen::tab(ui.c, c, OYEN_TAB_W, clip, (!ui.input.still).then_some(ui.now), st.ui.oyen_tab, crate::activities::night(st), look) {
+    if crate::oyen::tab(ui.c, c, OYEN_TAB_W, clip, (!ui.input.still && !st.saving_effects()).then_some(ui.now), st.ui.oyen_tab, crate::activities::night(st), look) {
         ui.request_anim();
     }
 }

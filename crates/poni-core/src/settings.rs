@@ -366,6 +366,7 @@ pub struct Settings {
     pub aura_rgb: [u8; 3],
     #[serde(default)]
     pub game_detect: GameDetect,
+    pub auto_power_saving: bool,
     /// The dock of pinned apps at the bottom of the screen (fork, beta).
     #[serde(default)]
     pub dock: bool,
@@ -583,6 +584,7 @@ impl Default for Settings {
             aura_color: AuraColor::Theme,
             aura_rgb: [195, 152, 255],
             game_detect: GameDetect::Normal,
+            auto_power_saving: false,
             dock: false,
             dock_options: DockOptions::default(),
             glow_width: GlowWidth::Normal,
@@ -764,6 +766,15 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_savings_are_opt_in_and_do_not_change_game_settings() {
+        let mut s: Settings = serde_json::from_str(r#"{"game_stats":true,"hide_in_fullscreen":false}"#).unwrap();
+        assert!(!s.auto_power_saving);
+        s.auto_power_saving = true;
+        let loaded = serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap().sanitized();
+        assert!(loaded.auto_power_saving && loaded.game_stats && !loaded.hide_in_fullscreen);
+    }
 
     #[test]
     fn start_pins_are_optional_and_independent_of_the_taskbar() {

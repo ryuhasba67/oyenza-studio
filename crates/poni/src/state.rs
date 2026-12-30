@@ -404,6 +404,8 @@ pub enum FpsAccess {
 /// (`activities::Activity::Game`) and the System page's Games view.
 #[derive(Clone, Debug, Default)]
 pub struct GameState {
+    /// Automatic savings also follows games with the overlay switched off.
+    pub detected: bool,
     /// Show over games is on and a detected game is in front.
     pub active: bool,
     /// Sampling pauses at rest without changing the layout.
@@ -996,6 +998,11 @@ impl AppState {
     /// The Script reader add-on is on: the Script tab shows.
     pub fn script_on(&self) -> bool {
         self.addon(poni_core::addons::SCRIPT_READER.id) == AddonStatus::Ready
+    }
+
+    /// Decorative effects only. Keep actual battery saver separate for game counters.
+    pub fn saving_effects(&self) -> bool {
+        self.power.saver || (self.settings.auto_power_saving && (self.game.detected || (self.power.has_battery && !self.power.on_ac)))
     }
 
     /// The System add-on is on: the System tab shows.
