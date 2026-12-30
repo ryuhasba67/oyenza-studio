@@ -7,13 +7,50 @@ on:
     branches: [main, "store-*"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Optional personal Windows build number (leave empty for Store)
+        type: string
+        required: false
 
 concurrency:
   group: store-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  fork:
+    if: inputs.revision != ''
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare tools and test the Windows UI
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($case in 'notch_search_keys_and_full_row_hover', 'noel_snow_tracks_the_dock_without_moving_its_buttons', 'hidden_items_rapid_toggle_during_close', 'dock_interaction_and_rendering') {
+            cargo test --locked -p poni --release $case -- --ignored --test-threads=1
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Build Windows Setup and Portable
+        shell: powershell
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: ./tools/package_fork.ps1 -Revision $env:REVISION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oyenza-windows
+          path: dist/R*/
+          if-no-files-found: error
+
   msix:
+    if: inputs.revision == ''
     name: Build, install and self-test the Store package (Windows)
     runs-on: windows-2025
     steps:
@@ -22,7 +59,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release
-        run: cargo build -p poni --release
+        run: cargo build --locked -p poni --release
 
       - name: Version (from Cargo.toml)
         shell: pwsh
@@ -39,9 +76,6 @@ jobs:
           ./tools/make_msix.ps1 -Exe target\release\poni.exe -Version $env:PONI_VERSION -OutDir dist
 
       - name: Install it and self-test it inside the package
-        # Fork: the test copy is made before the self-test runs, and the fork's
-        # extra tabs can fail its screenshot checks, so don't stop here.
-        continue-on-error: true
         shell: powershell
         run: ./tools/ci-msix-test.ps1 -Msix "dist\Oyenza-Studio-$env:PONI_VERSION.msix" -Out msix-out -TestCopy test-copy
 

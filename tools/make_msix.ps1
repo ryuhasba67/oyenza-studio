@@ -34,9 +34,9 @@ function Invoke-Tool([string]$tool, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$(Split-Path -Leaf $tool) failed with exit code $LASTEXITCODE" }
 }
 
-# The Store wants major.minor.build.0 (it keeps the last number for itself).
+# Store builds supply three components. The sideloaded fork supplies all four.
 $v = [version]$Version
-$packageVersion = "$($v.Major).$($v.Minor).$([Math]::Max($v.Build, 0)).0"
+$packageVersion = "$($v.Major).$($v.Minor).$([Math]::Max($v.Build, 0)).$([Math]::Max($v.Revision, 0))"
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path

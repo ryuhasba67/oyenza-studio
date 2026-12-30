@@ -51,7 +51,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release
-        run: cargo build -p poni --release
+        run: cargo build --locked -p poni --release
 
       - name: Upload poni.exe
         uses: actions/upload-artifact@v4
@@ -90,7 +90,7 @@ jobs:
           save-if: false
 
       - name: Unit tests
-        run: cargo test --workspace --release
+        run: cargo test --locked --workspace --release
 
       # Runs one more test from the build above, so it stays on this machine.
       - name: Apple Music's own slider and back button (a stand-in window)

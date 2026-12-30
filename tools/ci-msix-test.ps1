@@ -115,7 +115,7 @@ if ($TestCopy) {
     "test copy: $((Get-ChildItem $TestCopy).Name -join ', ')"
 }
 $pkg = Get-AppxPackage -Name $identity.Name
-if (-not $pkg) { throw "$($identity.Name) is not installed after Add-AppxPackage" }
+if (-not $pkg -or [version]$pkg.Version -ne [version]$identity.Version) { throw "Expected $($identity.Name) $($identity.Version) after Add-AppxPackage" }
 "installed: $($pkg.PackageFullName)"
 "  at $($pkg.InstallLocation)"
 $aumid = "$($pkg.PackageFamilyName)!Poni"

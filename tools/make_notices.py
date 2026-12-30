@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the "Rust crates built into poni.exe" part of THIRD-PARTY-NOTICES.txt.
+"""Write the font and Rust dependency sections of THIRD-PARTY-NOTICES.txt.
 
 Usage:
     python3 tools/make_notices.py            # rewrite that part
@@ -22,6 +22,7 @@ and Unicode notices are written by hand). Needs cargo and the crate sources
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import textwrap
@@ -30,6 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOTICES = os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt")
 TARGET = "x86_64-pc-windows-msvc"
 RULE = "-" * 78
+FONT_HEADING = "Oyenza Studio fonts"
 HEADING = "Rust crates built into poni.exe"
 # Crates without an MIT option whose notice is written by hand above the
 # heading (the script checks the notice is there).
@@ -125,15 +127,39 @@ def section(crates, head):
     return "\n".join(out) + "\n"
 
 
+def font_notices():
+    folder = Path(ROOT) / "crates/poni/res/fonts"
+    families = sorted({p.stem.split("-")[0].split("[")[0] for p in folder.glob("*.ttf")})
+    if "Outfit" not in families:
+        sys.exit("Default Outfit font missing")
+    notices = [RULE, FONT_HEADING, ""]
+    terms = None
+    for name in families:
+        path = folder / ("OFL.txt" if name == "Outfit" else f"OFL-{name.lower()}.txt")
+        text = clean(path.read_text(encoding="utf-8"))
+        header, marker, body = text.partition("This Font Software")
+        if not marker or "Copyright" not in header or "SIL OPEN FONT LICENSE Version 1.1" not in body:
+            sys.exit(f"Check font notice in {path}")
+        # The OFL copies differ in whitespace and FAQ URL scheme only.
+        current = marker + body.replace("http://scripts.sil.org/OFL", "https://scripts.sil.org/OFL")
+        if terms and terms.split() != current.split():
+            sys.exit(f"Different font terms in {path}, keep a separate copy")
+        terms = current
+        notices.extend([name, header.strip(), ""])
+    return "\n".join(notices) + "\n" + terms
+
+
 def main():
     args = sys.argv[1:]
     if args not in ([], ["--check"]):
         sys.exit(__doc__)
     with open(NOTICES, encoding="utf-8") as f:
         current = f.read()
-    cut = current.find(RULE + "\n" + HEADING + "\n")
+    cut = current.find(RULE + "\n" + FONT_HEADING + "\n")
+    if cut < 0:
+        cut = current.find(RULE + "\n" + HEADING + "\n")
     head = current if cut < 0 else current[:cut]
-    wanted = head.rstrip("\n") + "\n\n" + section(linked_crates(), head)
+    wanted = head.rstrip("\n") + "\n\n" + font_notices() + "\n" + section(linked_crates(), head)
     if args == ["--check"]:
         if wanted != current:
             sys.exit("THIRD-PARTY-NOTICES.txt is out of date: run python3 tools/make_notices.py")

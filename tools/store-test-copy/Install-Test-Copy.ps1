@@ -7,7 +7,7 @@
 # installing apps (Local Machine > Trusted People). Its private key was thrown
 # away with the CI run, so nothing else can ever be signed with it.
 # Windows PowerShell 5.1: the Appx cmdlets don't load in PowerShell 7.
-param([switch]$TrustOnly)
+param([switch]$TrustOnly, [version]$ExpectedVersion)
 
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
@@ -22,6 +22,17 @@ if ($TrustOnly) {
 $msix = Get-ChildItem -Path $here -Filter "Oyenza-Studio-*-test.msix" | Select-Object -First 1
 if (-not $msix -or -not (Test-Path $cer)) {
     throw "Run this from the unzipped oyenza-studio-test-copy folder: it needs the .msix and oyenza-studio-test.cer next to it."
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
+try {
+    $reader = New-Object IO.StreamReader($archive.GetEntry("AppxManifest.xml").Open())
+    try { $identity = ([xml]$reader.ReadToEnd()).Package.Identity } finally { $reader.Dispose() }
+} finally { $archive.Dispose() }
+if ($identity.Name -ne "JatevoLabs.OyenzaStudio") { throw "Unexpected package identity" }
+if ($ExpectedVersion) {
+    $expected = "$($ExpectedVersion.Major).$($ExpectedVersion.Minor).$($ExpectedVersion.Build).$([Math]::Max(0, $ExpectedVersion.Revision))"
+    if ($identity.Version -ne $expected) { throw "Setup and MSIX versions differ" }
 }
 $thumb = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $cer).Thumbprint
 if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumb")) {
@@ -50,7 +61,7 @@ try {
     Add-AppxPackage -Path $msix.FullName -DependencyPath $vclibs -ForceApplicationShutdown -ForceUpdateFromAnyVersion
 }
 $pkg = Get-AppxPackage -Name "JatevoLabs.OyenzaStudio"
-if (-not $pkg) { throw "The test copy didn't install." }
+if (-not $pkg -or [version]$pkg.Version -ne [version]$identity.Version) { throw "Windows did not install the expected package version." }
 "Installed $($pkg.Version). Starting it."
 Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!Poni"
 ""
