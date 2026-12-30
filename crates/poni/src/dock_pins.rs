@@ -126,18 +126,19 @@ fn portable_ids_remain_paths_and_packaged_ids_stay_in_apps_folder() {
     }
 }
 
-pub(crate) fn installed_apps() -> Vec<crate::services::search::Entry> {
+pub(crate) fn installed_apps() -> Option<Vec<crate::services::search::Entry>> {
     use crate::services::search::{Entry, Kind};
     use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems};
     let mut out = Vec::new();
     unsafe {
-        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None) else { return out };
-        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None) else { return None };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return None };
         loop {
             let mut batch = [None];
             let mut fetched = 0;
-            if items.Next(&mut batch, Some(&mut fetched)).is_err() || fetched == 0 { break; }
-            let Some(item) = batch[0].take() else { break };
+            items.Next(&mut batch, Some(&mut fetched)).ok()?;
+            if fetched == 0 { break; }
+            let item = batch[0].take()?;
             let Some(name) = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(take_string) else { continue };
             let Some(path) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok().and_then(take_string) else { continue };
             let id = path.strip_prefix(APPS_PARSING).unwrap_or(&path);
@@ -146,7 +147,7 @@ pub(crate) fn installed_apps() -> Vec<crate::services::search::Entry> {
             }
         }
     }
-    out
+    Some(out)
 }
 
 fn entry(list: &[u8]) -> Option<String> {

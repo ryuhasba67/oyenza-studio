@@ -2255,9 +2255,11 @@ impl App {
         if !self.dock_tried {
             self.dock_tried = true;
             if options.start && !self.in_selftest && !self.locked && !self.display_off {
-                services::search::start(self.sink.clone());
                 if !dock_host::dock_start::has_snapshot() {
+                    services::search::connect(self.sink.clone());
                     dock_host::dock_start::refresh(self.sink.clone(), options);
+                } else {
+                    services::search::start(self.sink.clone());
                 }
             }
             self.dock_windows.clear();
@@ -3976,7 +3978,10 @@ impl App {
             self.st.ui.clips.close();
         }
         let search_open = self.expanded && self.st.page == PageKind::Search && !self.in_selftest;
-        if search_open && !self.search_open { services::search::start(self.sink.clone()); }
+        if search_open && !self.search_open {
+            services::search::start(self.sink.clone());
+            services::search::files(&self.st.ui.search_input);
+        }
         self.search_open = search_open;
         if self.expanded && self.st.page == PageKind::Control && !self.in_selftest {
             services::control::start(self.sink.clone());

@@ -78,6 +78,9 @@ mod dock_pins;
 mod dock_jump;
 #[cfg(windows)]
 mod services;
+#[cfg(all(test, not(windows)))]
+#[path = "services/search/index.rs"]
+mod search_index;
 #[cfg(windows)]
 mod settings_host;
 #[cfg(target_os = "macos")]

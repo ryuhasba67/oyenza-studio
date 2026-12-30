@@ -41,6 +41,7 @@ fn selection(hits: &[search::Entry], selected: &mut Option<(Kind, String)>, move
 fn open(st: &mut AppState, entry: &search::Entry) {
     search::open(entry);
     st.ui.search_input.clear();
+    search::files("");
     st.ui.search_selection = None;
 }
 

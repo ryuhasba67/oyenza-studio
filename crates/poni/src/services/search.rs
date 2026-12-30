@@ -4,28 +4,14 @@ use std::path::Path;
 use std::sync::{RwLock, Mutex, OnceLock};
 use crate::events::{AppEvent, EventSink};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    App,
-    Setting,
-    File,
-    ThisPc,
-}
+mod index;
+pub use index::{Entry, Kind};
+use index::{FileSearch, Index};
 
-#[derive(Clone, Debug)]
-pub struct Entry {
-    pub name: String,
-    pub kind: Kind,
-    /// A .lnk file or an `ms-settings:` address, for Explorer to open.
-    pub target: String,
-}
-
-static INDEX: RwLock<Vec<Entry>> = RwLock::new(Vec::new());
+static INDEX: RwLock<Index> = RwLock::new(Index::new());
 static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static SINK: OnceLock<EventSink> = OnceLock::new();
-#[derive(Default)]
-struct FileSearch { requested: String, completed: String, results: Vec<Entry>, working: bool }
-static FILES: Mutex<FileSearch> = Mutex::new(FileSearch { requested: String::new(), completed: String::new(), results: Vec::new(), working: false });
+static FILES: Mutex<FileSearch> = Mutex::new(FileSearch::new());
 
 const SETTINGS: &[(&str, &str)] = &[
     ("Settings", "ms-settings:"),
@@ -85,34 +71,40 @@ const SETTINGS: &[(&str, &str)] = &[
     ("Keyboard", "ms-settings:easeofaccess-keyboard"),
 ];
 
-/// Enumerate shell apps once. Re-read shortcut changes on opening Search,
-/// even when Start hasn't been opened since an app was added.
+pub fn connect(sink: EventSink) {
+    let _ = SINK.set(sink);
+}
+
+/// Search and Start refresh on open, never on a timer.
 pub fn start(sink: EventSink) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static BUSY: AtomicBool = AtomicBool::new(false);
-    let _ = SINK.set(sink);
+    connect(sink);
     if BUSY.swap(true, Ordering::AcqRel) { return; }
     if std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
         let _com = crate::services::http::MtaGuard::new();
-        INSTALLED.get_or_init(crate::dock_pins::installed_apps);
         refresh_shortcuts(&shortcuts());
         BUSY.store(false, Ordering::Release);
     }).is_err() { BUSY.store(false, Ordering::Release); }
 }
 
-static INSTALLED: OnceLock<Vec<Entry>> = OnceLock::new();
-
 pub(crate) fn refresh_shortcuts(links: &[Entry]) {
-    let Some(installed) = INSTALLED.get() else { return };
-    let mut found = links.to_vec();
-    found.extend_from_slice(installed);
-    found.sort_by_cached_key(|e| e.name.to_lowercase());
-    found.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
+    // A simultaneous Start/Search open needs only one Shell enumeration.
+    static REFRESH: Mutex<()> = Mutex::new(());
+    let Ok(_guard) = REFRESH.try_lock() else { return };
+    let installed = crate::dock_pins::installed_apps();
+    if installed.is_none() && INDEX.read().is_ok_and(|index| !index.is_empty()) {
+        return; // Explorer can be unavailable while restarting.
+    }
+    let mut found = Index::apps(links, installed.unwrap_or_default());
     for &(name, target) in SETTINGS {
         found.push(Entry { name: name.to_owned(), kind: Kind::Setting, target: target.to_owned() });
     }
     if let Ok(mut index) = INDEX.write() {
-        if index.iter().map(|e| (&e.name, &e.target)).eq(found.iter().map(|e| (&e.name, &e.target))) { return; }
+        if *index == found { return; }
+        if let Ok(mut history) = HISTORY.lock() {
+            history.retain(|e| e.kind != Kind::App || found.entries().any(|new| new.target == e.target));
+        }
         *index = found;
     }
     if let Some(sink) = SINK.get() { sink.send(AppEvent::AppsReady); }
@@ -163,7 +155,7 @@ fn scan(dir: &Path, depth: u32, out: &mut Vec<Entry>) {
 
 /// Use only an already indexed shortcut when Windows supplies no notification logo.
 pub fn shortcut(name: &str) -> Option<String> {
-    INDEX.read().ok()?.iter()
+    INDEX.read().ok()?.entries()
         .find(|e| e.kind == Kind::App && e.name.eq_ignore_ascii_case(name))
         .map(|e| e.target.clone())
 }
@@ -171,22 +163,20 @@ pub fn shortcut(name: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn seed_test_apps() {
     let mut index = INDEX.write().unwrap();
-    *index = ["Calculator", "Calendar", "Camera", "Mail", "Notes", "Paint", "Photos"].map(|name| Entry {
-        name: name.into(), target: format!("{name}.lnk"), kind: Kind::App,
-    }).to_vec();
+    *index = Index::new();
+    for name in ["Calculator", "Calendar", "Camera", "Mail", "Notes", "Paint", "Photos"] {
+        index.push(Entry {
+            name: name.into(), target: format!("{name}.lnk"), kind: Kind::App,
+        });
+    }
     index.push(Entry { name: "Clipboard history".into(), target: "ms-settings:clipboard".into(), kind: Kind::Setting });
     drop(index);
     assert_eq!(apps("C").len(), 3);
     assert_eq!(query("C", 10).len(), 5);
 }
 
-fn app_term(q: &str) -> &str {
-    q.strip_suffix(".exe").or_else(|| q.strip_suffix(".lnk")).filter(|s| !s.is_empty()).unwrap_or(q)
-}
-
 #[cfg(test)]
 pub(crate) fn index_for_test() {
-    INSTALLED.get_or_init(crate::dock_pins::installed_apps);
     refresh_shortcuts(&shortcuts());
 }
 
@@ -198,10 +188,7 @@ pub fn apps(text: &str) -> Vec<Entry> {
         return vec![Entry { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             kind: Kind::App, target: raw.to_owned() }];
     }
-    let q = raw.to_lowercase();
-    INDEX.read().map(|items| items.iter()
-        .filter(|e| e.kind == Kind::App && e.name.to_lowercase().contains(app_term(&q)))
-        .cloned().collect()).unwrap_or_default()
+    INDEX.read().map(|index| index.matches(raw, true, usize::MAX)).unwrap_or_default()
 }
 
 /// The best matches, names that begin with the text first.
@@ -216,29 +203,8 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
         let name = Path::new(raw).file_name().and_then(|n| n.to_str()).unwrap_or(raw);
         return vec![Entry { name: name.to_owned(), kind: Kind::File, target: raw.to_owned() }];
     }
-    let Ok(index) = INDEX.read() else { return Vec::new() };
-    let mut hits: Vec<(u8, usize, &Entry)> = index
-        .iter()
-        .filter_map(|e| {
-            let n = e.name.to_lowercase();
-            let term = if e.kind == Kind::App { app_term(&q) } else { &q };
-            let rank = if n == term {
-                0
-            } else if n.starts_with(term) {
-                1
-            } else if n.split_whitespace().any(|w| w.starts_with(term)) {
-                2
-            } else if n.contains(term) {
-                3
-            } else {
-                return None;
-            };
-            Some((rank, n.len(), e))
-        })
-        .collect();
-    hits.sort_by_key(|(rank, len, _)| (*rank, *len));
     let limit = limit.saturating_sub(1);
-    let mut entries: Vec<_> = hits.into_iter().take(limit).map(|(_, _, e)| e.clone()).collect();
+    let mut entries = INDEX.read().map(|index| index.matches(&q, false, limit)).unwrap_or_default();
     if let Ok(files) = FILES.lock() {
         if files.completed == q {
             // Leave room for files even when many app names match the same prefix.
@@ -258,23 +224,16 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
 /// query. No recursive file scan or polling while the page is closed.
 pub fn files(text: &str) {
     let text = text.trim().trim_matches('"').to_lowercase();
-    if text.len() < 2 || Path::new(&text).is_absolute() { return; }
     let Ok(mut state) = FILES.lock() else { return };
-    if state.requested == text { return; }
-    state.requested = text;
-    if state.working { return; }
-    state.working = true;
+    if !state.request(text) { return; }
     drop(state);
     if std::thread::Builder::new().name("poni-search-files".into()).spawn(|| {
         let _com = crate::services::http::MtaGuard::new();
         loop {
-            let request = match FILES.lock() { Ok(s) => s.requested.clone(), Err(_) => return };
-            let results = indexed_files(&request);
+            let request = match FILES.lock() { Ok(mut s) => s.pending.take(), Err(_) => return };
+            let results = request.as_deref().filter(|q| !q.is_empty()).map(indexed_files).unwrap_or_default();
             let Ok(mut state) = FILES.lock() else { return };
-            if state.requested != request { continue; }
-            state.completed = request;
-            state.results = results;
-            state.working = false;
+            if !state.finish(request, results) { continue; }
             drop(state);
             if let Some(sink) = SINK.get() { sink.send(AppEvent::SearchReady); }
             break;
