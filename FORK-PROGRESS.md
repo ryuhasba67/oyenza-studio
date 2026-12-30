@@ -1,5 +1,68 @@
 # Tiến độ fork Oyenza Studio
 
+## Bàn giao hiện tại · 30/12/2026
+
+**Bản Windows đã đóng gói gần nhất là R30** (`0.2.33.30`, `builds/R30/`, `c3c0127`). Nhánh tích hợp là `latest`. Công việc giao diện cho R31 đang ở nhánh cục bộ `ui/press-feedback`. Chưa có Setup hoặc Portable R31, chưa đẩy lên origin. Xem `git log -1` trên nhánh làm việc trước khi tiếp tục.
+
+**Bước tiếp theo** là thử giao diện trên Windows, đặc biệt lúc bấm nhanh, kéo ra ngoài, mất capture và đổi DPI. Tiếp tục các mục R31 còn trống. Chỉ tăng số bản dựng khi tích hợp và đóng gói theo `AGENTS.md`. Các ghi chú Round cũ bên dưới phản ánh từng thời điểm.
+
+### Phạm vi đã chốt
+
+- Fork cá nhân chỉ dành cho Windows. Giữ các theme, thiết lập và dữ liệu người dùng. Không thêm xem trước theme trực tiếp hoặc cấu hình riêng từng màn hình. Vẫn kiểm tra nhiều màn hình với cấu hình chung.
+- Search dành cho tìm và mở. Không đưa chức năng gỡ ứng dụng trở lại. Giữ tìm kiếm ứng dụng portable, tệp và Settings.
+- Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
+- Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
+
+## Lộ trình Windows R31–R36
+
+### R31 · Ổn định và phản hồi giao diện · đang làm
+
+- [x] Bỏ nút, hộp xác nhận và lệnh gỡ ứng dụng của Search. Toàn bộ dòng mở kết quả, giữ phím ↑, ↓ và Enter.
+- [x] Thêm phản hồi nhấn, giữ, nhả và rê chuột cho các thành phần liệt kê trong nhật ký bên dưới. Giữ nguyên vùng bấm.
+- [x] Thiết kế lại viền taskbar Kuromi với đầu lâu hồng, cánh dơi tím, tim và sao. Tự thu gọn theo chiều dài thanh và khoảng hở mép trên.
+- [x] Gộp hai đoạn MIT giống nhau của phần dock dưới tên Oyenza Studio. Giữ hai dòng bản quyền và đưa nội dung thủ công lên trước vùng tự sinh. Kiểm tra notices đạt.
+- [ ] Kiểm tra giao diện trên Windows thật, gồm cả các thành phần vẽ riêng ở Start, menu, Alt+Tab và khay hệ thống. Rà nốt phản hồi, tooltip và luồng bàn phím.
+- [ ] Làm mới ứng dụng Shell khi cài/gỡ và kết quả tệp khi tìm lại cùng từ khóa. Ưu tiên sự kiện hoặc khi mở Search, tránh quét nền.
+- [ ] Loại bỏ phần riêng cho macOS trong mã, phụ thuộc, cấu hình và workflow của fork. Giữ phần dùng chung.
+- [ ] Đồng bộ số bản dựng Windows giữa Setup, MSIX, Portable và kiểm tra cài đặt. Kiểm tra giấy phép font, CI, mã thừa và cảnh báo. Đối chiếu cùng poni.exe, lưu gói và SHA256SUMS.txt.
+
+### R32 · Phông chữ và hiệu năng
+
+- [ ] Giữ Outfit mặc định và System từ Windows. Chuyển Itim, Mali, Pangolin, Bellota, Patrick Hand, Dancing Script và Pacifico sang gói tùy chọn.
+- [ ] Tải khi chọn lần đầu, kiểm tra kích thước, SHA-256, giấy phép và tiếng Việt. Lưu ngoại tuyến, cho phép xóa, về Outfit nếu gặp lỗi. Bảo toàn cấu hình cũ.
+- [ ] Đo thời gian khởi động, RAM, CPU theo chu kỳ, GPU và số lần đánh thức. Tối ưu Aura, hiệu ứng mùa, taskbar, bộ nhớ đệm và số lần vẽ lại.
+- [ ] So sánh với R30 và `tools/weight-budget.json`. Mục tiêu Setup ≤ 3,36 MB, Portable khoảng 3,3 MB, working set nghỉ ≤ 55 MiB, private ≤ 21 MiB, CPU ≤ 3 triệu chu kỳ/s và ≤ 12 lần đánh thức/s. Ghi rõ loại installer khi so sánh.
+
+### R33 · Search và Start
+
+- [ ] Tìm tiếng Việt không dấu, kể cả đ/Đ. Ưu tiên khớp chính xác rồi tiền tố. Giữ lựa chọn theo đích khi kết quả về muộn, kiểm tra portable và bàn phím.
+- [ ] Đổi tên, đổi icon thư mục Start. Hoàn thiện kéo thả, sắp xếp, thêm và lấy ứng dụng ra khỏi thư mục. Kiểm tra lưu và khôi phục bố cục.
+
+### R34 · Tiết kiệm tài nguyên tự động
+
+- [ ] Thêm công tắc tự động. Giảm hiệu ứng khi dùng pin, dừng trang trí liên tục khi tiết kiệm pin, ưu tiên game và giữ Game Overlay.
+- [ ] Tận dụng tín hiệu nguồn, game, khóa và màn hình hiện có. Tạm dừng tác vụ thừa và khôi phục đúng khi quay lại. Giữ độ phản hồi chuột và bàn phím.
+
+### R35 · Settings và sao lưu
+
+- [ ] Gom nhóm General, Appearance, Island, Taskbar, Shortcuts, Performance, Backup & Restore và About. Thêm tìm kiếm cài đặt, thống nhất khoảng cách, icon và tooltip.
+- [ ] Xuất/nhập JSON gồm theme, Aura, font, thứ tự tab, bố cục, ghim taskbar và Start, thư mục, phím tắt và hiệu năng. Kiểm tra dữ liệu và sao lưu cấu hình hiện tại trước khi ghi đè. Loại trừ đăng nhập, clipboard và dữ liệu riêng tư.
+
+### R36 · Kiểm thử bản ổn định
+
+- [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
+- [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
+- [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký R31 · 30/12/2026 · Chưa đóng gói
+
+- Thêm `feedback.rs` dùng lò xo và đồng hồ khung hình hiện có. Icon màn hình sáng lên khi nhấn trong Control và Show desktop. Nút media, loa, mic, slider âm lượng, mixer, tua nhạc và RGB phản hồi theo thao tác. Tab, nút viên, bộ chọn, tăng giảm, công tắc, Tasks, Clipboard, thông báo, Shelf, System và các dòng Search dùng phản hồi tương ứng. Mũi tên Hidden items giữ cơ chế đảo chiều riêng.
+- Khi bật Follow island theme, Kuromi có hai đầu lâu nghiêng ngược chiều, mũi tim và cánh dơi. Thanh ngắn còn một, thanh hẹp ẩn cánh và thanh sát mép trên thu nhỏ họa tiết. Dùng vị trí tổ ong Honey, giữ vùng bấm cũ. Đã xem bản dựng SVG từ mã vẽ trên thanh mẫu, lưu cục bộ ở `design-review/kuromi-rim.png`.
+- Slider âm lượng chỉ gửi mức mới khi con trỏ đổi vị trí hoặc bắt đầu thao tác khác. Bộ trộn nhận diện phiên bằng ID để tránh nhầm ứng dụng khi danh sách đổi thứ tự.
+- Không thêm crate, luồng, bộ hẹn giờ hay yêu cầu mạng. Trạng thái chuyển động của nút được dọn khi rời đi và đã dừng. Chưa đo RAM, CPU, GPU, kích thước bản dựng hoặc kiểm tra cảm giác bằng chuột thật.
+- Trên Linux, `cargo test --locked --offline -p poni` đạt 5/5. Bộ thử Rust cục bộ đạt 15/15, trùng 3 bài feedback với bộ trên. Gồm logic slider, vị trí họa tiết, đường vẽ icon và mô phỏng nhấn ở 60/120/144/240 Hz. `cargo wcheck --locked --offline --tests` đạt, còn 417 cảnh báo như trước thay đổi. `python3 tools/make_notices.py --check` đạt.
+- Chưa chạy các bài Windows dùng cửa sổ thật. Thử `noel_snow_tracks_the_dock_without_moving_its_buttons` với Kuromi, Honey ở 100% và 200% DPI, `notch_search_keys_and_full_row_hover`, `hidden_items_rapid_toggle_during_close`, `dock_interaction_and_rendering` và kiểm tra Direct2D ở cả hai bộ dựng hình. Kiểm tra Animation effects tắt, Battery Saver, hủy nhấn, không gửi lệnh hai lần, không bật lại đồng hồ khi nghỉ.
+
 ## Round 30 · 29/12/2026 · Tổ ong trên taskbar
 
 - Khi bật Follow island theme với Honey, viền taskbar có hai tổ ong vàng nghiêng về hai phía. Thanh ngắn có một tổ và tổ ong thu nhỏ khi thanh sát mép trên màn hình. Họa tiết đi theo viền, không thay đổi vùng bấm hoặc thêm bộ hẹn giờ.
@@ -88,6 +151,8 @@
 - Nhánh `fork-all`. Trên máy đang chạy MSIX 0.2.33.17. Giữ các thay đổi chưa commit. Không cài đè, đăng ký gói hay thay đổi quyền của máy.
 - Chuột phải Start mở Win+X tại tâm icon Windows hoặc mèo trên màn hình chứa dock. Bấm trái vẫn mở bảng Start giữa thanh. Dock dọc giữ tọa độ gốc khi bảng Start nạp xong hoặc khi chuyển sang menu nguồn và quay lại. Chỉ dịch vào trong nếu chạm mép màn hình.
 - Bật Game overlay để tự hiện các cột đã chọn ngay khi nhận diện game. Bỏ chế độ chỉ hiện mèo, thao tác bấm để thu gọn, phím Alt+Shift+F và tùy chọn Peeks. Cấu hình cũ có `game_peek` vẫn đọc được. Thông báo ngắn và thanh âm lượng nhường chỗ cho chỉ số. Giữ ưu tiên cho điều khiển ghi hình và ghi chú trực tiếp.
+- Khi bật Follow island theme, Kuromi có hai đầu lâu nghiêng ngược chiều, mũi tim và cánh dơi. Thanh ngắn còn một, thanh hẹp ẩn cánh và thanh sát mép trên thu nhỏ họa tiết. Dùng vị trí tổ ong Honey, giữ vùng bấm cũ. Đã xem bản dựng SVG từ mã vẽ trên thanh mẫu, lưu cục bộ ở `design-review/kuromi-rim.png`.
+- Slider âm lượng chỉ gửi mức mới khi con trỏ đổi vị trí hoặc bắt đầu thao tác khác. Bộ trộn nhận diện phiên bằng ID để tránh nhầm ứng dụng khi danh sách đổi thứ tự.
 - Không thêm crate, timer hoặc luồng khi nghỉ. Trong game, bộ đo hệ thống cập nhật mỗi giây và chỉ chạy ETW nếu chọn FPS. Dừng đo khi khóa máy, màn hình tắt hoặc tiết kiệm pin và tự tiếp tục khi có thể. Khi rời game, bộ đo trở lại theo cấu hình System.
 - Gói local 0.2.33.18 trong `dist/round18/` qua `dist/build-round18.ps1`. Hai file đã chép thẳng ra `D:\Suihm` và đối chiếu SHA-256. Setup 4.493.547 byte (giảm 1.655 so với Notifications Round 17), ZIP portable 4.233.495 byte, poni.exe trước ký 8.768.512 byte (giảm 2.560). Chưa đo RAM nghỉ do bản đang dùng vẫn chạy.
 - Đã kiểm tra chữ ký hai MSIX tự ký, quyền `userNotificationListener`, hash file trong Setup, danh tính nhúng và các hash đăng ký portable. Portable dùng danh tính riêng. Thoát bản đang chạy, giải nén cả thư mục và chạy `Enable Notifications.cmd` một lần, rồi mở `poni.exe` cho các lần sau. Dùng `Unregister.cmd` trước khi chuyển thư mục. Chưa thử nhận thông báo trên hai bản mới hoặc đo FPS trong game thật.
@@ -104,6 +169,8 @@
 - Start và menu dùng chung compositor với dock, mỗi cửa sổ chỉ tạo lớp mờ bo góc trong lúc mở. Khi Start trượt và mờ dần, lớp mờ đi theo. Giảm độ che của backdrop nếu Windows tắt Advanced effects, dùng nền bán trong khi thiếu compositor. Tông màu theo notch, độ mờ phụ thuộc DWM. Không chạy thêm bộ chụp màn hình hoặc shader khúc xạ của notch.
 - Chuột phải ứng dụng trong Start, folder, Recommended và Windows options trên dock dùng menu Oyenza. Đọc nhãn, trạng thái, nhóm lệnh và ID từ IContextMenu của Windows. Menu con nạp khi mở, dùng Back hoặc phím trái để trở lại. Vẫn giữ Shift, Pin/Unpin trên dock và Remove from Recommended. Với extension tự vẽ không có nhãn, thử lấy tên lệnh từ Windows, bỏ qua mục không xác định được tên. Menu do app khác tự mở từ khay hệ thống vẫn do app đó vẽ.
 - Test Windows qua 424 ca poni và dock_interaction_and_rendering. Đã kiểm tra đổi theme trong khi mở Start, nền sáng/tối, menu ứng dụng trong thư mục, Recommended, điều hướng vào và trở lại từ menu con 7-Zip có 13 mục. Ảnh riêng tư ở `dist/round17-shots/` chỉ có lớp Oyenza, chưa ghép desktop DWM. Không gọi gỡ app hoặc thay đổi ghim thật.
+- Khi bật Follow island theme, Kuromi có hai đầu lâu nghiêng ngược chiều, mũi tim và cánh dơi. Thanh ngắn còn một, thanh hẹp ẩn cánh và thanh sát mép trên thu nhỏ họa tiết. Dùng vị trí tổ ong Honey, giữ vùng bấm cũ. Đã xem bản dựng SVG từ mã vẽ trên thanh mẫu, lưu cục bộ ở `design-review/kuromi-rim.png`.
+- Slider âm lượng chỉ gửi mức mới khi con trỏ đổi vị trí hoặc bắt đầu thao tác khác. Bộ trộn nhận diện phiên bằng ID để tránh nhầm ứng dụng khi danh sách đổi thứ tự.
 - Không thêm crate, timer, luồng hay công việc định kỳ khi nghỉ. Đo 180 bước chuột trên dock ẩn trung bình 1.779.276 thread cycles/bước, Round 16 là 1.766.296. Chưa đo RAM nghỉ do bản đang dùng vẫn chạy.
 
 ## Round 16 · 24/12/2026 · đã build và kiểm tra local

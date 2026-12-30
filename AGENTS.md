@@ -2,6 +2,12 @@
 
 Codex, Claude Code, Kimi or any other agent working in this repo: read this before you change the app, cut a release or change the website.
 
+## Start here for the personal Windows fork
+
+Read the current handoff and R31–R36 checklist at the top of [FORK-PROGRESS.md](FORK-PROGRESS.md) before switching branches. Compare the recorded work branch with `git status --short --branch`, `git log -1` and `builds/`. Resume pending work on its branch. Keep unpublished commits. Older round notes are history. The current checklist records the agreed scope, including exclusions.
+
+At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. Apply the website and cross-platform release instructions below only to explicit upstream releases.
+
 ## Personal fork workflow
 
 Use `latest` as the long-lived integration branch for `ryuhasba67/oyenza-studio` on `origin`. Reserve `main` for syncing with the original repository. Leave `main`, `store-fork` and `upstream` untouched during personal updates unless the maintainer explicitly requests otherwise.
@@ -15,6 +21,19 @@ Use `latest` as the long-lived integration branch for `ryuhasba67/oyenza-studio`
 ## Icons and tooltips
 
 Prefer a familiar icon wherever it can convey an action or control clearly. Show a short tooltip naming the action on hover, including for icon-only buttons. Keep the whole hit area clickable and use explicit wording for confirmations.
+
+### Interaction feedback
+
+- Reuse `crates/poni/src/feedback.rs`, `Ui::action`, `icon_button`, `pill`, `slider` and the dock motion clock. Animate the drawing inside the original hit box. Keep text, focus, keyboard navigation, drag thresholds and click timing stable. Disabled controls stay still.
+- Let the drawing explain the action. A display icon can light up on press. A persistent toggle reflects the confirmed state. Sliders follow the pointer immediately, including the final release position. Keep progress-only tracks passive.
+- Use the same response for equivalent controls, including tabs, steppers, switches, checkboxes and list actions. Preserve existing gestures and avoid stacking two animations on the same property. Respect Windows Animation effects, battery saver, lock and display-off. Stop requesting frames when settled.
+- Check quick taps between frames, sustained press, rapid reversal, cancelled capture, release outside, keyboard use, DPI and 60/120/144/240 Hz. Test the Windows renderer and real input before reporting visual quality as verified.
+
+For themed taskbars keep ornaments on the moving rim in `seasonal.rs`. Preserve the Kuromi pink skulls, Honey hives and Noel snow. Check short, wide and top-edge layouts at 100% and 200% DPI. Keep tile geometry and hit targets fixed. Reuse the existing frame clock.
+
+### Attribution
+
+Keep the personal dock section in `THIRD-PARTY-NOTICES.txt` under the single heading `Oyenza Studio`. Preserve the original copyright lines, MIT terms, source provenance in code and notices for other dependencies. Keep manual text above `Rust crates built into poni.exe`. Run `python3 tools/make_notices.py --check` after changes.
 
 ## Keep it light
 
