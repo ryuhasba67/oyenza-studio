@@ -34,9 +34,9 @@ function Invoke-Tool([string]$tool, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$(Split-Path -Leaf $tool) failed with exit code $LASTEXITCODE" }
 }
 
-# Store builds supply three components. The sideloaded fork supplies all four.
-$v = [version]$Version
-$packageVersion = "$($v.Major).$($v.Minor).$([Math]::Max($v.Build, 0)).$([Math]::Max($v.Revision, 0))"
+# The Store reserves the fourth component of a Windows package version.
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected major.minor.patch, got $Version" }
+$packageVersion = "$Version.0"
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path

@@ -2,17 +2,13 @@ fn main() {
     println!("cargo:rerun-if-changed=res/poni.rc");
     println!("cargo:rerun-if-changed=res/poni.manifest");
     println!("cargo:rerun-if-changed=res/poni.ico");
-    println!("cargo:rerun-if-env-changed=PONI_FORK_REVISION");
     // Only Windows targets get the icon, manifest (Per-Monitor-V2 DPI) and version info.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let base = env!("CARGO_PKG_VERSION");
-        let revision = std::env::var("PONI_FORK_REVISION").ok().map(|s| s.parse::<u16>().expect("invalid Windows build number"));
-        let version = revision.map_or_else(|| base.to_owned(), |r| format!("{base}.{r}"));
-        let numbers = format!("{base}.{}", revision.unwrap_or(0)).replace('.', ",");
+        let version = env!("CARGO_PKG_VERSION");
+        let numbers = format!("{version}.0").replace('.', ",");
         let header = format!("#define PONI_NUMBERS {numbers}\n#define PONI_VERSION \"{version}\\0\"\n");
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         std::fs::write(out.join("poni-version.h"), header).expect("write Windows version resource");
-        println!("cargo:rustc-env=PONI_DISPLAY_VERSION={version}");
         // Panics with a clear message if rc.exe / x86_64-w64-mingw32-windres is missing.
         embed_resource::compile("res/poni.rc", embed_resource::NONE);
         // MSVC builds: resolve statically imported non-KnownDLLs (d2d1, dwrite,

@@ -2,14 +2,16 @@
 ; Windows requires package identity and notification access consent. Install
 ; the packaged app as the current user; only certificate trust needs elevation.
 #ifndef AppVersion
-  #define AppVersion "0.2.33"
+  #define AppVersion "0.2.34"
 #endif
 #ifndef PackageDir
   #define PackageDir "..\test-copy"
 #endif
 [Setup]
-VersionInfoVersion={#AppVersion}
-VersionInfoProductVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductVersion={#AppVersion}.0
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 AppName=Oyenza Studio (Notifications)
 AppVersion={#AppVersion}
 AppPublisher=Oyenza Studio

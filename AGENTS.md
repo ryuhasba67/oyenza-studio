@@ -4,7 +4,7 @@ Codex, Claude Code, Kimi or any other agent working in this repo: read this befo
 
 ## Start here for the personal Windows fork
 
-Read the current handoff and R31–R36 checklist at the top of [FORK-PROGRESS.md](FORK-PROGRESS.md) before switching branches. Compare the recorded work branch with `git status --short --branch`, `git log -1` and `builds/`. Resume pending work on its branch. Keep unpublished commits. Older round notes are history. The current checklist records the agreed scope, including exclusions.
+Read the current handoff and 0.2.34–0.2.39 checklist at the top of [FORK-PROGRESS.md](FORK-PROGRESS.md) before switching branches. Compare the recorded work branch with `git status --short --branch`, `git log -1` and `builds/`. Resume pending work on its branch. Keep unpublished commits. Older round notes are history. The current checklist records the agreed scope, including exclusions.
 
 At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. The personal fork builds Windows only. Preserve shared data formats, including the signed upstream update feed. Website deployment and upstream release instructions apply only when explicitly requested.
 
@@ -14,8 +14,8 @@ Use `latest` as the long-lived integration branch for `ryuhasba67/oyenza-studio`
 
 1. Check the working tree and remotes. Fetch `origin` when available, switch to `latest` and fast-forward it from `origin/latest` if that branch exists. Preserve unpublished local commits. If the branches diverge, inspect both histories and reconcile them without resetting or force-pushing.
 2. Start each change on a short-lived branch from `latest`, for example `git switch -c fix/window-picker latest`. Edit, test and commit there. Use `latest` as the base for any pull request.
-3. When the update is ready, merge the tested branch back into `latest`. For an app update, increment the fork's Windows build number once per integrated version. For example, R26 (`0.2.33.26`) becomes R27 (`0.2.33.27`). Read the current version from `FORK-PROGRESS.md` and the latest build before choosing the next number. Documentation-only changes keep the existing version.
-4. For each new build, keep the version consistent across the MSIX manifest, Setup metadata, installer checks, package names and `FORK-PROGRESS.md`. Verify the Setup and Portable packages contain the same executable. Commit them and `SHA256SUMS.txt` under `builds/R<number>/` on `latest`. Keep signing keys, credentials and temporary build files out of Git.
+3. Use the workspace version (`0.x.y`) as the release number everywhere. The first release after the historical R30 (`0.2.33.30`) is `0.2.34`. Increment the patch once per app release. Keep Cargo.lock, CI, installer defaults, Windows manifest and the handoff in sync. Only numeric Windows metadata and MSIX add a trailing zero (`0.2.34.0`). Documentation-only changes keep the existing version.
+4. Run `./tools/package_fork.ps1` on Windows or select the personal build in the Store workflow. Check that Setup and Portable contain the same executable. Once tested, integrate into `latest` and commit the two packages and `SHA256SUMS.txt` under `builds/<version>/`. Keep the existing MSIX identity, signing keys, credentials and temporary files out of any unrelated changes. Never commit private keys or credentials.
 5. When asked to push, push `latest` to `origin/latest` and verify the remote commit. Report any unpublished work clearly. The upstream website, release tag and publishing steps below apply only when explicitly cutting an upstream-style release.
 
 ## Icons and tooltips

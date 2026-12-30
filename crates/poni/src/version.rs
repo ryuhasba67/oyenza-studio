@@ -12,7 +12,7 @@ const DAY: &str = env!("PONI_BUILD_DAY");
 
 /// "About Oyenza Studio 0.2.3 (25 Oct 2026)"; a test build adds its commit.
 pub fn about_label() -> String {
-    label(env!("PONI_DISPLAY_VERSION"), KIND, COMMIT, DAY)
+    label(VERSION, KIND, COMMIT, DAY)
 }
 
 /// The page the About line opens: this release's notes, a test build's commit.

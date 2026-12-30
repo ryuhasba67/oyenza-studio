@@ -8,10 +8,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      revision:
-        description: Optional personal Windows build number (leave empty for Store)
-        type: string
-        required: false
+      personal:
+        description: Build the personal Windows Setup and Portable packages
+        type: boolean
+        default: false
 
 concurrency:
   group: store-${{ github.ref }}
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   fork:
-    if: inputs.revision != ''
+    if: inputs.personal
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -34,23 +34,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fetch --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in 'notch_search_keys_and_full_row_hover', 'noel_snow_tracks_the_dock_without_moving_its_buttons', 'hidden_items_rapid_toggle_during_close', 'dock_interaction_and_rendering') {
+          foreach ($case in 'notch_search_keys_and_full_row_hover', 'noel_snow_tracks_the_dock_without_moving_its_buttons', 'hidden_items_rapid_toggle_during_close', 'dock_interaction_and_rendering', 'start_drags_recent_apps_and_saves_folders', 'group_picker_keeps_every_window_and_close_hit_box') {
             cargo test --locked -p poni --release $case -- --ignored --test-threads=1
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Build Windows Setup and Portable
         shell: powershell
-        env:
-          REVISION: ${{ inputs.revision }}
-        run: ./tools/package_fork.ps1 -Revision $env:REVISION
+        run: ./tools/package_fork.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: oyenza-windows
-          path: dist/R*/
+          path: dist/0.*/
           if-no-files-found: error
 
   msix:
-    if: inputs.revision == ''
+    if: ${{ !inputs.personal }}
     name: Build, install and self-test the Store package (Windows)
     runs-on: windows-2025
     steps:

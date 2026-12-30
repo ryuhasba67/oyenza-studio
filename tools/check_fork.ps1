@@ -14,7 +14,9 @@ foreach ($path in @($Msix, $Portable)) {
         if ($path -eq $Msix) {
             $reader = New-Object IO.StreamReader($archive.GetEntry('AppxManifest.xml').Open())
             try { $package = ([xml]$reader.ReadToEnd()).Package } finally { $reader.Dispose() }
-            if ($package.Identity.Name -ne 'JatevoLabs.OyenzaStudio' -or [version]$package.Identity.Version -ne $Version -or
+            if ($package.Identity.Name -ne 'JatevoLabs.OyenzaStudio' -or $package.Identity.Publisher -ne 'CN=Jatevo Labs' -or
+                $package.Identity.ProcessorArchitecture -ne 'x64' -or $package.Applications.Application.Id -ne 'Poni' -or
+                [version]$package.Identity.Version -ne $Version -or
                 $package.Capabilities.Capability.Name -notcontains 'userNotificationListener' -or !$archive.GetEntry('AppxSignature.p7x')) {
                 throw "Unexpected MSIX metadata for $Version"
             }
