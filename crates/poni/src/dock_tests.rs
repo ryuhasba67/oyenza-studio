@@ -1,6 +1,16 @@
 use super::*;
 use crate::dock_tray::{host, parse::TrayId};
 
+unsafe extern "system" fn test_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+fn register_test_dock() {
+    // Window classes live for the process, unlike each test's COM apartment.
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| register(test_proc).unwrap());
+}
+
 #[test]
 fn labels_clean_up_shell_extensions() {
     assert_eq!(clean_label("  Code.EXE.lnk "), "Code");
@@ -70,10 +80,7 @@ fn shot(d: &mut DockWindow, file: &str) {
 fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
+    register_test_dock();
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     monitor.dpi = 96;
     let opts = DockOptions {
@@ -164,10 +171,7 @@ fn start_and_win_x_anchors() {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
     }
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
+    register_test_dock();
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     for dpi in [96, 120, 144, 192] {
         monitor.dpi = dpi;
@@ -283,10 +287,7 @@ fn start_drags_recent_apps_and_saves_folders() {
     use dock_start::{Layout, Tile};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
+    register_test_dock();
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     let tile = |label: &str| Tile {
         folder_icon: Default::default(), label: label.into(), path: format!(r"C:\Apps\{label}.lnk"), icon: None, children: vec![],
@@ -446,10 +447,7 @@ fn explorer_pins_refresh_on_first_open() {
     use dock_start::{windows_pins, Layout};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
+    register_test_dock();
     let monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     let options = DockOptions {
         start: true, reserve_space: false, glass_blur: false, pins: Some(vec![]),
@@ -508,10 +506,7 @@ fn explorer_pins_refresh_on_first_open() {
 fn hidden_items_rapid_toggle_during_close() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
+    register_test_dock();
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     monitor.dpi = 96;
     let opts = DockOptions {
@@ -659,11 +654,8 @@ fn dock_interaction_and_rendering() {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
     }
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-    }
-    register(proc).unwrap();
-    let _ = crate::dock_preview::register(proc);
+    register_test_dock();
+    let _ = crate::dock_preview::register(test_proc);
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     monitor.dpi = 96;
     let mut opts = DockOptions::default();
