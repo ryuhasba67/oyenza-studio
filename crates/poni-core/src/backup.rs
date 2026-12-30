@@ -77,18 +77,48 @@ fn merge(current: &Settings, data: &Value) -> io::Result<Settings> {
     Ok(next)
 }
 
-/// Save a separate recovery file. Never replace an earlier export.
-pub fn export(dir: &Path, s: &Settings) -> io::Result<PathBuf> {
+fn encoded(s: &Settings) -> io::Result<Vec<u8>> {
     let data = project(s);
     merge(s, &data)?;
     let bytes = serde_json::to_vec_pretty(&data)?;
     if bytes.len() as u64 > MAX_BYTES { return Err(invalid()); }
-    std::fs::create_dir_all(dir)?;
+    Ok(bytes)
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() { let _ = std::fs::remove_file(path); }
+    result
+}
+
+fn filename() -> String {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let path = dir.join(format!("Oyenza-settings-{stamp}.json"));
-    let mut file = File::create_new(&path)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
+    format!("Oyenza-settings-{stamp}.json")
+}
+
+/// The Save dialog confirms replacement. Stage beside the chosen file without
+/// ever truncating an unrelated .tmp file in the user's directory.
+pub fn export_to(path: &Path, s: &Settings) -> io::Result<()> {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Choose a .json file"));
+    }
+    let temp = path.with_file_name(filename()).with_extension("tmp");
+    write_new(&temp, &encoded(s)?)?;
+    if let Err(e) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(temp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Save a separate recovery file. Never replace an earlier export.
+fn recovery_copy(dir: &Path, s: &Settings) -> io::Result<PathBuf> {
+    let bytes = encoded(s)?;
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(filename());
+    write_new(&path, &bytes)?;
     Ok(path)
 }
 
@@ -99,7 +129,7 @@ pub fn restore(path: &Path, file: &Path, current: &Settings, allowed: impl Fn(&S
     if input.len() as u64 > MAX_BYTES { return Err(invalid()); }
     let next = merge(current, &parse_json(&input).map_err(|_| invalid())?)?;
     if !allowed(&next) { return Err(invalid()); }
-    let backup = export(&path.with_file_name("Backups"), current)?;
+    let backup = recovery_copy(&path.with_file_name("Backups"), current)?;
     save_json_atomic(path, &next)?;
     Ok((next, backup))
 }
@@ -156,7 +186,14 @@ mod tests {
         let original = std::fs::read(&path).unwrap();
         let mut next = old.clone();
         next.aura_rgb = [1, 2, 3];
-        let file = export(&dir, &next).unwrap();
+        let file = dir.join("Bản sao Oyenza.JSON");
+        std::fs::write(&file, "old export").unwrap();
+        assert!(export_to(&dir.join("wrong.txt"), &next).is_err());
+        let mut invalid = next.clone();
+        invalid.expanded_width = 1.0;
+        assert!(export_to(&file, &invalid).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old export");
+        export_to(&file, &next).unwrap();
         for (key, bad) in [("theme", json!("unknown")), ("settings_version", json!(0)), ("expanded_width", json!(1)), ("island_x", json!(1.00000001)), ("addons", json!({}))] {
             let mut data = project(&next);
             data[key] = bad;

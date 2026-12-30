@@ -1003,7 +1003,7 @@ impl Start {
             } else if power {
                 if hot && lift > 0.20 {
                     let tip = Rect::new(b.w - 79.0, r.y - 33.0, 68.0, 27.0);
-                    c.fill_rrect(tip, 9.0, c.look().ground.with_alpha(0.99));
+                    c.fill_rrect(tip, 9.0, Color::black(0.99));
                     c.text("Power", tip, &TextStyle::new(12.0).center());
                 }
                 use poni_core::geom::Point;
@@ -1020,7 +1020,7 @@ impl Start {
                     let style = TextStyle::new(12.0).center();
                     let width = c.measure(&row.label, &style, 155.0).0 + 22.0;
                     let tip = Rect::new((p.x - width * 0.5).min(b.w - width - 10.0), r.y - 33.0, width, 27.0);
-                    c.fill_rrect(tip, 9.0, c.look().ground.with_alpha(0.99));
+                    c.fill_rrect(tip, 9.0, Color::black(0.99));
                     c.stroke_rrect(tip, 9.0, Color::white(0.17), 1.0);
                     c.text(&row.label, tip, &style);
                 }

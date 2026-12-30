@@ -166,6 +166,72 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
 
 #[test]
 #[ignore = "requires a Windows desktop, creates only hidden windows"]
+fn open_start_and_taskbar_follow_the_island_palette() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use poni_core::look;
+    use dock_start::{Layout, Profile, Tile};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+    register_test_dock();
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    monitor.dpi = 96;
+    let options = DockOptions {
+        start: true, search: true, follow_theme: true, glass_blur: false, opacity: 90,
+        reserve_space: false, pins: Some(vec![]), ..Default::default()
+    };
+    let mut d = DockWindow::new(monitor, false, &options).unwrap();
+    d.apply_visibility(false, true, false, false);
+    d.animate_hover(false);
+    let layout = Layout {
+        profile: Profile { name: "Alex".into(), email: "alex@example.org".into(), photo: None },
+        pinned: ["Mail", "Calculator", "Calendar"].map(|label| Tile {
+            folder_icon: Default::default(), label: label.into(), path: String::new(), icon: None, children: Vec::new()
+        }).to_vec(),
+        recent: vec![], local: vec![],
+    };
+    let old = dock_start::CACHE.lock().unwrap().0.replace(std::sync::Arc::new(layout));
+    let i = d.start_index().unwrap();
+    let tile = d.tile(i);
+    d.menu = Some(dock_menu::Menu::start(&d, i).unwrap());
+    dock_start::CACHE.lock().unwrap().0 = old;
+    d.menu.as_mut().unwrap().advance(false, 0.0, 1.0 / 60.0);
+    for (theme, expected, name) in [
+        (Theme::Honey, &look::HONEY, "honey"),
+        (Theme::Kuromi, &look::KUROMI, "kuromi"),
+        (Theme::Sakura, &look::SAKURA, "sakura"),
+        (Theme::Noel, &look::NOEL, "noel"),
+        (Theme::Minimal, &look::MINIMAL, "minimal"),
+        (Theme::Diorama, look::diorama(false), "diorama-day"),
+        (Theme::Diorama, look::diorama(true), "diorama-night"),
+        (Theme::Glass, look::glass(false), "glass-dark"),
+        (Theme::Glass, look::glass(true), "glass-light"),
+        (Theme::Oyen, &look::OYEN, "oyen"),
+        (Theme::Pill, &look::PILL, "pill"),
+        (Theme::Classic, &look::CLASSIC, "classic"),
+    ] {
+        let accent = look::of(theme).accent.unwrap_or(Color::hex(0x5B9CF6));
+        d.update_theme(accent, theme, expected.light);
+        assert_eq!(d.accent, expected.accent.unwrap_or(accent));
+        shot(&mut d, &format!("palette-{name}-bar.png"));
+        let menu = d.menu.as_mut().unwrap();
+        menu.capture(&format!("palette-{name}-start.png"));
+        assert_eq!(menu.captured_look(), expected, "{name}");
+        assert_eq!(d.gfx.look(), expected, "{name}");
+        assert_eq!(d.tile(i), tile);
+        if theme != Theme::Glass {
+            for menu in [false, true] {
+                let fill = d.surface.tint(accent, options.opacity, menu, false);
+                assert_eq!(expected.paint(fill), expected.ground.with_alpha(if menu { 0.99 } else { 0.9 }), "{name}");
+            }
+        }
+    }
+    d.options.follow_theme = false;
+    d.update_theme(look::HONEY_ACCENT, Theme::Honey, false);
+    assert!(d.surface == Default::default() && d.season == Season::None);
+    assert_eq!(d.menu.as_ref().unwrap().captured_look(), look::glass(false));
+}
+
+#[test]
+#[ignore = "requires a Windows desktop, creates only hidden windows"]
 fn start_and_win_x_anchors() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe {

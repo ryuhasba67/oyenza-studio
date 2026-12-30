@@ -673,8 +673,8 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
         }
         Section::Backup => vec![
             Block::Group(Some("Settings and pinned apps"), vec![
-                item(Key::ExportSettings, "Export settings", Some("Save a JSON file and show it in Explorer"), Ctl::Button("Export")),
-                item(Key::RestoreSettings, "Restore settings", Some("Back up current settings before applying a trusted JSON file"), Ctl::Button("Choose file")),
+                item(Key::ExportSettings, "Export settings", Some("Choose a name and location for your JSON backup"), Ctl::Button("Export")),
+                item(Key::RestoreSettings, "Import settings", Some("Back up current settings before restoring a trusted JSON file"), Ctl::Button("Import")),
             ]),
             Block::Note("Includes pinned app paths and folder names. Keep your backup private."),
             Block::Note("Accounts, clipboard, notification history and personal content stay on this PC."),

@@ -180,7 +180,7 @@ impl Menu {
         self.accent = accent;
         self.season = season;
         self.surface = surface;
-        if !surface.glass {
+        if !surface.glass() {
             self.glass = None;
         } else if self.glass.is_none() {
             self.glass = dock.and_then(|g| g.flyout().ok());
@@ -380,7 +380,7 @@ impl Menu {
                 accent: d.accent,
                 season: d.season,
                 surface: d.surface,
-                glass: d.glass.as_ref().filter(|_| d.surface.glass).and_then(|g| g.flyout().ok()),
+                glass: d.glass.as_ref().filter(|_| d.surface.glass()).and_then(|g| g.flyout().ok()),
                 opacity: d.options.opacity,
                 commands,
                 child: None,
@@ -562,6 +562,9 @@ impl Menu {
         });
     }
     #[cfg(test)]
+    pub(super) fn captured_look(&self) -> &'static poni_core::look::Look { self.gfx.look() }
+
+    #[cfg(test)]
     pub(super) fn capture(&mut self, file: &str) {
         let width = (self.bounds.w * self.scale).ceil() as i32;
         let height = (self.bounds.h * self.scale).ceil() as i32;
@@ -582,7 +585,7 @@ impl Menu {
     fn paint_region(&mut self, region: Option<Rect>) -> Result<()> {
         let b = self.bounds;
         let color = self.accent;
-        self.gfx.set_look(poni_core::look::glass(self.surface.light));
+        self.gfx.set_look(self.surface.look());
         {
             let r = region.unwrap_or(b);
             let s = self.scale;
@@ -603,7 +606,7 @@ impl Menu {
                 ));
             }
             c.fill_rrect(b, 15.0, self.surface.tint(color, self.opacity, true, self.glass.is_some()));
-            c.stroke_rrect(b.inset(0.5, 0.5), 14.5, Color::white(0.16), 1.0);
+            c.stroke_rrect(b.inset(0.5, 0.5), 14.5, self.surface.border(), 1.0);
             if let Some(start) = &self.start {
                 let (rows, selected) = self
                     .popup
@@ -622,7 +625,7 @@ impl Menu {
                 start.paint_drag(&mut c, b, rows, color, self.scroll);
             }
             if let Some(p) = &self.popup {
-                c.fill_rrect(b, 15.0, Color::hex(0).with_alpha(0.29));
+                c.fill_rrect(b, 15.0, Color::hex(0x06050B).with_alpha(0.29));
                 c.fill_rrect(p.rect, 14.0, self.surface.background(color).with_alpha(0.97));
                 c.stroke_rrect(p.rect.inset(0.5, 0.5), 13.5, Color::white(0.22), 1.0);
             }
@@ -636,7 +639,7 @@ impl Menu {
                     let danger = row.warning();
                     c.set_alpha(if matches!(row.choice, Choice::Disabled) { 0.38 } else { 1.0 });
                     let ink = if danger {
-                        self.season.menu_warning(self.surface.light)
+                        self.season.menu_warning(self.surface.look().light)
                     } else {
                         color
                     };

@@ -94,7 +94,7 @@ impl Start {
         };
         let card = Rect::new((d.at.x - 72.0).clamp(4.0, (b.w - 148.0).max(4.0)),
             (d.at.y - 54.0).clamp(4.0, (b.h - 46.0).max(4.0)), 144.0, 42.0);
-        c.fill_rrect(card, 12.0, Color::hex(0x25232F).with_alpha(0.97));
+        c.fill_rrect(card, 12.0, Color::black(0.97));
         c.stroke_rrect(card, 12.0, accent.with_alpha(0.8), 1.0);
         let icon = Rect::new(card.x + 9.0, card.y + 9.0, 24.0, 24.0);
         if let Some(img) = &tile.icon { c.image(img, icon, 3.0); }

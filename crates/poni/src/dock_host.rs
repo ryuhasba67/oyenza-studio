@@ -1724,11 +1724,14 @@ impl DockWindow {
         if let Some(menu) = &mut self.menu { menu.refresh_effects(); }
     }
 
-    pub fn update_theme(&mut self, accent: Color, theme: Theme, app_light: bool) {
-        let glass = theme == Theme::Glass;
-        let season = Season::of(theme);
-        let surface = crate::dock_glass::Surface { glass, light: glass && app_light };
-        if self.options.follow_theme && (self.accent != accent || self.surface != surface || self.season != season) {
+    pub fn update_theme(&mut self, accent: Color, theme: Theme, light: bool) {
+        let (surface, season, accent) = if self.options.follow_theme {
+            let surface = crate::dock_glass::Surface::themed(theme, light);
+            (surface, Season::of(theme), surface.look().accent.unwrap_or(accent))
+        } else {
+            (Default::default(), Season::None, Color::hex(0xF4A7BC))
+        };
+        if self.accent != accent || self.surface != surface || self.season != season {
             self.season = season;
             self.accent = accent;
             self.surface = surface;
@@ -2194,7 +2197,7 @@ impl DockWindow {
         if self.gfx.set_surface(w, h).is_err() {
             return;
         }
-        self.gfx.set_look(poni_core::look::glass(self.surface.light));
+        self.gfx.set_look(self.surface.look());
         let full = RECT {
             left: 0,
             top: 0,

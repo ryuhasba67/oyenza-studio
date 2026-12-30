@@ -418,16 +418,55 @@ fn differ(a: &[u8], b: &[u8], w: i32) -> Option<(usize, RECT)> {
     (n > 0).then_some((n, r))
 }
 
-pub fn choose_backup(owner: HWND) -> Result<Option<std::path::PathBuf>> {
-    use windows::Win32::Foundation::ERROR_CANCELLED;
-    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+/// MSIX can redirect Roaming\Poni into the package's LocalCache. Resolve the
+/// directory before handing it to Explorer or displaying it to the user.
+pub fn backup_location(path: &std::path::Path) -> std::path::PathBuf {
+    let Ok(real) = path.canonicalize() else { return path.to_owned() };
+    if let Some(local) = real.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| s.as_bytes().get(1) == Some(&b':')) {
+        return local.into();
+    }
+    real
+}
+
+fn backup_dialog(restore: bool) -> Result<windows::Win32::UI::Shell::IFileDialog> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{
+        Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileDialog,
+        FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+        FOS_PATHMUSTEXIST, FOS_STRICTFILETYPES, SHCreateItemFromParsingName, IShellItem, FDAP_TOP,
+    };
     unsafe {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-        dialog.SetOptions(dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT)?;
+        let class = if restore { FileOpenDialog } else { FileSaveDialog };
+        let dialog: IFileDialog = CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER)?;
+        let flags = if restore { FOS_FILEMUSTEXIST } else { FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES };
+        dialog.SetOptions(dialog.GetOptions()? | flags | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT)?;
         dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Oyenza settings"), pszSpec: w!("*.json") }])?;
-        dialog.SetTitle(w!("Restore a trusted backup including pinned apps and shortcuts"))?;
-        dialog.SetOkButtonLabel(w!("Restore settings"))?;
+        dialog.SetDefaultExtension(w!("json"))?;
+        if restore {
+            dialog.SetTitle(w!("Restore a trusted backup including pinned apps and shortcuts"))?;
+            dialog.SetOkButtonLabel(w!("Restore settings"))?;
+            let dir = backup_location(&crate::paths::data_dir().join("Backups"));
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None) {
+                let _ = dialog.AddPlace(&folder, FDAP_TOP);
+            }
+        } else {
+            dialog.SetTitle(w!("Export Oyenza settings"))?;
+            let t = crate::clock::local_now();
+            let name = format!("Oyenza-settings-{:04}-{:02}-{:02}-{:02}{:02}{:02}.json",
+                t.year, t.month, t.day, t.hour, t.minute, t.second);
+            dialog.SetFileName(&HSTRING::from(name))?;
+        }
+        Ok(dialog)
+    }
+}
+
+pub fn choose_backup(owner: HWND, restore: bool) -> Result<Option<std::path::PathBuf>> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::SIGDN_FILESYSPATH;
+    let dialog = backup_dialog(restore)?;
+    unsafe {
         if let Err(e) = dialog.Show(owner) {
             if e.code() == ERROR_CANCELLED.to_hresult() { return Ok(None); }
             return Err(e);
@@ -447,6 +486,52 @@ pub fn valid_backup(s: &poni_core::settings::Settings) -> bool {
         let target = crate::dock_pins::app_id(pin).unwrap_or(pin);
         crate::dock_pins::desktop_target(target).is_some_and(|p| p.eq_ignore_ascii_case(pin))
     })
+}
+
+#[test]
+#[ignore = "requires Windows Shell dialogs"]
+fn backup_pickers_use_save_and_open_with_json() {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        let export = backup_dialog(false).unwrap();
+        export.cast::<IFileSaveDialog>().unwrap();
+        let flags = export.GetOptions().unwrap();
+        assert!(flags.contains(FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES | FOS_FORCEFILESYSTEM));
+        let raw = export.GetFileName().unwrap();
+        let name = raw.to_string().unwrap();
+        windows::Win32::System::Com::CoTaskMemFree(Some(raw.0.cast()));
+        assert!(name.starts_with("Oyenza-settings-") && name.ends_with(".json"));
+        let import = backup_dialog(true).unwrap();
+        import.cast::<IFileOpenDialog>().unwrap();
+        assert!(import.GetOptions().unwrap().contains(FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM));
+    }
+}
+
+#[test]
+fn import_export_preserves_pins_and_recovery() {
+    use poni_core::{backup, settings::Settings, store::save_json_atomic};
+    let dir = std::env::temp_dir().join(format!("oyenza-roundtrip-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let live = dir.join("settings.json");
+    let file = dir.join("Cài đặt.json");
+    let initial = Settings::default();
+    save_json_atomic(&live, &initial).unwrap();
+    let mut sample = initial.clone();
+    sample.theme = poni_core::settings::Theme::Honey;
+    sample.dock_options.pins = Some(vec![r"C:\Apps\Tool.exe".to_owned()]);
+    backup::export_to(&file, &sample).unwrap();
+    let source = std::env::var_os("PONI_TEST_BACKUP").map(std::path::PathBuf::from).unwrap_or_else(|| file.clone());
+    let (restored, recovery) = backup::restore(&live, &source, &initial, valid_backup).unwrap();
+    assert!(valid_backup(&restored));
+    backup::export_to(&file, &restored).unwrap();
+    let (previous, _) = backup::restore(&live, &recovery, &restored, valid_backup).unwrap();
+    assert_eq!(previous, initial);
+    let (again, _) = backup::restore(&live, &file, &initial, valid_backup).unwrap();
+    assert_eq!(again, restored);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

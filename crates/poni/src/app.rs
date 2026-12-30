@@ -382,28 +382,29 @@ fn show_dock_commands(commands: Box<dock_host::dock_context::Commands>) {
 fn run_deferred(d: Deferred) {
     match d {
         Deferred::SettingsFile(owner, restore) => {
-            let input = if restore {
-                match settings_host::choose_backup(owner) {
-                    Ok(Some(file)) => Some(file),
-                    Ok(None) => return,
-                    Err(e) => {
-                        pwarn!("opening backup picker: {e}");
-                        unsafe { MessageBoxW(owner, w!("Could not open the file picker."), w!("Restore settings"), MB_ICONERROR); }
-                        return;
-                    }
+            let title = w!("Backup & Restore");
+            let file = match settings_host::choose_backup(owner, restore) {
+                Ok(Some(file)) => file,
+                Ok(None) => return,
+                Err(e) => {
+                    pwarn!("opening backup picker: {e}");
+                    unsafe { MessageBoxW(owner, w!("Could not open the file picker."), title, MB_ICONERROR); }
+                    return;
                 }
-            } else { None };
-            let result = with_app(|app| app.settings_file(input));
-            match result {
-                Some(Ok(path)) => shell::reveal(&path.to_string_lossy()),
+            };
+            let (message, icon) = match with_app(|app| app.settings_file(file, restore)) {
+                Some(Ok(path)) => {
+                    let status = if restore { "Settings restored. Previous settings saved to" } else { "Settings exported to" };
+                    (format!("{status}\n\n{}", settings_host::backup_location(&path).display()), MB_ICONINFORMATION)
+                }
                 Some(Err(e)) => {
                     pwarn!("settings backup: {e}");
-                    let message = if restore { w!("Nothing was restored. Check the backup and the settings folder, then try again.") }
-                        else { w!("Could not save the backup. Check your settings and the available disk space.") };
-                    unsafe { MessageBoxW(owner, message, w!("Backup & Restore"), MB_ICONERROR); }
+                    let status = if restore { "Nothing was restored." } else { "Could not export settings." };
+                    (format!("{status}\n\n{e}"), MB_ICONERROR)
                 }
-                None => {}
-            }
+                None => return,
+            };
+            unsafe { MessageBoxW(owner, &windows::core::HSTRING::from(message), title, icon); }
         }
         Deferred::DockContext(request) => {
             match request.commands() {
@@ -1165,18 +1166,29 @@ impl App {
         }
     }
 
-    fn settings_file(&mut self, input: Option<PathBuf>) -> std::io::Result<PathBuf> {
+    fn settings_file(&mut self, file: PathBuf, restore: bool) -> std::io::Result<PathBuf> {
         if !settings_host::valid_backup(&self.st.settings) {
             return Err(std::io::Error::other("Unsupported font or pinned app in the current settings"));
         }
-        let dir = paths::data_dir().join("Backups");
-        let Some(file) = input else { return poni_core::backup::export(&dir, &self.st.settings) };
         let path = paths::settings_path();
+        if !restore {
+            let target = settings_host::backup_location(&file);
+            for live in [&path, &paths::store_path()] {
+                if settings_host::backup_location(live).as_os_str().eq_ignore_ascii_case(target.as_os_str()) {
+                    return Err(std::io::Error::other("Choose a file outside the active Oyenza configuration"));
+                }
+            }
+            poni_core::backup::export_to(&file, &self.st.settings)?;
+            return Ok(file);
+        }
         if !self.settings_writable || parse_json::<Settings>(&std::fs::read_to_string(&path)?).map_err(std::io::Error::other)?.sanitized() != self.saved_settings {
             return Err(std::io::Error::other("Reload settings before restoring"));
         }
         let (next, backup) = poni_core::backup::restore(&path, &file, &self.st.settings, settings_host::valid_backup)?;
         let before = std::mem::replace(&mut self.st.settings, next);
+        if before.dock_options.added_start_pins != self.st.settings.dock_options.added_start_pins {
+            dock_host::dock_start::invalidate();
+        }
         self.saved_settings = self.st.settings.clone();
         self.settings_changed(&before);
         self.dock_pins_dirty = true;
@@ -2418,9 +2430,14 @@ impl App {
             }
         }
         let playing = !self.reduce_motion && !self.locked && !self.display_off && !self.st.saving_effects() && self.st.media.as_ref().is_some_and(|m| m.is_playing());
+        let dock_light = if self.st.settings.theme == Theme::Diorama {
+            pill::look(&self.st, false).light
+        } else {
+            self.glass.app_light
+        };
         for d in &mut self.dock_windows {
             d.update_status(self.st.volume, self.st.power);
-            d.update_theme(self.st.accent, self.st.settings.theme, self.glass.app_light);
+            d.update_theme(self.st.accent, self.st.settings.theme, dock_light);
             d.update_cat(self.st.game.active, playing, activities::night(&self.st));
         }
         let environment = (self.locked, self.display_off, self.fullscreen_on, self.st.power.saver);

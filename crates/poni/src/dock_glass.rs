@@ -2,6 +2,8 @@
 //! layered-window renderer, only over the rounded card. No screen capture,
 //! frame timer or CPU-side blur is necessary.
 use poni_core::geom::Color;
+use poni_core::look::{self, Look};
+use poni_core::settings::Theme;
 use std::cell::RefCell;
 use windows::core::{w, Interface, Result};
 use windows::Foundation::Numerics::Vector2;
@@ -15,29 +17,50 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionRoundedRectangleGeometry, Compositor, SpriteVisual};
 
-/// Use the island's expanded Glass palette. The dock can sit over a different
-/// window than the island, so never infer its ink from the notch's pixels.
+/// None keeps the independent dark dock when Follow theme is off.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Surface {
-    pub glass: bool,
-    pub light: bool,
+    theme: Option<Theme>,
+    light: bool,
 }
 
 impl Surface {
+    pub fn themed(theme: Theme, light: bool) -> Self {
+        Self { theme: Some(theme), light: matches!(theme, Theme::Glass | Theme::Diorama) && light }
+    }
+
+    pub fn glass(self) -> bool { self.theme == Some(Theme::Glass) }
+
+    pub fn look(self) -> &'static Look {
+        match self.theme {
+            None | Some(Theme::Glass) => look::glass(self.light),
+            Some(Theme::Diorama) => look::diorama(!self.light),
+            Some(theme) => look::of(theme),
+        }
+    }
+
     pub fn background(self, accent: Color) -> Color {
-        let base = if self.glass {
-            poni_core::look::glass(self.light).ground
-        } else {
-            Color::hex(0x14151C)
-        };
-        Color::lerp(base, accent, if self.glass { 0.038 } else { 0.065 })
+        match self.theme {
+            None => Color::lerp(Color::hex(0x14151C), accent, 0.065),
+            Some(Theme::Glass) => Color::lerp(self.look().ground, accent, 0.038),
+            // Canvas maps black to the theme's ground. Passing Honey's grey
+            // ground directly would tint it a second time.
+            Some(_) => poni_core::geom::palette::ISLAND,
+        }
+    }
+
+    pub fn border(self) -> Color {
+        match self.theme {
+            None | Some(Theme::Glass) => Color::white(0.16),
+            Some(_) => self.look().border,
+        }
     }
 
     pub fn tint(self, accent: Color, opacity: u32, menu: bool, blurred: bool) -> Color {
         let strength = opacity.clamp(30, 100) as f32 / 100.0;
         // Labels need more contrast than icons. Keep a smoked fallback if
         // Windows cannot supply the backdrop, even over a busy desktop.
-        let alpha = if !self.glass {
+        let alpha = if !self.glass() {
             if menu {
                 0.99
             } else {
@@ -270,7 +293,7 @@ mod tests {
     fn glass_tint_tracks_opacity_and_preserves_text_contrast() {
         let accent = Color::hex(0x5B9CF6);
         for light in [false, true] {
-            let surface = Surface { glass: true, light };
+            let surface = Surface::themed(Theme::Glass, light);
             for value in [30, 90, 100] {
                 let bar = surface.tint(accent, value, false, true);
                 let flyout = surface.tint(accent, value, true, true);
