@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 30/12/2026
 
-**Nhánh đang làm là `feature/windows-roadmap`**, tách từ `latest`. Mã nguồn đã lên **0.2.34**. Chưa tích hợp, đẩy nhánh, đóng gói hay phát hành bản này. Bản Windows gần nhất vẫn là [R30](https://github.com/ryuhasba67/oyenza-studio/releases/tag/R30) (`0.2.33.30`, `builds/R30/`, `c3c0127`). Các gói và nhật ký cũ giữ nguyên tên để đối chiếu SHA-256.
+**Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Bước tiếp theo** là kiểm thử trên Windows x64 rồi đóng gói bằng `tools/package_fork.ps1`. Thử nâng thủ công từ R30 bằng đúng loại gói. Thử tiếp từ 0.2.34 lên bản mới hơn qua [kênh cập nhật riêng](docs/updates.md). Một số phần của mốc 0.2.35 và 0.2.36 đã có trong nhánh này. Các mốc sau là kế hoạch, chưa phải bản phát hành.
+**Bước tiếp theo** là thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
 
 ### Phạm vi đã chốt
 
@@ -15,7 +15,7 @@
 
 ## Lộ trình Windows 0.2.34–0.2.39
 
-### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đang làm
+### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
 - [x] Bỏ nút, hộp xác nhận và lệnh gỡ ứng dụng của Search. Toàn bộ dòng mở kết quả, giữ phím ↑, ↓ và Enter.
 - [x] Thêm phản hồi nhấn, giữ, nhả và rê chuột cho các thành phần liệt kê trong nhật ký bên dưới. Giữ nguyên vùng bấm.
@@ -28,7 +28,8 @@
 - [x] Chỉ kiểm tra GitHub Releases của `ryuhasba67/oyenza-studio`. Tự kiểm tra sau khi mở rồi mỗi 6 giờ, báo trên đảo một lần mỗi phiên bản. Cho phép kiểm tra thủ công và tùy chọn tự tải trong About. Luôn đợi người dùng bấm Install now.
 - [x] Chọn Setup cho MSIX, ZIP cho Portable. Từ chối thiếu gói hoặc sai SHA-256. Portable thay tệp tại chỗ, có hoàn tác nếu lỗi.
 - [ ] Thử hai đường nâng cấp riêng trên Windows, gồm hủy, thiếu gói, mất mạng, cấp quyền chứng chỉ, lưu thiết lập, ghim ứng dụng và mở lại. Kiểm tra quyền đọc thông báo của MSIX.
-- [ ] Rà cảnh báo, chạy CI và đóng gói x64. Lưu Setup, Portable và SHA256SUMS.txt dưới `builds/0.2.34/` sau khi xác minh.
+- [x] Kiểm thử nâng cấp R30 tự động trên Windows cho cả hai gói. Đóng gói x64, xác minh và lưu Setup, Portable và SHA256SUMS.txt dưới `builds/0.2.34/`. Phát hành và kiểm tra API công khai.
+- [ ] Rà cảnh báo và xử lý các bước CI chưa đạt trong nhật ký.
 
 ### 0.2.35 · Phông chữ và hiệu năng
 
@@ -60,14 +61,18 @@
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
 
-## Nhật ký 0.2.34 · 30/12/2026 · Chưa đóng gói
+## Nhật ký 0.2.34 · 30/12/2026 · Đã phát hành
+
+- [Windows x64](https://github.com/ryuhasba67/oyenza-studio/actions/runs/52684235206) đạt kiểm thử UI, cập nhật và hoàn tác Portable. Nâng cấp từ R30 qua Setup và Portable đều chạy đúng tệp thực thi, đạt 73/73 trạng thái mỗi gói. Listener thông báo MSIX phản hồi. Chưa thử cấp quyền và thao tác tương tác trên máy cá nhân.
+- Setup 5.831.917 byte, Portable 3.602.867 byte. Đã đối chiếu artifact và SHA-256 với GitHub. Mã cập nhật đọc được API công khai, chọn đúng gói khi giả lập phiên bản cũ và không đề nghị cập nhật cho 0.2.34.
+- [CI chung](https://github.com/ryuhasba67/oyenza-studio/actions/runs/52684235137) đạt các bài đơn vị Linux và Windows. Khi nghỉ, working set 57,3 MiB, CPU 7,33 triệu chu kỳ/s và 41,4 lần đánh thức/s vượt mục tiêu. Glass sáng đạt 71/73, trượt hai cảnh Game Stats. Glass tối và đảo màu đạt 73/73. Bài thử bật Prayer Times đã lỗi thời vì fork không còn bật tiện ích đó.
 
 - Trên `feature/windows-roadmap`, làm mới Search khi cần và tìm không dấu (`ba8e04b`), bỏ ứng dụng macOS (`8b4b721`), thêm kiểm tra gói (`bd7eb63`) và đồng bộ phiên bản (`a7a5355`). Đối chiếu SHA-256 của cả hai tệp R30 với GitHub. MSIX trong Setup R30 có phiên bản 0.2.33.30 và cùng định danh, publisher, kiến trúc x64, ID ứng dụng với mẫu 0.2.34.0.
 - Phông chữ (`b65ca85`) giữ bốn độ đậm Outfit. Chín tệp tùy chọn tải thử trùng SHA-256 với R30, tổng 2.263.052 byte, đủ 146 ký tự tiếng Việt kiểm tra. Outfit dùng phông thay thế của Windows khi thiếu ký tự. Start (`9144427`) thêm F2, dán tên, đổi giữa bảy icon, Enter lưu và Esc hủy.
 - Thay luồng cập nhật ứng dụng bằng GitHub Releases của fork, tách khỏi dữ liệu website gốc. Kiểm tra tên gói, phiên bản, dung lượng và SHA-256 do GitHub cung cấp. Đây là kiểm tra toàn vẹn, không phải chữ ký độc lập của tác giả. CI của fork tạo gói để kiểm tra và không tự đăng khi gắn tag.
 - Linux chạy `cargo test --locked --offline --workspace` đạt 832 bài, bỏ qua `prayer::tests::fit_muhammadiyah` theo khai báo. `cargo wcheck --locked --offline --tests` đạt với 403 cảnh báo. PowerShell 7 đạt sáu mô phỏng cập nhật Portable, gồm khôi phục khi thay tệp lỗi. Bộ thử MSIX giả lập chấp nhận mẫu hợp lệ, từ chối bốn mẫu sai. Kiểm tra YAML, design tokens và notices đạt.
 - `cargo wbuild --offline --locked` biên dịch chéo MinGW x64 thành công với 567 cảnh báo. Tệp thử `poni.exe` 7.123.968 byte có chuỗi 0.2.34, FileVersion và ProductVersion số 0.2.34.0, API của fork, trình cập nhật Portable và bốn phông Outfit. Không thấy địa chỉ feed cũ hoặc chín tệp phông tùy chọn trong EXE. Thử riêng qua pipe với tiến trình tạm trên Linux đã xác nhận helper chờ thoát và thay tệp trong thư mục có dấu tiếng Việt, mô phỏng bước mở lại.
-- Wine 9 thiếu CoreMessaging.dll nên không chạy được bộ thử giao diện. Chưa xác nhận Windows PowerShell 5.1, cài đè, thông báo, hiệu năng hoặc kích thước gói trên Windows.
+- Wine 9 thiếu CoreMessaging.dll nên không chạy được bộ thử giao diện. Kết quả Windows của tag được ghi riêng ở đầu nhật ký.
 
 ### Ghi nhận từ nhánh giao diện trước khi tiếp tục
 
