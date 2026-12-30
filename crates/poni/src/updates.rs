@@ -16,6 +16,7 @@ pub enum Phase {
     Downloading,
     Ready,
     Installing,
+    Setup,
     Failed,
 }
 
@@ -26,6 +27,7 @@ impl Phase {
             Self::Downloading => ("Downloading…", "Checking package size and SHA-256"),
             Self::Ready => ("Install now", "Save and close Oyenza Studio to apply the update"),
             Self::Installing => ("Preparing…", "Checking the downloaded files"),
+            Self::Setup => ("Installing…", "Follow the Setup window or close it to cancel"),
             Self::Failed => ("Retry", "Update failed. Try again or open the release notes."),
         }
     }
@@ -54,7 +56,7 @@ impl UpdateView {
     }
 
     pub fn check(&mut self, sink: &EventSink, tray: bool) {
-        if !self.looks || matches!(self.phase, Phase::Downloading | Phase::Installing) {
+        if !self.looks || matches!(self.phase, Phase::Downloading | Phase::Installing | Phase::Setup) {
             return;
         }
         self.tray_check |= tray;
@@ -74,11 +76,11 @@ impl UpdateView {
         }
         let Some(rel) = self.offer.clone() else { return };
         let install = match self.phase {
-            Phase::Downloading | Phase::Installing => return,
+            Phase::Downloading | Phase::Installing | Phase::Setup => return,
             Phase::Ready => true,
             _ => false,
         };
-        self.phase = if install { Phase::Installing } else { Phase::Downloading };
+        self.phase = if !install { Phase::Downloading } else if rel.portable() { Phase::Installing } else { Phase::Setup };
         if let Err(e) = update::run(sink.clone(), move || {
             if install {
                 UpdateEvent::Installing(update::install(&rel))
@@ -105,6 +107,7 @@ pub fn receive(st: &mut AppState, sink: &EventSink, event: UpdateEvent, awake: b
                 Ok(offer) => {
                     if u.offer != offer {
                         u.phase = Phase::Available;
+                        u.setup_path = None;
                         u.offer = offer;
                         u.sheet &= u.offer.is_some();
                         if st.notice.as_ref().is_some_and(is_new_version_notice) {
@@ -147,13 +150,17 @@ pub fn receive(st: &mut AppState, sink: &EventSink, event: UpdateEvent, awake: b
                 }
             }
         }
-        UpdateEvent::Downloaded(Ok(())) => u.phase = Phase::Ready,
+        UpdateEvent::Downloaded(Ok(path)) => {
+            u.setup_path = u.offer.as_ref().filter(|rel| !rel.portable()).and_then(|_| path.to_str().map(str::to_owned));
+            u.phase = Phase::Ready;
+        }
         UpdateEvent::Installing(Ok(())) => {
             u.phase = Phase::Ready;
             return u.offer.as_ref().is_some_and(Release::portable);
         }
         UpdateEvent::Downloaded(Err(e)) | UpdateEvent::Installing(Err(e)) => {
             crate::pwarn!("updates: {e}");
+            u.setup_path = None;
             u.phase = Phase::Failed;
         }
     }

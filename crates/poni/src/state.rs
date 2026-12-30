@@ -212,6 +212,8 @@ impl Notice {
 pub struct UpdateView {
     /// A later release than this copy, with a download for this system.
     pub offer: Option<poni_core::update::Release>,
+    /// Physical path exposed only for the current verified Setup download.
+    pub setup_path: Option<String>,
     /// Settings shows the Update sheet in place of its rows (until the
     /// island closes or the page changes).
     pub sheet: bool,

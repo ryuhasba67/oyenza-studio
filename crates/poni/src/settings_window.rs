@@ -2088,13 +2088,15 @@ fn draw_version(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surfac
     ui.c.fill_rect(Rect::new(row.x, row.y, row.w, px), RULE);
     let accent = st.accent;
     let buttons = [
-        (st.update.phase.action().0, Command::Update, PillStyle::Primary(accent)),
-        ("What's new", Command::OpenUrl(rel.notes()), PillStyle::Utility),
+        Some((st.update.phase.action().0, Command::Update, PillStyle::Primary(accent))),
+        Some(("What's new", Command::OpenUrl(rel.notes()), PillStyle::Utility)),
+        st.update.setup_path.as_ref().map(|path| ("Show file", Command::RevealPath(path.clone()), PillStyle::Utility)),
     ];
     let mut x = row.right();
     let by = row.center().y - PILL_SMALL / 2.0;
     let mut picked = None;
-    for (i, (label, cmd, style)) in buttons.into_iter().enumerate().rev() {
+    for (i, button) in buttons.into_iter().enumerate().rev() {
+        let Some((label, cmd, style)) = button else { continue };
         let w = ui.pill_width(label, false, true);
         x -= w;
         let b = Rect::new(x, by, w, PILL_SMALL);
@@ -2366,6 +2368,19 @@ mod tests {
                 v.press(p);
                 v.release(p);
             };
+            let setup = r"C:\Test\LocalCache\Local\Poni\fork-updates\Oyenza-Studio-0.2.36-Setup.exe";
+            st.update.offer = Some(poni_core::update::Release {
+                name: "Oyenza-Studio-0.2.36-Setup.exe".into(), headline: "Windows x64".into(),
+                version: "0.2.36".into(), size: 1, sha256: String::new(),
+            });
+            st.update.setup_path = Some(setup.into());
+            st.update.phase = crate::updates::Phase::Ready;
+            paint(&mut view, &mut st, 0.01);
+            click(&mut view, wid_n("settingswin.update", 2));
+            paint(&mut view, &mut st, 0.02);
+            assert_eq!(st.cmds.pop(), Some(Command::RevealPath(setup.into())));
+            st.update = Default::default();
+            paint(&mut view, &mut st, 0.03);
             click(&mut view, wid("settingswin.search"));
             paint(&mut view, &mut st, 0.1);
             view.input.keys.extend("automatic power".chars().map(KeyInput::Char));
