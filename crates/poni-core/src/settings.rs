@@ -563,7 +563,7 @@ impl Default for Settings {
         Self {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Classic,
-            app_font: "Theme".into(),
+            app_font: "Outfit".into(),
             idle_style: IdleStyle::Clock,
             glow: GlowStyle::Off,
             glow_color: GlowColor::Theme,
@@ -853,7 +853,7 @@ mod tests {
         // Files written before themes existed keep the black island.
         let s: Settings = serde_json::from_str(r#"{"idle_style":"eyes"}"#).unwrap();
         assert_eq!(s.theme, Theme::Classic);
-        assert_eq!(s.app_font, "Theme");
+        assert_eq!(s.app_font, "Outfit");
         let s: Settings = serde_json::from_str(r#"{"theme":"oyen"}"#).unwrap();
         assert_eq!(s.theme, Theme::Oyen);
         let s: Settings = serde_json::from_str(r#"{"theme":"glass"}"#).unwrap();

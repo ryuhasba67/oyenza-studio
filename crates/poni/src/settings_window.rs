@@ -278,6 +278,7 @@ pub enum Key {
     SystemHistory,
     IdleLook,
     AppFont,
+    FontPackage,
     /// The edge light (fork).
     Glow,
     GlowColor,
@@ -569,15 +570,26 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let speeds = [(GlowSpeed::Slow, "Slow"), (GlowSpeed::Normal, "Normal"), (GlowSpeed::Fast, "Fast")];
             lights.push(item(Key::GlowWidth, size, None, Ctl::Choice(names(&widths), chosen(&widths, s.glow_width))));
             lights.push(item(Key::GlowSpeed, "Speed", Some("For moving lights"), Ctl::Choice(names(&speeds), chosen(&speeds, s.glow_speed))));
+            use crate::fonts::Status;
+            let hint = match st.ui.font_status {
+                Status::Loading => "Loading font… Using Outfit for now",
+                Status::Failed => "Font unavailable. Using Outfit",
+                _ => "Mèo nhỏ đón nắng  ·  10:08  ·  26°",
+            };
+            let mut appearance = vec![item(Key::AppFont, "App font", Some(hint), Ctl::Stepper(crate::fonts::choice(&s.app_font, 0).into()))];
+            let pack = match st.ui.font_status {
+                Status::Ready => Some(("Available offline", "Remove")),
+                Status::RemoveFailed => Some(("Could not remove local files", "Remove")),
+                Status::Failed => Some(("Check your connection", "Retry")),
+                _ => None,
+            };
+            if let Some((hint, action)) = pack {
+                appearance.push(item(Key::FontPackage, "Font files", Some(hint), Ctl::Button(action)));
+            }
+            appearance.push(item(Key::IdleLook, "Idle look", None, Ctl::Choice(look_names, looks.iter().position(|l| *l == shown))));
             vec![
                 Block::Themes,
-                Block::Group(
-                    None,
-                    vec![
-                        item(Key::AppFont, "App font", Some("Mèo nhỏ đón nắng  ·  10:08  ·  26°"), Ctl::Stepper(crate::fonts::choice(&s.app_font, 0).into())),
-                        item(Key::IdleLook, "Idle look", None, Ctl::Choice(look_names, looks.iter().position(|l| *l == shown))),
-                    ],
-                ),
+                Block::Group(None, appearance),
                 Block::Group(Some("Edge light"), lights),
             ]
         }
@@ -895,6 +907,10 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::Sounds => s.sounds = !s.sounds,
         Key::Clock24 => s.use_24h = !s.use_24h,
         Key::SystemHistory => s.system_history = !s.system_history,
+        Key::FontPackage => {
+            st.cmd(Command::FontPackage);
+            return;
+        }
         Key::AppFont => match act {
             Act::Step(-1 | 1) => s.app_font = crate::fonts::choice(&s.app_font, step).into(),
             _ => return,

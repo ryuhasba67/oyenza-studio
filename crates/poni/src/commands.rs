@@ -202,6 +202,8 @@ pub enum Command {
     BlurText,
     /// Persist `AppState::store` soon.
     SaveStore,
+    /// Retry a failed download or remove the active font package.
+    FontPackage,
     /// Persist `AppState::settings` now (after a page toggled a setting).
     SaveSettings,
     /// Open the Settings window, or bring it forward (the gear, Windows).

@@ -138,6 +138,7 @@ pub enum AppEvent {
     DockPinsChanged,
     SearchReady,
     AppsReady,
+    FontLoaded(&'static str, Option<Vec<Vec<u8>>>),
     #[cfg(windows)]
     Clips(u64, Vec<crate::pages::clips::Clip>, &'static str),
     /// The current media session changed (None = nothing playing / no session).

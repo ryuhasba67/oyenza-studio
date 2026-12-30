@@ -428,6 +428,8 @@ pub struct App {
     drag_hover: bool,
     text_focus: bool,
     search_open: bool,
+    font_due: Option<f64>,
+    font_busy: bool,
     prev_foreground: HWND,
     monitor: MonitorInfo,
     /// The Settings window, while it is open.
@@ -666,7 +668,7 @@ impl App {
     ) -> Result<Self> {
         let monitor = window::pick_monitor(settings.monitor);
         let gfx = Gfx::new(monitor.dpi as f32, hwnd)?;
-        crate::fonts::select(&settings.app_font);
+
         let mut st = AppState::new(settings, store);
         st.now = clock::mono();
         st.local = clock::local_now();
@@ -695,6 +697,8 @@ impl App {
             drag_hover: false,
             text_focus: false,
             search_open: false,
+            font_due: None,
+            font_busy: false,
             prev_foreground: HWND::default(),
             monitor,
             settings_win: None,
@@ -793,6 +797,7 @@ impl App {
     fn start(&mut self) {
         self.layout_surface();
         let fake = self.selftest.is_some();
+        self.select_font(false);
         self.st.power = services::power::query();
         services::power::register(self.helper);
         if !fake {
@@ -2923,13 +2928,28 @@ impl App {
         }
     }
 
+    fn select_font(&mut self, stepping: bool) {
+        use crate::fonts::{self, Status};
+        let name = &self.st.settings.app_font;
+        let optional = !fonts::pack(name).is_empty();
+        crate::gfx::clear_optional_font();
+        fonts::select(if optional { "Outfit" } else { name });
+        // Let a quick series of arrow clicks land before requesting any files.
+        self.font_due = (optional && !self.in_selftest).then(|| clock::mono() + if stepping { 0.35 } else { 0.0 });
+        self.st.ui.font_status = if self.font_due.is_some() { Status::Loading } else { Status::BuiltIn };
+        self.refresh_fonts();
+    }
+
+    fn refresh_fonts(&mut self) {
+        if let Some(w) = &mut self.settings_win { w.view.dirty = true; }
+        for dock in &mut self.dock_windows { dock.paint(); }
+        self.request_frame();
+    }
+
     /// Apply side effects of a settings change (from the menu, a reload or a page).
     fn settings_changed(&mut self, before: &Settings) {
         if before.app_font != self.st.settings.app_font {
-            crate::fonts::select(&self.st.settings.app_font);
-            for dock in &mut self.dock_windows {
-                dock.paint();
-            }
+            self.select_font(true);
         }
         // Show over games and Hide in full-screen apps follow each other.
         self.st.settings.pair_game_stats(before);
@@ -3208,6 +3228,21 @@ impl App {
                 if h.loaded && h.generation == generation && self.expanded && self.st.page == PageKind::Clipboard {
                     h.items = items;
                     h.status = status;
+                    self.request_frame();
+                }
+            }
+            AppEvent::FontLoaded(name, data) => {
+                self.font_busy = false;
+                if self.st.settings.app_font == name {
+                    self.font_due = None;
+                    self.st.ui.font_status = if data.is_some_and(|files| self.gfx.install_font(name, &files)) {
+                        crate::fonts::select(name);
+                        crate::fonts::Status::Ready
+                    } else {
+                        crate::fonts::Status::Failed
+                    };
+                    self.refresh_fonts();
+                } else if self.font_due.is_some() {
                     self.request_frame();
                 }
             }
@@ -3953,6 +3988,15 @@ impl App {
     }
 
     fn tick(&mut self) {
+        if !self.font_busy && !self.locked && !self.display_off && self.font_due.is_some_and(|t| self.st.now >= t) {
+            self.font_due = None;
+            let name = crate::fonts::choice(&self.st.settings.app_font, 0);
+            self.font_busy = crate::fonts::request(name, self.sink.clone()).is_ok();
+            if !self.font_busy {
+                self.st.ui.font_status = crate::fonts::Status::Failed;
+                if let Some(w) = &mut self.settings_win { w.view.dirty = true; }
+            }
+        }
         self.volume_keys(!self.in_selftest && self.st.settings.hud_volume && !self.locked && !self.display_off && !self.fullscreen_hidden);
         self.sync_dock();
         self.sync_shortcuts();
@@ -4491,6 +4535,9 @@ impl App {
                 next = Some(next.map_or(t, |n: f64| n.min(t)));
             }
         };
+        if let Some(t) = self.font_due.filter(|_| !self.font_busy && !self.locked && !self.display_off) {
+            consider(t);
+        }
         if let Some(h) = &self.st.hud {
             consider(h.until);
         }
@@ -4655,6 +4702,23 @@ impl App {
                 Command::BlurText => self.blur_text(),
                 Command::RecordScreen | Command::Record | Command::RecordPause | Command::RecordResume
                 | Command::RecordStop | Command::ScriptPaste => {}
+                Command::FontPackage => {
+                    use crate::fonts::{self, Status};
+                    match self.st.ui.font_status {
+                        Status::Failed => self.select_font(false),
+                        Status::Ready | Status::RemoveFailed => {
+                            if fonts::remove(&paths::addons_dir().join("fonts"), &self.st.settings.app_font).is_ok() {
+                                self.st.settings.app_font = "Outfit".into();
+                                self.select_font(false);
+                                self.save_settings();
+                            } else {
+                                self.st.ui.font_status = Status::RemoveFailed;
+                                self.refresh_fonts();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 Command::SaveSettings => {
                     let before = self.saved_settings.clone();
                     self.settings_changed(&before);

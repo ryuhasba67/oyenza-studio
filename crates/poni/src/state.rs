@@ -325,6 +325,7 @@ pub struct PageUiState {
     pub task_input: String,
     #[cfg(windows)]
     pub clips: crate::pages::clips::History,
+    pub font_status: crate::fonts::Status,
     pub search_input: String,
     pub search_focus: bool,
     pub search_selection: Option<(crate::services::search::Kind, String)>,

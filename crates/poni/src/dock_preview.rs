@@ -54,9 +54,15 @@ mod tests {
         assert_eq!(p.hit(0,0),None);
         p.scroll(true);
         assert_eq!(p.page,1);
+        p.draw_preview().unwrap();
+        let files: Vec<_> = crate::fonts::pack("Mali").iter().map(|f| {
+            std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("res/fonts").join(f.name)).unwrap()
+        }).collect();
+        assert!(p.chrome.as_ref().unwrap().install_font("Mali", &files));
         crate::fonts::select("Mali");
         p.draw_preview().unwrap();
-        crate::fonts::select("Theme");
+        crate::gfx::clear_optional_font();
+        crate::fonts::select("Outfit");
         p.scroll(false);
         assert_eq!(p.page,0);
         drop(p);

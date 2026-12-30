@@ -822,32 +822,41 @@ fn pick_font_family(dwrite: &IDWriteFactory) -> Vec<u16> {
     wide("Segoe UI").into_iter().chain(Some(0)).collect()
 }
 
-// All windows use DirectWrite's shared factory. Load each selected family once.
-fn embedded_fonts(dwrite: &IDWriteFactory, name: &'static str) -> Option<IDWriteFontCollection> {
-    thread_local! {
-        static CACHE: std::cell::RefCell<HashMap<&'static str, Option<IDWriteFontCollection>>> = Default::default();
-    }
-    CACHE.with_borrow_mut(|cache| {
-        cache.entry(name).or_insert_with(|| match load_embedded_fonts(dwrite, name) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                crate::pwarn!("fonts: {name} unavailable ({e}); using the system font");
-                None
-            }
-        }).clone()
-    })
+// All renderers use the shared factory. Keep only Outfit and the selected optional family.
+thread_local! {
+    static OUTFIT: std::cell::OnceCell<Option<IDWriteFontCollection>> = const { std::cell::OnceCell::new() };
+    static OPTIONAL: std::cell::RefCell<Option<(&'static str, IDWriteFontCollection)>> = const { std::cell::RefCell::new(None) };
+    static FONT_LOADER: std::cell::OnceCell<IDWriteInMemoryFontFileLoader> = const { std::cell::OnceCell::new() };
 }
 
-/// A font collection of the embedded fonts (needs Windows 10 1703+). Letters
-/// they lack (Japanese, Korean, emoji, ...) still come from the system fonts
-/// through DirectWrite's fallback.
-fn load_embedded_fonts(dwrite: &IDWriteFactory, name: &str) -> Result<IDWriteFontCollection> {
+fn embedded_fonts(dwrite: &IDWriteFactory, name: &'static str) -> Option<IDWriteFontCollection> {
+    if name == "Outfit" {
+        OUTFIT.with(|cache| cache.get_or_init(|| {
+            load_embedded_fonts(dwrite, crate::fonts::OUTFIT)
+                .inspect_err(|e| crate::pwarn!("fonts: Outfit unavailable ({e}), using the system font"))
+                .ok()
+        }).clone())
+    } else {
+        OPTIONAL.with_borrow(|font| font.as_ref().filter(|(n, _)| *n == name).map(|(_, c)| c.clone()))
+    }
+}
+
+pub fn clear_optional_font() {
+    OPTIONAL.set(None);
+}
+
+fn load_embedded_fonts(dwrite: &IDWriteFactory, files: &[&[u8]]) -> Result<IDWriteFontCollection> {
     unsafe {
         let f5: IDWriteFactory5 = dwrite.cast()?;
-        let loader = f5.CreateInMemoryFontFileLoader()?;
-        f5.RegisterFontFileLoader(&loader)?;
+        let loader = FONT_LOADER.with(|cell| -> Result<_> {
+            if let Some(loader) = cell.get() { return Ok(loader.clone()); }
+            let loader = f5.CreateInMemoryFontFileLoader()?;
+            f5.RegisterFontFileLoader(&loader)?;
+            let _ = cell.set(loader.clone());
+            Ok(loader)
+        })?;
         let builder = f5.CreateFontSetBuilder()?;
-        for data in crate::fonts::files(name) {
+        for data in files {
             // No owner object: DirectWrite keeps its own copy of the bytes.
             let file = loader.CreateInMemoryFontFileReference(&f5, data.as_ptr() as *const c_void, data.len() as u32, None::<&windows::core::IUnknown>)?;
             builder.AddFontFile(&file)?;
@@ -979,6 +988,15 @@ impl Gfx {
 
     pub fn set_look(&mut self, look: &'static Look) {
         self.look = look;
+    }
+
+    pub fn install_font(&self, name: &'static str, files: &[Vec<u8>]) -> bool {
+        let slices: Vec<_> = files.iter().map(Vec::as_slice).collect();
+        let Ok(collection) = load_embedded_fonts(&self.dwrite, &slices) else { return false };
+        let family: Vec<_> = wide(name).into_iter().chain(Some(0)).collect();
+        if !has_family(&collection, &family) { return false; }
+        OPTIONAL.set(Some((name, collection)));
+        true
     }
 
     fn sync_font(&mut self) {
