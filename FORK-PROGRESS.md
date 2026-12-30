@@ -4,7 +4,7 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Nhánh cục bộ `feature/settings-backup`** đang ở mốc 0.2.38. Các nhánh trước theo thứ tự là `feature/remove-japanese` (`1b94039`), `perf/idle-windows` (`d23fd65`), `feature/search-start` (`f9bfeb9`) và `feature/automatic-savings` (`77b528e`). Nhánh `latest` vẫn ở `e4b89bb`. Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+**Nhánh kiểm thử Windows [`feature/settings-backup`](https://github.com/ryuhasba67/oyenza-studio/tree/feature/settings-backup)** chứa mã đến mốc 0.2.38 (`f17417a`). Các nhánh trước theo thứ tự là `feature/remove-japanese` (`1b94039`), `perf/idle-windows` (`d23fd65`), `feature/search-start` (`f9bfeb9`) và `feature/automatic-savings` (`77b528e`). Nhánh `latest` vẫn ở `e4b89bb`. Chỉ chia sẻ nhánh thử. Chưa tăng phiên bản hay đóng gói bản mới.
 
 **Bước tiếp theo** là kiểm thử 0.2.39 trên Windows thật. Ưu tiên kiểm tra sao lưu và khôi phục, đo lại tài nguyên khi nghỉ, kiểm tra Glass sáng và thử cập nhật trong ứng dụng từ 0.2.34 khi có bản mới hơn theo [kênh riêng](docs/updates.md).
 
@@ -64,16 +64,19 @@
 
 ### 0.2.39 · Kiểm thử bản ổn định
 
+- [x] Gom năm commit từ 0.2.35 đến 0.2.38 trên nhánh thử riêng `feature/settings-backup` để kiểm tra trên Windows thật.
 - [x] Thêm bài thử Windows cho Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI và đưa vào workflow cá nhân. Đã kiểm tra biên dịch chéo, chưa chạy bài này trên Windows.
 
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
 
-## Chuẩn bị kiểm thử 0.2.39 · 30/12/2026 · Cục bộ
+## Chuẩn bị kiểm thử 0.2.39 · 30/12/2026 · Nhánh thử Windows
+
+- Nhánh `feature/settings-backup` có năm commit mã sau `origin/latest` (`e4b89bb`). Kiểm tra `git diff --check` đạt. Trên Windows, dùng artifact `poni-exe` của [CI nhánh thử](https://github.com/ryuhasba67/oyenza-studio/actions/workflows/ci.yml?query=branch%3Afeature%2Fsettings-backup) hoặc chạy `cargo run --locked --release -p poni` từ thư mục repo. Thoát ứng dụng cũ trước khi thử. Hai gói trong `builds/0.2.34/` vẫn là bản phát hành cũ.
 
 - Trên Linux, PowerShell 7 chạy lại sáu ca `tools/test-portable-update.ps1` trong thư mục tạm, gồm sai mã băm, sai phiên bản, hủy, đường dẫn ra ngoài thư mục, hoàn tác và thành công. Mẫu giả lập bộ đếm GPU đạt. Kiểm tra bộ chọn gói với phản hồi API đã lưu của 0.2.34 đạt cho cả Setup và Portable.
-- Bài `settings_search_toggle_and_escape_at_four_scales` dùng cửa sổ 440 DIP, nhập truy vấn, đổi công tắc ngay trong kết quả, nhấn Esc và chuyển sang Backup & Restore. Workflow cá nhân chạy riêng bài này với sáu bài giao diện cũ. Chưa đẩy nhánh lên GitHub.
+- Bài `settings_search_toggle_and_escape_at_four_scales` dùng cửa sổ 440 DIP, nhập truy vấn, đổi công tắc ngay trong kết quả, nhấn Esc và chuyển sang Backup & Restore. Workflow cá nhân chạy riêng bài này với sáu bài giao diện cũ. Chờ kết quả chạy trên Windows.
 - Trên máy Windows thử nghiệm, ghi trạng thái tự ẩn taskbar ban đầu. Thử cả bật và tắt tự ẩn. Khi thay taskbar, kiểm tra lại sau khi khởi động lại Explorer, thoát bình thường và dừng đột ngột tiến trình giao diện. Kiểm tra cả thanh phụ và trạng thái tự ẩn ban đầu sau khi thoát.
 - Kiểm tra xuất, thay font, vị trí đảo, thứ tự tab, ghim Start, thư mục và phím tắt, rồi khôi phục. Đóng mở lại ứng dụng, so với cấu hình đã xuất. Dùng bản dự phòng vừa được chọn trong Explorer để quay về cấu hình trước lúc khôi phục. Thử hủy và tệp JSON bị cắt. Xác nhận dữ liệu cá nhân còn nguyên.
 - Đo hai lần với bộ dựng mặc định và `PONI_RENDERER=software` trên cùng máy. Dùng `tools/ci-weight.ps1` với thư mục đầu ra riêng cho từng lần. So sánh cùng trạng thái nguồn và tần số quét. Ghi riêng trường hợp Windows không cung cấp số đo GPU.
