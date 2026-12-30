@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Join-Path ([IO.Path]::GetTempPath()) ('oyenza-update-test-' + [guid]::NewGuid())
 $sample = if ($PSVersionTable.PSEdition -eq 'Desktop') { Join-Path $PSHOME 'powershell.exe' } else { Join-Path $PSHOME 'Microsoft.PowerShell.Commands.Utility.dll' }
-$version = [Diagnostics.FileVersionInfo]::GetVersionInfo($sample).ProductVersion
 $env:PONI_PID = "$PID"
 $env:PONI_ZIP = Join-Path $root 'release.zip'
 $env:PONI_EXE = Join-Path $root 'poni.exe'
@@ -19,6 +18,12 @@ function Start-Process($FilePath, $WorkingDirectory) {
 }
 try {
     [void][IO.Directory]::CreateDirectory($root)
+    # Windows may read a different localized version beside the system binary.
+    # Match the standalone copy that the updater actually extracts.
+    $fixture = Join-Path $root 'fixture.exe'
+    [IO.File]::Copy($sample, $fixture)
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($fixture).ProductVersion
+    if (!$version) { throw 'Missing fixture version' }
     $notes = Join-Path $root 'THIRD-PARTY-NOTICES.txt'
     $data = Join-Path $root 'settings.json'
     [IO.File]::WriteAllText($data, 'untouched')
@@ -45,6 +50,8 @@ try {
         $ok = $true
         try { & "$PSScriptRoot/update-portable.ps1" } catch {
             $ok = $false
+            $expected = @{ hash='Hash mismatch'; version='Version mismatch'; cancel='Cancelled'; traversal='Invalid archive' }
+            if ($expected.ContainsKey($case) -and $_.Exception.Message -ne $expected[$case]) { throw }
             if ($case -eq 'success') { throw }
         }
         if ($ok -ne ($case -eq 'success') -or $tracker.restarted -ne ($case -in 'success','rollback')) { throw "Unexpected result for $case" }
