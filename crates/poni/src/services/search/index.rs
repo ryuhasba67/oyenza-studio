@@ -14,6 +14,25 @@ pub struct Entry {
     pub target: String,
 }
 
+// File results arrive asynchronously. Follow the selected target if rows move.
+pub fn selection(hits: &[Entry], selected: &mut Option<(Kind, String)>, moves: i32) -> Option<usize> {
+    let current = selected.as_ref().map_or(Some(0), |(kind, target)| {
+        hits.iter().position(|e| e.kind == *kind && e.target == *target)
+    });
+    if hits.is_empty() { return None; }
+    // Do not fall back to another target on a later repaint. Wait for navigation or a new query.
+    let i = match current {
+        Some(i) => (i as i32 + moves).clamp(0, hits.len() as i32 - 1) as usize,
+        None if moves > 0 => 0,
+        None if moves < 0 => hits.len() - 1,
+        None => return None,
+    };
+    if moves != 0 {
+        *selected = Some((hits[i].kind, hits[i].target.clone()));
+    }
+    Some(i)
+}
+
 fn app_term(q: &str) -> &str {
     q.strip_suffix(".exe").or_else(|| q.strip_suffix(".lnk")).filter(|s| !s.is_empty()).unwrap_or(q)
 }
@@ -146,6 +165,25 @@ mod tests {
         assert_eq!(index.matches("c++", true, 1), [app("C++")]);
         assert_eq!(index.matches("東京", true, 1), [app("東京")]);
         assert_eq!(key("ĐẶNG THỊ THÙY DƯƠNG"), "dang thi thuy duong");
+    }
+
+    #[test]
+    fn arrows_follow_the_selected_app_and_never_submit_a_replacement() {
+        let mut hits = ["Editor", "Excel"].map(|name| Entry {
+            name: name.into(), kind: Kind::App, target: format!("{name}.lnk"),
+        });
+        let mut selected = None;
+        assert_eq!(selection(&hits, &mut selected, -1), Some(0));
+        assert_eq!(selection(&hits, &mut selected, 1), Some(1));
+        assert_eq!(selection(&hits, &mut selected, 1), Some(1));
+        hits.reverse();
+        assert_eq!(selection(&hits, &mut selected, 0), Some(0));
+        assert_eq!(selection(&hits[1..], &mut selected, 0), None);
+        assert_eq!(selection(&hits[1..], &mut selected, 0), None);
+        assert_eq!(selection(&[], &mut selected, 1), None);
+        assert_eq!(selection(&hits, &mut selected, 0), Some(0));
+        assert_eq!(selection(&hits[1..], &mut selected, 1), Some(0));
+        assert_eq!(selected, Some((Kind::App, "Editor.lnk".into())));
     }
 
     #[test]

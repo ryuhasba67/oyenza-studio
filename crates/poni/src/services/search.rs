@@ -5,7 +5,7 @@ use std::sync::{RwLock, Mutex, OnceLock};
 use crate::events::{AppEvent, EventSink};
 
 mod index;
-pub use index::{Entry, Kind};
+pub use index::{selection, Entry, Kind};
 use index::{FileSearch, Index};
 
 static INDEX: RwLock<Index> = RwLock::new(Index::new());

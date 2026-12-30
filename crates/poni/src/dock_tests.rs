@@ -307,7 +307,7 @@ fn start_drags_recent_apps_and_saves_folders() {
     };
     let label = recent[0].label.clone();
     let path = recent[0].path.clone();
-    for dpi in [96, 144, 192] {
+    for dpi in [96, 120, 144, 192] {
         monitor.dpi = dpi;
         let mut opts = DockOptions {
             start: true, reserve_space: false, glass_blur: false, pins: Some(vec![]), ..Default::default()
@@ -409,6 +409,25 @@ fn start_drags_recent_apps_and_saves_folders() {
         m.advance(false, 1.3, 0.016);
         assert!(m.in_folder());
         let (x,y) = m.test_tile(&label);
+        let before = opts.clone();
+        assert!(m.begin_start_drag(x,y));
+        assert!(m.end_start_drag(-1,-1,&mut opts));
+        assert_eq!(opts, before);
+        let (a,b) = m.test_tile("One");
+        assert!(m.begin_start_drag(x,y));
+        assert!(m.end_start_drag(a,b,&mut opts));
+        assert_eq!(opts.start_slots[0].paths, [path.clone(), tile("One").path, tile("Two").path]);
+        let saved: DockOptions = serde_json::from_str(&serde_json::to_string(&opts).unwrap()).unwrap();
+        d.sync_start_pins(&saved);
+        let m = d.menu.as_mut().unwrap();
+        let (x,y) = m.test_tile("Âm nhạc");
+        m.point(x,y);
+        d.choose_menu();
+        let m = d.menu.as_mut().unwrap();
+        m.advance(false, 1.5, 0.016);
+        let (x,y) = m.test_tile(&label);
+        let (a,_) = m.test_tile("One");
+        assert!(x < a);
         assert!(m.begin_start_drag(x,y));
         assert!(m.end_start_drag(4,4,&mut opts));
         assert_eq!(opts.start_slots[0].paths.len(), 2);

@@ -22,22 +22,6 @@ pub fn next_wake(_st: &AppState) -> Option<f64> {
     None
 }
 
-// File results arrive asynchronously. Follow the selected target if rows move.
-fn selection(hits: &[search::Entry], selected: &mut Option<(Kind, String)>, moves: i32) -> Option<usize> {
-    let current = selected.as_ref().map_or(Some(0), |(kind, target)| {
-        hits.iter().position(|e| e.kind == *kind && e.target == *target)
-    });
-    if hits.is_empty() || current.is_none() {
-        *selected = None;
-        return None;
-    }
-    let i = (current? as i32 + moves).clamp(0, hits.len() as i32 - 1) as usize;
-    if moves != 0 {
-        *selected = Some((hits[i].kind, hits[i].target.clone()));
-    }
-    Some(i)
-}
-
 fn open(st: &mut AppState, entry: &search::Entry) {
     search::open(entry);
     st.ui.search_input.clear();
@@ -72,7 +56,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         search::files(&st.ui.search_input);
     }
     let hits = search::query(&st.ui.search_input, MAX_ROWS);
-    let selected = selection(&hits, &mut st.ui.search_selection, moves);
+    let selected = search::selection(&hits, &mut st.ui.search_selection, moves);
     if resp.submitted && !resp.cancelled {
         if let Some(i) = selected {
             open(st, &hits[i]);
@@ -113,21 +97,6 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         }
         y += ROW_H;
     }
-}
-
-#[test]
-fn arrows_follow_the_selected_app_and_never_submit_a_replacement() {
-    let mut hits = ["Editor", "Excel"].map(|name| search::Entry {
-        name: name.into(), kind: Kind::App, target: format!("{name}.lnk"),
-    });
-    let mut selected = None;
-    assert_eq!(selection(&hits, &mut selected, -1), Some(0));
-    assert_eq!(selection(&hits, &mut selected, 1), Some(1));
-    assert_eq!(selection(&hits, &mut selected, 1), Some(1));
-    hits.reverse();
-    assert_eq!(selection(&hits, &mut selected, 0), Some(0));
-    assert_eq!(selection(&hits[1..], &mut selected, 0), None);
-    assert_eq!(selection(&[], &mut selected, 1), None);
 }
 
 #[cfg(windows)]

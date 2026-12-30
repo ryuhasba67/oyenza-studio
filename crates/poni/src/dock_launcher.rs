@@ -238,11 +238,20 @@ impl Menu {
     }
 
     pub fn apps_ready(&mut self) {
-        if self.popup.is_none() && self.start.as_ref().is_some_and(|s| s.all) {
-            self.rebuild();
-            self.add_footer();
-            let _ = self.paint();
+        if !self.all_apps() { return; }
+        let target = self.selected.and_then(|i| match &self.rows.get(i)?.choice {
+            Choice::Tile(tile) => Some(tile.path.clone()),
+            _ => None,
+        });
+        self.rebuild();
+        self.add_footer();
+        if let Some(path) = target {
+            if let Some(i) = self.rows.iter().position(|row| matches!(&row.choice, Choice::Tile(t) if t.path == path)) {
+                self.focus_row(i);
+                return;
+            }
         }
+        let _ = self.paint();
     }
 
     pub(crate) fn editing_folder(&self) -> bool {

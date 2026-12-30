@@ -42,12 +42,13 @@ impl Start {
     fn drop_target(&self, rows: &[Row], b: Rect, scroll: f32) -> Option<Target> {
         let d = self.drag.as_ref()?;
         let p = d.at;
+        if !b.contains(p) { return None; }
         if let Some(f) = &self.folder {
             if !f.bounds.contains(p) { return Some(Target::Extract); }
             if !f.view.contains(p) { return None; }
             return rows.iter().position(|r| pinned(r).is_some() && r.rect.contains(p)).map(Target::Child);
         }
-        if !b.contains(p) || p.y >= b.h - FOOTER { return None; }
+        if p.y >= b.h - FOOTER { return None; }
         let p = Point::new(p.x, p.y + scroll);
         let folder = pinned(&rows[d.row]).is_some_and(|t| !t.children.is_empty());
         let mut end = 0;

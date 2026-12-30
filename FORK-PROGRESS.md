@@ -4,7 +4,7 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Nhánh cục bộ `perf/idle-windows`** tiếp tục mốc 0.2.35 sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+**Nhánh cục bộ `feature/search-start`** tiếp tục mốc 0.2.36 từ `perf/idle-windows` (`d23fd65`) sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
 
 **Bước tiếp theo** là thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
 
@@ -47,7 +47,8 @@
 - [x] Tìm tiếng Việt không dấu trong Search và Start, kể cả đ/Đ.
 - [ ] Kiểm tra thứ tự khớp chính xác và tiền tố, lựa chọn theo đích khi kết quả về muộn, ứng dụng portable và bàn phím trên Windows.
 - [x] Đổi tên, đổi icon thư mục Start bằng chuột và bàn phím.
-- [ ] Hoàn thiện kéo thả, sắp xếp, thêm và lấy ứng dụng ra khỏi thư mục. Kiểm tra lưu và khôi phục bố cục.
+- [x] Kéo thả, sắp xếp, thêm và lấy ứng dụng ra khỏi thư mục. Hủy khi thả ngoài cửa sổ.
+- [ ] Chạy lại bài tương tác Start trên Windows ở 100/125/150/200% DPI, gồm đổi thứ tự và khôi phục thư mục sau lưu.
 
 ### 0.2.37 · Tiết kiệm tài nguyên tự động
 
@@ -65,10 +66,16 @@
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
 
+## Nhật ký 0.2.36 · 30/12/2026 · Cục bộ
+
+- Search giữ lựa chọn bằng loại và đích qua các lần vẽ. Nếu đích biến mất, Enter không mở nhầm kết quả thay thế. Start tìm lại ứng dụng đã chọn theo đường dẫn khi danh sách cập nhật. Thả ngoài cửa sổ Start hủy thao tác, còn thả bên ngoài thư mục nhưng trong cửa sổ vẫn đưa ứng dụng ra Pinned.
+- Linux đạt 807 bài, một bài bỏ qua theo khai báo, gồm khớp tiếng Việt, tên chính xác, tiền tố, hậu tố EXE và kết quả đến muộn. Kiểm tra chéo Windows đạt, 403 cảnh báo. Cần xác minh tương tác thật và phím tắt với ứng dụng portable trên Windows.
+
 ## Nhật ký 0.2.35 · 30/12/2026 · Cục bộ
 
 - Gỡ bộ phân tích tiếng Nhật của Windows, từ điển 3.790.036 byte trong kho mã, công cụ tạo từ điển, vibrato, giao diện và bài thử riêng. Từ điển vốn không nằm trong bộ cài. Chỉ dùng ruzstd khi kiểm thử. Giữ nhận diện kana để tránh áp pinyin cho lời có kana. Không xóa tệp hay cài đặt của người dùng.
 - Chuyển bài thử Oyen sang tiếng Hàn và bỏ bước CI cố bật Prayer Times đã ngừng hỗ trợ. Không thay đổi định dạng cấu hình cũ. Kiểm tra YAML, notices và 805 bài Linux đạt, một bài bỏ qua theo khai báo. Chạy riêng hai bài kiểm tra lời bài hát trên Linux, gồm mẫu Hàn, Trung, Việt và lời có kana. Kiểm tra chéo Windows với `cargo wcheck --tests --locked --offline` đạt, 403 cảnh báo. Chưa chạy CI Windows của nhánh cục bộ.
+- Biên dịch chéo x64 MinGW phần tối ưu trước thay đổi Search đạt với 567 cảnh báo. Tệp thử 7.076.352 byte, giảm 47.616 byte so với lần biên dịch chéo 0.2.34. Không thấy bộ phân tích hoặc từ điển tiếng Nhật trong EXE. Đây chưa phải gói cài.
 - Hai lần chớp mắt 160 ms và một lần vẫy tai 350 ms giữ chu kỳ 6,5 giây. Mô phỏng lịch vẽ trong ba cử động ở 60/120/144/240 Hz lần lượt từ 75/147/177/291 xuống 24/24/28/24 khung, tính cả khung kết thúc. Đây là mô phỏng riêng chuyển động nghỉ. Không quy đổi thành CPU hoặc số lần đánh thức thực tế.
 - Dùng lại lịch hẹn khi hạn không đổi, dừng hẹn khi không còn việc, bỏ yêu cầu vẽ thừa từ thông báo và kiểm tra thứ tự cửa sổ. Dùng số khung cuối cho bộ nhớ đệm ảnh. Không thêm luồng hoặc bộ hẹn giờ. Ghi thời gian từ khi vào ứng dụng đến lần hiện đảo đầu tiên. `tools/ci-weight.ps1` đọc mức sử dụng trung bình của engine GPU bận nhất của tiến trình nếu Windows cung cấp bộ đếm. PowerShell 7 đạt các mẫu giả lập kể cả thiếu dữ liệu.
 - Đường phân cách của nền mẫu Glass sáng gần như đồng màu tại mép Game Stats cao 42 DIP. Bổ sung chỉ báo tab để thấu kính có chi tiết để bẻ cong, giữ nguyên shader và ngưỡng kiểm tra. Thử công thức dịch điểm trên Linux ở 100/125/150/200% DPI, mẫu cũ trượt, mẫu mới đạt. Cần thử lại cả ba chế độ Glass trên Windows.
