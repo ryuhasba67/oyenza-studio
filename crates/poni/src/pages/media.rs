@@ -78,7 +78,7 @@ const LYRIC_MAX: f32 = 16.0;
 const LYRIC_GAP: f32 = 12.0;
 /// Uniform leading for lyric rows, so a wrapped line reads as one unit.
 const LYRIC_LEADING: f32 = 1.2;
-/// Pronunciation under Japanese / Korean / Chinese lines (Apple Music's
+/// Pronunciation under Korean / Chinese lines (Apple Music's
 /// "Show Pronunciation" layout): each piece of the line with its reading set
 /// small under it, pieces wrapping as whole units.
 const ROMAN_SCALE: f32 = 0.72;
@@ -438,8 +438,6 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     let mut synced_shown = false;
     if show_lyrics {
         let pronounce = st.settings.lyrics_pronunciation;
-        // A Japanese song whose kanji went unread: the readings add-on coming
-        // in (the app switched it on), or offered after a switch-off by hand.
         let ctx = LyricsCtx { now, pos: lyric_pos, live: playing && has_dur, can_seek: m.can_seek, scale, track_key: &m.track_key, pronounce };
         let out = draw_lyrics(ui, &st.lyrics, &mut st.ui, col, a, fr, &ctx, &mut acts);
         anim |= out.animating;

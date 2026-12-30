@@ -264,8 +264,6 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
         acts.push(MediaCmd::Next);
     }
 
-    // The lyrics: Classic's column, as Classic draws it, with its offer of
-    // the Japanese readings add-on.
     let mut open_credit = false;
     let mut synced_shown = false;
     if let Some(lyr_w) = cols.lyrics_w {

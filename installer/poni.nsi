@@ -92,7 +92,7 @@ Section "Oyenza Studio" SecMain
   !insertmacro StopPoni
   SetOutPath "$INSTDIR"
   File "/oname=poni.exe" "${EXE}"
-  ; The licenses of what poni.exe is built from (mecab-ipadic asks for its notice in every copy).
+  ; The licenses of what poni.exe is built from.
   File "../THIRD-PARTY-NOTICES.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ; Older shortcuts: "Poni" (0.1.0, 0.1.1) and "Oyen Poni" (0.1.2 to the last 0.1.x).

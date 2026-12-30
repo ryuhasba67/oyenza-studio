@@ -4,6 +4,8 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
+**Nhánh cục bộ `feature/remove-japanese`** tiếp tục mốc 0.2.35 từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+
 **Bước tiếp theo** là thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
 
 ### Phạm vi đã chốt
@@ -33,6 +35,7 @@
 
 ### 0.2.35 · Phông chữ và hiệu năng
 
+- [x] Gỡ phiên âm và từ điển tiếng Nhật cùng hai workflow liên quan ở nhánh cục bộ. Giữ lời gốc, phiên âm tiếng Hàn và tiếng Trung.
 - [x] Giữ Outfit mặc định và System từ Windows. Chuyển Itim, Mali, Pangolin, Bellota, Patrick Hand, Dancing Script và Pacifico sang gói tùy chọn.
 - [x] Tải khi chọn lần đầu, kiểm tra kích thước, SHA-256, giấy phép và tiếng Việt. Lưu ngoại tuyến, cho phép xóa, về Outfit nếu gặp lỗi. Bảo toàn cấu hình cũ.
 - [ ] Đo thời gian khởi động, RAM, CPU theo chu kỳ, GPU và số lần đánh thức. Tối ưu Aura, hiệu ứng mùa, taskbar, bộ nhớ đệm và số lần vẽ lại.
@@ -60,6 +63,11 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 0.2.35 · 30/12/2026 · Cục bộ
+
+- Gỡ bộ phân tích tiếng Nhật của Windows, từ điển 3.790.036 byte trong kho mã, công cụ tạo từ điển, vibrato, giao diện và bài thử riêng. Từ điển vốn không nằm trong bộ cài. Chỉ dùng ruzstd khi kiểm thử. Giữ nhận diện kana để tránh áp pinyin cho lời có kana. Không xóa tệp hay cài đặt của người dùng.
+- Chuyển bài thử Oyen sang tiếng Hàn và bỏ bước CI cố bật Prayer Times đã ngừng hỗ trợ. Không thay đổi định dạng cấu hình cũ. Kiểm tra YAML, notices và 805 bài Linux đạt, một bài bỏ qua theo khai báo. Chạy riêng hai bài kiểm tra lời bài hát trên Linux, gồm mẫu Hàn, Trung, Việt và lời có kana. Kiểm tra chéo Windows với `cargo wcheck --tests --locked --offline` đạt, 403 cảnh báo. Chưa chạy CI Windows của nhánh cục bộ.
 
 ## Nhật ký 0.2.34 · 30/12/2026 · Đã phát hành
 

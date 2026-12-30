@@ -695,7 +695,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 Some("Lyrics"),
                 vec![
                     switch(Key::Lyrics, "Synced lyrics", Some("Lyrics move with the song, from LRCLIB"), s.lyrics),
-                    switch(Key::Pronunciation, "Lyrics pronunciation", Some("Romaji, pinyin and Korean under the lines"), s.lyrics_pronunciation),
+                    switch(Key::Pronunciation, "Lyrics pronunciation", Some("Pinyin and Korean under the lines"), s.lyrics_pronunciation),
                     item(Key::LyricsOffset, "Timing", Some("Shift every line earlier or later"), Ctl::Stepper(offset_text(s.lyrics_offset_ms))),
                 ],
             ),

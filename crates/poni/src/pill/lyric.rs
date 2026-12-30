@@ -20,13 +20,13 @@
 //! without synced lyrics, with lyrics switched off, and once a pause has
 //! lasted [`PAUSE_HOLD_S`].
 //!
-//! Readings (`LyricsState::ruby`: romaji under Japanese, Korean and Chinese)
+//! Readings (`LyricsState::ruby`: Korean and Chinese)
 //! sing along under the line, as on the Music page: the line as it is
 //! written, for everyone who reads the script, and under it, smaller and a
 //! little dimmer, how it sounds in Latin letters, so anyone can sing it
 //! (`romanize::reading`). A song with readings makes the pill two rows tall
 //! for the whole song ([`reads`]), so it doesn't grow and shrink line by
-//! line; a line that needs none (English in a Japanese song) sits in the
+//! line; a line that needs none (English in a Korean song) sits in the
 //! middle on its own. Readings run longer than their lines, so the pill
 //! takes the wider of the two. Switching readings off
 //! (`lyrics_pronunciation`) gives the pill back its one row.
@@ -311,9 +311,7 @@ fn reading_at(st: &AppState, i: usize) -> Option<String> {
     romanize::reading(pieces)
 }
 
-/// Tells line `i`'s readings apart without building them: they change when
-/// readings are switched on or off, or when the Japanese readings add-on
-/// comes in and the song is read again.
+/// Tells line `i`'s readings apart without building them on every frame.
 fn reading_sig(st: &AppState, i: usize) -> usize {
     match st.lyrics.ruby.get(i) {
         Some(pieces) if st.settings.lyrics_pronunciation => pieces.iter().map(|p| p.roman.len() + 1).sum(),
@@ -392,8 +390,7 @@ impl State {
         let generation = self.follow.generation;
         let shown = match self.shown.take() {
             Some(mut s) if s.line == i && s.text == text => {
-                // The same line, read again (readings switched, or the
-                // Japanese readings add-on came in): new words under it, no fade.
+                // Refresh the reading without fading the same line.
                 if s.sig != sig {
                     s.reading = reading();
                     s.sig = sig;
@@ -512,7 +509,7 @@ mod tests {
             can_seek: true,
             track_key: key.clone(),
         });
-        st.lyrics = LyricsState { track_key: key, status: LyricsStatus::Found, lyrics: Some(parse_lrc(lrc)), source: "Sample".into(), ruby: Vec::new(), wants_ja_readings: false };
+        st.lyrics = LyricsState { track_key: key, status: LyricsStatus::Found, lyrics: Some(parse_lrc(lrc)), source: "Sample".into(), ruby: Vec::new() };
         st
     }
 
@@ -764,91 +761,90 @@ mod tests {
         assert_eq!(s.show(130.0, true, 1, "After the break", 0, || None).since, f64::NEG_INFINITY);
     }
 
-    /// The pieces of a line of [`SONG_JA`], as a reader gives them.
+    /// The pieces of a line of [`SONG_KO`], as a reader gives them.
     fn pieces(parts: &[(&str, &str)]) -> Vec<Ruby> {
         parts.iter().map(|(text, roman)| Ruby { text: (*text).into(), roman: (*roman).into() }).collect()
     }
 
-    // Original placeholder text, not real song lyrics: two Japanese lines
+    // Original placeholder text, not real song lyrics: two Korean lines
     // around one in English, which needs no reading.
-    const SONG_JA: &str = "\
-[00:10.00]紙の舟よ
+    const SONG_KO: &str = "\
+[00:10.00]종이배
 [00:14.00]Paper boats
-[00:18.00]光を見つける
+[00:18.00]빛을 찾아
 ";
 
-    fn song_ja() -> AppState {
-        let mut st = song(SONG_JA);
+    fn song_ko() -> AppState {
+        let mut st = song(SONG_KO);
         st.lyrics.ruby = vec![
-            pieces(&[("紙の", "kami no"), ("舟よ", "fune yo")]),
+            pieces(&[("종이배", "jong i bae")]),
             Vec::new(),
-            pieces(&[("光を", "hikari wo"), ("見つける", "mitsukeru")]),
+            pieces(&[("빛을", "bi cheul"), ("찾아", "cha ja")]),
         ];
         st
     }
 
     #[test]
     fn a_song_with_readings_sings_them_under_its_lines() {
-        let mut st = song_ja();
+        let mut st = song_ko();
         assert!(reads(&st));
-        assert_eq!(reading_at(&st, 0).as_deref(), Some("kami no fune yo"));
+        assert_eq!(reading_at(&st, 0).as_deref(), Some("jong i bae"));
         // The English line needs none: it sits in the middle on its own.
         assert_eq!(reading_at(&st, 1), None);
-        assert_eq!(reading_at(&st, 2).as_deref(), Some("hikari wo mitsukeru"));
+        assert_eq!(reading_at(&st, 2).as_deref(), Some("bi cheul cha ja"));
         // Readings switched off: one row, the lines as they are written.
         st.settings.lyrics_pronunciation = false;
         assert!(!reads(&st));
         assert_eq!(reading_at(&st, 0), None);
-        assert_ne!(reading_sig(&st, 0), reading_sig(&song_ja(), 0));
+        assert_ne!(reading_sig(&st, 0), reading_sig(&song_ko(), 0));
         // A song with nothing to read, or one the pill doesn't sing.
         assert!(!reads(&song(SONG)));
-        let mut st = song_ja();
+        let mut st = song_ko();
         st.settings.lyrics = false;
         assert!(!reads(&st));
     }
 
     #[test]
     fn a_line_brings_its_reading_and_takes_it_along_when_it_leaves() {
-        let st = song_ja();
+        let st = song_ko();
         let mut s = State::default();
         assert!(!s.seen(100.0, Some(103.0)));
-        let first = s.show(100.0, false, 0, "紙の舟よ", reading_sig(&st, 0), || reading_at(&st, 0));
-        assert_eq!(first.reading.as_deref(), Some("kami no fune yo"));
+        let first = s.show(100.0, false, 0, "종이배", reading_sig(&st, 0), || reading_at(&st, 0));
+        assert_eq!(first.reading.as_deref(), Some("jong i bae"));
         first.slot_w = 180.0;
         // The next line rises in while this one rises away, its reading with it.
         assert!(s.seen(103.0, Some(106.0)));
-        let next = s.show(103.0, true, 2, "光を見つける", reading_sig(&st, 2), || reading_at(&st, 2));
-        assert_eq!(next.reading.as_deref(), Some("hikari wo mitsukeru"));
-        assert_eq!(next.leaving, Some(("紙の舟よ".to_string(), Some("kami no fune yo".to_string()), 180.0)));
+        let next = s.show(103.0, true, 2, "빛을 찾아", reading_sig(&st, 2), || reading_at(&st, 2));
+        assert_eq!(next.reading.as_deref(), Some("bi cheul cha ja"));
+        assert_eq!(next.leaving, Some(("종이배".to_string(), Some("jong i bae".to_string()), 180.0)));
     }
 
     #[test]
     fn readings_that_come_in_under_a_line_show_without_a_fade() {
-        // Before the Japanese readings add-on: only the kana read.
-        let mut st = song_ja();
-        st.lyrics.ruby[2] = pieces(&[("光を", "wo"), ("見つける", "")]);
+        let mut st = song_ko();
+        st.lyrics.ruby[2] = pieces(&[("빛을", "bi cheul"), ("찾아", "")]);
         let mut s = State::default();
         let mut built = 0;
         assert!(!s.seen(100.0, Some(103.0)));
-        s.show(100.0, false, 2, "光を見つける", reading_sig(&st, 2), || {
+        s.show(100.0, false, 2, "빛을 찾아", reading_sig(&st, 2), || {
             built += 1;
             reading_at(&st, 2)
         });
-        assert_eq!(s.shown.as_ref().unwrap().reading.as_deref(), Some("wo 見つける"));
+        assert_eq!(s.shown.as_ref().unwrap().reading.as_deref(), Some("bi cheul 찾아"));
         // Frame after frame, the same readings: built once.
         for i in 1..5 {
             assert!(s.seen(100.0 + f64::from(i) * 0.016, Some(103.0)));
-            s.show(100.0 + f64::from(i) * 0.016, true, 2, "光を見つける", reading_sig(&st, 2), || {
+            s.show(100.0 + f64::from(i) * 0.016, true, 2, "빛을 찾아", reading_sig(&st, 2), || {
                 built += 1;
                 reading_at(&st, 2)
             });
         }
         assert_eq!(built, 1);
-        // The add-on comes in and the song is read again: the same line, its new reading at once.
-        let read = song_ja();
+        // Show a changed reading on the same line immediately.
+        let read = song_ko();
         assert!(s.seen(100.1, Some(103.0)));
-        let now = s.show(100.1, true, 2, "光を見つける", reading_sig(&read, 2), || reading_at(&read, 2));
-        assert_eq!((now.reading.as_deref(), now.leaving.clone(), now.since), (Some("hikari wo mitsukeru"), None, f64::NEG_INFINITY));
+        let now = s.show(100.1, true, 2, "빛을 찾아", reading_sig(&read, 2), || reading_at(&read, 2));
+        assert_eq!((now.reading.as_deref(), now.leaving.clone(), now.since), (Some("bi cheul cha ja"), None, f64::NEG_INFINITY));
     }
 
     #[test]

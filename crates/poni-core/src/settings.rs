@@ -397,7 +397,7 @@ pub struct Settings {
     pub island_x: Option<f32>,
     pub show_media_activity: bool,
     pub lyrics: bool,
-    /// Romanized "pronunciation" line under Japanese, Korean and Chinese lyrics.
+    /// Romanized "pronunciation" line under Korean and Chinese lyrics.
     pub lyrics_pronunciation: bool,
     /// Shift synced lyrics: positive shows each line earlier (ms).
     pub lyrics_offset_ms: i32,
@@ -664,13 +664,6 @@ impl Settings {
         self.system_on() && self.system_history
     }
 
-    /// Has the person never switched the add-on `id` on or off? An add-on
-    /// that switches itself on when first needed (Japanese readings) does so
-    /// only then: one switched off by hand stays off.
-    pub fn addon_unset(&self, id: &str) -> bool {
-        !self.addons.contains_key(id)
-    }
-
     /// Screen recorder: on once Oyenza Studio Recorder is `installed`, unless
     /// the person switched it off (installing the recorder is the switch).
     pub fn recorder_on(&self, installed: bool) -> bool {
@@ -833,20 +826,6 @@ mod tests {
         // Files from before add-ons have none on.
         let old: Settings = serde_json::from_str(r#"{"settings_version":3}"#).unwrap();
         assert!(old.addons.is_empty());
-    }
-
-    #[test]
-    fn an_addon_switched_off_by_hand_is_no_longer_unset() {
-        let mut s = Settings::default();
-        assert!(s.addon_unset("ja"));
-        s.set_addon("ja", true);
-        assert!(!s.addon_unset("ja"));
-        s.set_addon("ja", false);
-        assert!(!s.addon_unset("ja"), "off by hand: the person's word, kept");
-        assert!(!s.addon_on("ja"));
-        // It survives a save and a load.
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert!(!back.addon_unset("ja"));
     }
 
     #[test]

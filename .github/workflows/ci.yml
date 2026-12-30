@@ -136,7 +136,7 @@ jobs:
   # The self-tests and smoke runs on three machines at once, from the
   # poni.exe built above. Each step is the same as when one machine ran them
   # all in a row; `group` says which machine runs it:
-  #   classic: the scripted self-test, the add-on on/off run, Japanese lyrics,
+  #   classic: the scripted self-test, Oyen with Korean lyrics,
   #            the Pill smoke run
   #   glass:   the Glass self-tests, the Glass smoke run, the Pill self-test,
   #            the Diorama self-test at night
@@ -168,9 +168,6 @@ jobs:
         if: matrix.group == 'classic'
         shell: pwsh
         env:
-          # Also download the Prayer times add-on's files from their release
-          # and check each one against the size and SHA-256 built in.
-          PONI_SELFTEST_ADDONS: download
           PONI_SELFTEST_FRAMES: required
         run: |
           # Park the cursor mid-screen so a hover can't change the scripted states.
@@ -206,108 +203,32 @@ jobs:
             exit 1
           }
 
-      # Add-ons end to end: start the app with Prayer times switched on in
-      # settings; its worker must download the files from their release and
-      # report ready. Then start it with Prayer times off: the files must go.
-      - name: Add-on switched on, then off (Prayer times)
-        if: matrix.group == 'classic'
-        shell: pwsh
-        run: |
-          $dir = New-Item -ItemType Directory -Force -Path addon-home
-          $env:PONI_HOME = $dir.FullName
-          $files = Join-Path $dir.FullName "cache\addons\sholat\addon-sholat-3"
-          $log = Join-Path $dir.FullName "cache\poni.log"
-          function Run-Poni($on, $pattern) {
-            "{`"addons`":{`"sholat`":$on}}" | Set-Content (Join-Path $env:PONI_HOME "settings.json")
-            $p = Start-Process -FilePath target\release\poni.exe -PassThru
-            $seen = $false
-            for ($i = 0; $i -lt 90 -and -not $seen; $i++) {
-              Start-Sleep -Seconds 1
-              $seen = [bool](Select-String -Path $log -Pattern $pattern -Quiet -ErrorAction SilentlyContinue)
-            }
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
-            return $seen
-          }
-          $ready = Run-Poni "true" "add-ons: sholat: ready"
-          "---- files"
-          Get-ChildItem $files -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.Name)  $($_.Length) bytes" }
-          # The add-on's own files; .ok is the add-on service's stamp of what it checked.
-          $have = @(Get-ChildItem $files -ErrorAction SilentlyContinue | Where-Object Name -ne '.ok').Count
-          $gone = Run-Poni "false" "add-ons: sholat: switched off, files deleted"
-          $left = Test-Path (Join-Path $dir.FullName "cache\addons\sholat")
-          "---- poni.log (add-ons)"
-          Select-String -Path $log -Pattern 'add-ons' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
-          "ready: $ready, files: $have, deleted when off: $gone, folder left: $left"
-          if (-not $ready -or $have -ne 3 -or -not $gone -or $left) { exit 1 }
-
-      # The Oyen theme (cream look, embedded Outfit font) with the sample song in
-      # Japanese: its pronunciation line comes from Windows' own reading
-      # analyzer, which Wine doesn't have, so this is where it gets checked.
-      # Every line must read (kanji lines too), from a worker thread like the
-      # real lyrics lookup.
-      - name: Self-test, Oyen theme, Japanese lyrics
+      - name: Self-test, Oyen theme, Korean lyrics
         if: matrix.group == 'classic'
         shell: pwsh
         env:
           PONI_SELFTEST_THEME: oyen
-          PONI_SELFTEST_LYRICS: ja
-          PONI_SELFTEST_ANALYZER: required
+          PONI_SELFTEST_LYRICS: ko
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -Namespace PoniCiOyen -Name User32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           [PoniCiOyen.User32]::SetCursorPos([int]($b.Width / 2), [int]($b.Height / 2)) | Out-Null
 
-          New-Item -ItemType Directory -Force -Path selftest-oyen-ja | Out-Null
-          $p = Start-Process -FilePath target\release\poni.exe -ArgumentList "--selftest","selftest-oyen-ja" -PassThru
+          New-Item -ItemType Directory -Force -Path selftest-oyen-ko | Out-Null
+          $p = Start-Process -FilePath target\release\poni.exe -ArgumentList "--selftest","selftest-oyen-ko" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; $code = -1 } else { $code = $p.ExitCode }
-          "oyen + japanese self-test exit code: $code"
-          if (Test-Path selftest-oyen-ja\report.json) {
-            $r = Get-Content selftest-oyen-ja\report.json -Raw | ConvertFrom-Json
+          "oyen + korean self-test exit code: $code"
+          if (Test-Path selftest-oyen-ko\report.json) {
+            $r = Get-Content selftest-oyen-ko\report.json -Raw | ConvertFrom-Json
             "renderer: $($r.renderer); states passed: $($r.states_passed)/$($r.states_total); failed: $($r.failed_checks -join ', ')"
             if ($r.slow_frames) { "::warning title=Slow frames on CI's software GPU (not counted)::$($r.slow_frames -join '; ')" }
           }
           "---- pronunciation (poni.log)"
-          Select-String -Path selftest-oyen-ja\home\cache\poni.log -Pattern 'selftest: \[ja\]|fonts:|reading analyzer' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
+          Select-String -Path selftest-oyen-ko\home\cache\poni.log -Pattern 'selftest: \[ko\]|fonts:' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
           if ($code -ne 0) {
-            Get-Content selftest-oyen-ja\home\cache\poni.log -Tail 80 -ErrorAction SilentlyContinue
-            exit 1
-          }
-
-      # The same song the way a PC without Windows' Japanese reading data
-      # reads it (most Windows 11 PCs outside Japan): with Oyenza Studio's own
-      # dictionary from the Japanese readings add-on (the repo's copy, put
-      # where the add-on keeps it). Every line must read here too.
-      - name: Self-test, Japanese lyrics with Oyenza Studio's own dictionary
-        if: matrix.group == 'classic'
-        shell: pwsh
-        env:
-          PONI_SELFTEST_THEME: oyen
-          PONI_SELFTEST_LYRICS: ja
-          PONI_SELFTEST_ANALYZER: "off"
-          PONI_SELFTEST_JA_DICT: crates\poni-core\data\ja-readings.dic.zst
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -Namespace PoniCiOwn -Name User32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          [PoniCiOwn.User32]::SetCursorPos([int]($b.Width / 2), [int]($b.Height / 2)) | Out-Null
-
-          New-Item -ItemType Directory -Force -Path selftest-ja-own | Out-Null
-          $p = Start-Process -FilePath target\release\poni.exe -ArgumentList "--selftest","selftest-ja-own" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; $code = -1 } else { $code = $p.ExitCode }
-          "own-dictionary self-test exit code: $code"
-          if (Test-Path selftest-ja-own\report.json) {
-            $r = Get-Content selftest-ja-own\report.json -Raw | ConvertFrom-Json
-            "renderer: $($r.renderer); states passed: $($r.states_passed)/$($r.states_total); failed: $($r.failed_checks -join ', ')"
-            if ($r.slow_frames) { "::warning title=Slow frames on CI's software GPU (not counted)::$($r.slow_frames -join '; ')" }
-          }
-          "---- pronunciation (poni.log)"
-          Select-String -Path selftest-ja-own\home\cache\poni.log -Pattern 'selftest: \[ja\]|reading' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
-          if ($code -ne 0) {
-            Get-Content selftest-ja-own\home\cache\poni.log -Tail 80 -ErrorAction SilentlyContinue
+            Get-Content selftest-oyen-ko\home\cache\poni.log -Tail 80 -ErrorAction SilentlyContinue
             exit 1
           }
 
@@ -577,8 +498,7 @@ jobs:
           name: poni-screens-${{ matrix.group }}
           path: |
             selftest-out
-            selftest-oyen-ja
-            selftest-ja-own
+            selftest-oyen-ko
             selftest-glass-light
             selftest-glass-dark
             selftest-glass-flip

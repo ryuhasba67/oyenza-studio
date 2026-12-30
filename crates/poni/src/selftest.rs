@@ -99,14 +99,14 @@ const MIN_STEPS: u32 = 3;
 const SETTLE_TIMEOUT: f64 = 3.0;
 /// The same on a software rasterizer (CI runners have no GPU). A fresh
 /// virtual machine can take longer to bring a scene to rest: the first open
-/// page with Japanese lyrics took 3.1-4.2 s there. Still short enough to
+/// page with lyrics took 3.1-4.2 s there. Still short enough to
 /// catch an island that never settles.
 const SOFT_GPU_SETTLE_TIMEOUT: f64 = 8.0;
 /// Seconds to wait for a simulated tab click to switch the page.
 const CLICK_TIMEOUT: f64 = 1.5;
 /// Stop visiting scenes after this many seconds. The 89 scenes take about
 /// 45 s under Wine at 100 % (a busy machine is the slow end); on CI the Oyen
-/// theme with Japanese lyrics is the slowest run, about 63 s with 85 (it
+/// theme with lyrics is the slowest run, about 63 s with 85 (it
 /// reached the old 50 s at scene 80 once the Today scenes came in, and 65 s
 /// was tight for four more). With 121 (Notifications, the AI tab and IELTS
 /// together, 28 Oct) the Classic run passed 70 s at scene 119. The CI and
@@ -173,23 +173,8 @@ const LYRICS_LRC: &str = "\
 [01:38.50]Paper boats, I'll meet you there someday
 ";
 
-/// The same song in Japanese, Korean and Chinese (written for the test, same
-/// timings), for the pronunciation lines (PONI_SELFTEST_LYRICS=ja|ko|zh).
-const LYRICS_JA: &str = "\
-[00:38.00]朝をたたんで小さな形にした
-[00:43.50]港の壁のそばで水に浮かべた
-[00:49.00]端ににじんだインク、昔の名前
-[00:54.50]流れを見つけて、遠くへ行った
-[01:00.00]紙の舟よ、言えなかった言葉を運んで
-[01:05.50]灰色の海をこえて湾の向こうへ
-[01:11.00]潮がやさしければ光を見つける
-[01:16.50]桟橋のランタンは夜通し灯る
-[01:22.00]小さな帆はどれも出せない手紙
-[01:27.50]小さな波はどれも誰かの想い
-[01:33.00]だから また ひとつ おって ながすよ
-[01:38.50]紙の舟よ、いつかそこで会おう OK
-";
-
+/// The same song in Korean and Chinese (written for the test, same
+/// timings), for the pronunciation lines (PONI_SELFTEST_LYRICS=ko|zh).
 const LYRICS_KO: &str = "\
 [00:38.00]아침을 접어서 작게 만들었어
 [00:43.50]항구 벽 옆에서 물 위에 띄웠어
@@ -891,10 +876,6 @@ enum Scene {
     SystemGames,
     /// System page, Games, before the one-time OK.
     SystemGamesAllow,
-    /// Music: a Japanese song whose kanji went unread, offering Japanese readings.
-    JaOffer,
-    /// Music: ...and Japanese readings coming in.
-    JaGetting,
     /// The idle pill in the status bar look (the Pill theme's; the other
     /// themes show the clock).
     IdleStatus,
@@ -1303,8 +1284,6 @@ impl Scene {
             Scene::GameStatsAllow => "game-stats-allow".into(),
             Scene::SystemGames => "page-system-games".into(),
             Scene::SystemGamesAllow => "page-system-games-allow".into(),
-            Scene::JaOffer => "page-media-ja-offer".into(),
-            Scene::JaGetting => "page-media-ja-getting".into(),
             Scene::IdleStatus => "idle-status".into(),
             Scene::MediaLyric => "media-lyric".into(),
             Scene::LowBatteryHud => "low-battery-hud".into(),
@@ -1408,7 +1387,6 @@ impl Scene {
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones => Some(PageKind::Shelf),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
-            Scene::JaOffer | Scene::JaGetting => Some(PageKind::Media),
             Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerWorld | Scene::PrayerMuhammadiyah | Scene::PrayerPickerFollow => Some(PageKind::Prayer),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::TodayDay | Scene::TodayNoApps | Scene::TodayTiles | Scene::TodayOff | Scene::TodayPicked => Some(PageKind::Today),
@@ -2046,7 +2024,7 @@ pub struct SelfTest {
     slow_frames: Vec<String>,
     glass_size: Cell<(i32, i32)>,
     glass_scene: Cell<Option<Scene>>,
-    /// PONI_SELFTEST_LYRICS=ja|ko|zh: the sample song in that language.
+    /// PONI_SELFTEST_LYRICS=ko|zh: the sample song in that language.
     lyrics_lang: Option<String>,
     renderer: &'static str,
     /// The seeded shelf and its thumbnails (the empty-shelf scene hides
@@ -2189,7 +2167,6 @@ impl SelfTest {
         let file = std::env::var("PONI_SELFTEST_LRC").ok().and_then(|p| fs::read_to_string(p.trim()).ok());
         let lrc = match (file.as_deref(), self.lyrics_lang.as_deref()) {
             (Some(f), _) => f,
-            (None, Some("ja")) => LYRICS_JA,
             (None, Some("ko")) => LYRICS_KO,
             (None, Some("zh")) => LYRICS_ZH,
             _ => LYRICS_LRC,
@@ -2206,50 +2183,19 @@ impl SelfTest {
         if let Some(pos) = lyric_scene_pos(&parsed) {
             self.lyric_pos = pos;
         }
-        // PONI_SELFTEST_ANALYZER: "required" (Windows CI) = Windows' own
-        // analyzer must work and every line must read, kanji lines included;
-        // "off" = read the song the way a PC without Windows' Japanese reading
-        // data does (Oyenza Studio's own dictionary), every line too; "kana" = the
-        // way 0.1.11 and older read it there (kana lines only), for
-        // before/after pictures. Without it, Wine has no analyzer, so its
-        // lines come from Oyenza Studio's own dictionary.
-        let analyzer = std::env::var("PONI_SELFTEST_ANALYZER").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
-        let texts: Vec<&str> = parsed.lines.iter().map(|l| l.text.trim()).collect();
-        let japanese = poni_core::romanize::song_script(&texts) == Some(poni_core::romanize::Script::Japanese);
-        if analyzer == "required" {
-            let works = crate::services::romanize::analyzer_works();
-            self.checks.push(check("japanese-analyzer", works.is_ok(), works.err().unwrap_or_else(|| "Windows' analyzer reads Japanese".into())));
-        }
-        let (ruby, wants_ja_readings) = if japanese && matches!(analyzer.as_str(), "off" | "kana") {
-            (crate::services::romanize::kana_song(&texts).ruby, false)
-        } else {
-            // Read on a thread in the multithreaded apartment, the way the
-            // lyrics worker reads a real song (the UI thread here is
-            // single-threaded, and Windows' Japanese analyzer only works from one).
-            let read = std::thread::scope(|s| {
-                s.spawn(|| {
-                    let _com = crate::services::http::MtaGuard::new();
-                    crate::services::romanize::pronounce(&parsed)
-                })
-                .join()
-                .unwrap_or_default()
-            });
-            (read.ruby, read.wants_ja_readings)
-        };
+        let ruby = crate::services::romanize::pronounce(&parsed);
         let lang = self.lyrics_lang.clone().or_else(|| file.as_ref().map(|_| "lrc".to_string()));
         if let Some(lang) = &lang {
-            // The CI log shows how each line reads (on Windows the Japanese
-            // readings come from the system's analyzer).
             let read = |p: &[poni_core::romanize::Ruby]| p.iter().filter(|r| !r.roman.is_empty()).map(|r| r.roman.as_str()).collect::<Vec<_>>().join(" ");
-            let needing = texts.iter().filter(|t| poni_core::romanize::needs_roman(t)).count();
+            let needing = parsed.lines.iter().filter(|l| poni_core::romanize::needs_roman(&l.text)).count();
             let lines_read = ruby.iter().filter(|p| p.iter().any(|r| !r.roman.is_empty())).count();
             for (line, p) in parsed.lines.iter().zip(&ruby) {
                 crate::pinfo!("selftest: [{lang}] {} -> {}", line.text, read(p));
             }
-            let ok = if analyzer == "required" { lines_read == needing } else { lines_read > 0 };
+            let ok = lines_read > 0 && (file.is_some() || lines_read == needing);
             self.checks.push(check("lyrics-pronunciation", ok, format!("{lines_read} of {needing} {lang} lines read in Latin letters")));
         }
-        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby, wants_ja_readings };
+        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby };
 
         seed_tasks(st);
         self.health = Some(sample_health(st));
@@ -2992,9 +2938,6 @@ impl SelfTest {
         seed_notifications(st, scene);
         // Oyen in the Oyenza tab long since arrived: at rest in every picture.
         st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
-        if scene.media_playing() {
-            st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
-        }
         st.system = fake_system(scene);
         st.settings.game_stats = scene.game();
         st.game = fake_game(scene, &mut st.system);
