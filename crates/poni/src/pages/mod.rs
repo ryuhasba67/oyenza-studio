@@ -337,7 +337,7 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
 /// needs a frame without input, if any (e.g. an Undo pill expiring). Meant
 /// for the app's wake timer; until it asks, such changes show on the next
 /// repaint.
-pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
+pub fn next_wake(page: PageKind, st: &AppState, still: bool) -> Option<f64> {
     let wake = match page {
         PageKind::Tasks => tasks::next_wake(st),
         PageKind::Shelf => shelf::next_wake(st),
@@ -350,7 +350,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
     };
     // Oyen in the Oyenza tab (and beside the pin in his theme) blinks and
     // flicks an ear now and then; asleep at night, he stays still.
-    let oyen = (!crate::activities::night(st)).then(|| crate::oyen::next_rest_move(st.now));
+    let oyen = (!still && !crate::activities::night(st)).then(|| crate::oyen::next_rest_move(st.now));
     match (wake, oyen) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -678,9 +678,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     if crate::oyen::on(st.settings.theme) && oyen_cx - OYEN_W / 2.0 > tabs_end + 12.0 {
         // Eyes on the cursor while it is over the island; asleep at night.
         let look = ui.input.mouse.map(|p| ((p.x - r.center().x) / (r.w / 2.0)).clamp(-1.0, 1.0));
-        let (frame, moving) = crate::oyen::rest(st.now, st.local.hour < 5, look);
+        let (frame, moving) = crate::oyen::rest((!ui.input.still).then_some(st.now), st.local.hour < 5, look);
         if moving {
-            ui.request_anim();
+            ui.request_live();
         }
         crate::oyen::peek(ui.c, &frame, oyen_cx, cy + 9.0, OYEN_W, r.y, crate::seasonal::Season::of(st.settings.theme));
     }
@@ -752,7 +752,7 @@ fn draw_oyen_tab(ui: &mut Ui, st: &AppState, row: Rect, tab: Rect) {
     let c = Point::new(tab.x + TAB_W / 2.0, row.center().y);
     let look = ui.input.mouse.filter(|m| row.contains(*m)).map(|m| ((m.x - c.x) / (row.w / 2.0)).clamp(-1.0, 1.0));
     let clip = Rect::new(tab.x, tab.y, TAB_W, tab.h);
-    if crate::oyen::tab(ui.c, c, OYEN_TAB_W, clip, ui.now, st.ui.oyen_tab, crate::activities::night(st), look) {
+    if crate::oyen::tab(ui.c, c, OYEN_TAB_W, clip, (!ui.input.still).then_some(ui.now), st.ui.oyen_tab, crate::activities::night(st), look) {
         ui.request_anim();
     }
 }

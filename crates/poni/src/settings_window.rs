@@ -2139,7 +2139,7 @@ fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
             c.notch(body, 9.0, 5.0, fill, border);
             if season != crate::seasonal::Season::None {
                 season.fall(c, body, 9.0, 1.25);
-                let (frame, _) = crate::oyen::rest(1.25, false, None);
+                let (frame, _) = crate::oyen::rest(None, false, None);
                 crate::oyen::peek(c, &frame, body.x + 17.0, body.bottom() - 3.0, 18.0, body.y + 1.0, season);
                 let rail = Rect::new(screen.x + 12.0, screen.bottom() - 15.0, screen.w - 24.0, 10.0);
                 c.fill_rrect(rail, 5.0, fill);

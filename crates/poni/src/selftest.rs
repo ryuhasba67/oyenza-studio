@@ -4297,6 +4297,10 @@ fn browser_chrome(dark: bool, x: f32, y: f32) -> [u8; 3] {
         let k = ((x + 150.0) / 228.0).floor() as i32;
         let lx = x - (-150.0 + 228.0 * k as f32);
         let active = k == 0;
+        // The 42 DIP Game Stats rim otherwise samples white on both sides of the toolbar edge.
+        if active && (36.0..39.0).contains(&y) {
+            return FAVICONS[2];
+        }
         let mut c = if active && y >= 7.0 { active_bg } else { strip };
         if k != 0 && k != 1 && lx < 1.0 && (9.0..25.0).contains(&y) {
             c = sep;
@@ -4413,6 +4417,22 @@ mod tests {
     use super::*;
     use poni_core::settings::Settings;
     use poni_core::store::Store;
+
+    #[test]
+    fn game_rim_bends_a_visible_edge_on_both_pages() {
+        let glass = poni_core::glass::thickness(42.0);
+        for dark in [false, true] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let changed = (0..(42.0 * scale) as u32).any(|row| {
+                    let y = (row as f32 + 0.5) / scale;
+                    let bend = poni_core::glass::rim_offset(42.0 - y, glass.bevel, glass.mag);
+                    let sample = |h| browser_chrome(dark, 0.0, h);
+                    sample(y).iter().zip(sample(y - bend)).any(|(a, b)| a.abs_diff(b) >= 64)
+                });
+                assert!(changed, "dark={dark}, scale={scale}");
+            }
+        }
+    }
 
     /// The app's state in the Diorama picture `r`, as `apply_rest` leaves it.
     fn state(r: &Rest) -> AppState {

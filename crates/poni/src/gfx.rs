@@ -763,10 +763,8 @@ pub struct Gfx {
     formats: HashMap<(u32, Weight, bool), IDWriteTextFormat>,
     /// Text layouts with the frame they were last used in.
     layouts: HashMap<LayoutKey, (IDWriteTextLayout, u64)>,
-    bitmaps: HashMap<u64, ID2D1Bitmap>,
+    bitmaps: HashMap<u64, (ID2D1Bitmap, u64)>,
     icon_geoms: HashMap<Icon, Vec<(ID2D1PathGeometry, bool)>>,
-    /// Bitmaps used during the current frame (others are evicted at `end`).
-    used_bitmaps: Vec<u64>,
     /// Whether each pushed shape mask really pushed a layer (to balance pops).
     mask_stack: Vec<bool>,
     /// Offscreen layers for [`Canvas::layered`], reused frame to frame.
@@ -938,7 +936,6 @@ impl Gfx {
                 layouts: HashMap::new(),
                 bitmaps: HashMap::new(),
                 icon_geoms: HashMap::new(),
-                used_bitmaps: Vec::new(),
                 mask_stack: Vec::new(),
                 layers: Vec::new(),
                 layers_used: 0,
@@ -1256,7 +1253,6 @@ impl Gfx {
     pub fn begin(&mut self, dirty: RECT) -> Result<Canvas<'_>> {
         self.sync_font();
         self.ensure_gpu();
-        self.used_bitmaps.clear();
         self.layers_used = 0;
         self.frame_no += 1;
         let full = RECT { left: 0, top: 0, right: self.surf_w, bottom: self.surf_h };
@@ -1321,8 +1317,7 @@ impl Gfx {
             }
         }
         if self.bitmaps.len() > 48 {
-            let used = std::mem::take(&mut self.used_bitmaps);
-            self.bitmaps.retain(|k, _| used.contains(k));
+            self.bitmaps.retain(|_, (_, used)| *used == self.frame_no);
         }
         if self.frame_no % 120 == 0 || self.layouts.len() > 1500 {
             let keep_after = self.frame_no.saturating_sub(if self.layouts.len() > 1500 { 2 } else { 240 });
@@ -1533,8 +1528,8 @@ impl Gfx {
     }
 
     fn bitmap_for(&mut self, img: &Image) -> Result<ID2D1Bitmap> {
-        self.used_bitmaps.push(img.id);
-        if let Some(b) = self.bitmaps.get(&img.id) {
+        if let Some((b, used)) = self.bitmaps.get_mut(&img.id) {
+            *used = self.frame_no;
             return Ok(b.clone());
         }
         let bmp = unsafe {
@@ -1549,7 +1544,7 @@ impl Gfx {
                 },
             )?
         };
-        self.bitmaps.insert(img.id, bmp.clone());
+        self.bitmaps.insert(img.id, (bmp.clone(), self.frame_no));
         Ok(bmp)
     }
 

@@ -123,8 +123,34 @@ function Busiest($a, $b, [double]$s, [int]$top = 4) {
     ($rows | Sort-Object rate -Descending | Select-Object -First $top | ForEach-Object { "$($_.name) $([Math]::Round($_.rate, 1))/s" }) -join ", "
 }
 
+# Raw running times and timestamps use 100 ns units. WARP may have no hardware counters.
+function Read-GpuEngines($processId) {
+    $engines = @{}
+    try {
+        $filter = "Name LIKE 'pid[_]${processId}[_]%'"
+        foreach ($e in Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -Filter $filter -ErrorAction Stop) {
+            $engines[$e.Name] = $e
+        }
+    } catch { Write-Verbose "GPU counters unavailable: $_" }
+    return $engines
+}
+
+function Peak-EngineLoad($before, $after) {
+    $peak = $null
+    foreach ($name in $before.Keys) {
+        if (-not $after.ContainsKey($name)) { continue }
+        $elapsed = [double]$after[$name].Timestamp_Sys100NS - $before[$name].Timestamp_Sys100NS
+        $busy = [double]$after[$name].RunningTime - $before[$name].RunningTime
+        if ($elapsed -gt 0 -and $busy -ge 0) {
+            $peak = [Math]::Max([double]$peak, 100.0 * $busy / $elapsed)
+        }
+    }
+    if ($null -ne $peak) { [Math]::Round($peak, 3) }
+}
+
 # Cycles and wake-ups a second over $seconds, then memory and handles at the end.
 function Read-Weight($p, [int]$seconds) {
+    $gpu = Read-GpuEngines $p.Id
     $a = Sample $p
     Start-Sleep -Seconds $seconds
     $b = Sample $p
@@ -132,6 +158,7 @@ function Read-Weight($p, [int]$seconds) {
     $p.Refresh()
     $mcycles = ($b.cycles - $a.cycles) / $s / 1e6
     [ordered]@{
+        gpu_busiest_pct = Peak-EngineLoad $gpu (Read-GpuEngines $p.Id)
         mcycles_per_s = [Math]::Round($mcycles, 2)
         cpu_ms_per_s = [Math]::Round($mcycles / $mhz * 1000, 2)
         wakeups_per_s = if ($b.switches.Count) { [Math]::Round((($b.switches.Values | Measure-Object -Sum).Sum - ($a.switches.Values | Measure-Object -Sum).Sum) / $s, 1) } else { $null }
@@ -169,6 +196,8 @@ try {
     # Start-up work (tray, services, the first readings) settles first.
     Start-Sleep -Seconds 8
     $result.rest = Read-Weight $p $Seconds
+    $startup = Select-String -Path $log -Pattern 'startup: island shown in (\d+) ms' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($startup) { $result.startup_ms = [int]$startup.Matches[0].Groups[1].Value }
 
     $ready = Join-Path $Out "music-ready.txt"
     $player = Start-Process -FilePath powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @(
@@ -198,6 +227,8 @@ Copy-Item -Path $log -Destination (Join-Path $Out "poni.log") -ErrorAction Silen
 $b = Get-Content $Budget -Raw | ConvertFrom-Json
 $rows = @(
     @{ label = "poni.exe"; value = $result.exe_mb; budget = $b.exe_mb; unit = "MB" },
+    @{ label = "Startup to first show"; value = $result.startup_ms; unit = "ms" },
+    @{ label = "At rest: busiest GPU engine"; value = $result.rest.gpu_busiest_pct; unit = "%" },
     @{ label = "At rest: memory (private)"; value = $result.rest.private_mib; budget = $b.rest.private_mib; unit = "MiB" },
     @{ label = "At rest: in RAM (working set)"; value = $result.rest.working_set_mib; budget = $b.rest.working_set_mib; unit = "MiB" },
     @{ label = "At rest: CPU"; value = $result.rest.mcycles_per_s; budget = $b.rest.mcycles_per_s; unit = "M cycles/s"; note = "≈ $($result.rest.cpu_ms_per_s) ms/s" },
@@ -206,6 +237,7 @@ $rows = @(
 )
 if ($result.music) {
     $rows += @(
+        @{ label = "Music playing: busiest GPU engine"; value = $result.music.gpu_busiest_pct; unit = "%" },
         @{ label = "Music playing: CPU"; value = $result.music.mcycles_per_s; budget = $b.music.mcycles_per_s; unit = "M cycles/s"; note = "≈ $($result.music.cpu_ms_per_s) ms/s" },
         @{ label = "Music playing: wake-ups"; value = $result.music.wakeups_per_s; budget = $b.music.wakeups_per_s; unit = "/s"; note = $result.music.busiest },
         @{ label = "Music playing: memory (private)"; value = $result.music.private_mib; budget = $b.music.private_mib; unit = "MiB" }
@@ -220,7 +252,7 @@ foreach ($r in $rows) {
     $bud = if ($null -eq $r.budget) { "" } else { "$($r.budget) $($r.unit)".Trim() }
     $ok = ($null -eq $r.budget) -or ($null -eq $r.value) -or ([double]$r.value -le [double]$r.budget)
     if (-not $ok) { $over += "$($r.label) $($r.value) $($r.unit) (budget $($r.budget))" }
-    $lines += "| $($r.label) | $v | $bud | $(if ($ok) { 'ok' } else { '**over**' }) |"
+    $lines += "| $($r.label) | $v | $bud | $(if ($null -eq $r.budget -or $null -eq $r.value) { '' } elseif ($ok) { 'ok' } else { '**over**' }) |"
 }
 if (-not $result.music) { $lines += "| Music playing | not measured: $($result.music_player) | | |" }
 $lines += ""

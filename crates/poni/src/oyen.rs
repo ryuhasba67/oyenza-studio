@@ -12,7 +12,7 @@
 use crate::gfx::Canvas;
 use crate::seasonal::Season;
 use poni_core::geom::{Color, Point, Rect};
-use poni_core::oyen::{self, Affine, Element, Frame, Input, Mood, Paint, Path, Place};
+use poni_core::oyen::{self, Affine, Element, Frame, Input, Mood, Paint, Path, Place, REST_CYCLE};
 use poni_core::settings::Theme;
 use poni_core::svgpath::{self, Seg};
 use std::f32::consts::TAU;
@@ -39,19 +39,9 @@ const BAR_TOP: f32 = 23.0;
 /// The mark's small cut grows the eyes for sizes of 32 px and below.
 const SMALL_EYES: f64 = 1.19;
 
-/// How long one rest cycle lasts: a blink at its start, an ear flick every
-/// third cycle. Between moves Oyen is a still frame, so the app sleeps.
-const REST_CYCLE: f64 = 6.5;
-const BLINK_WINDOW: f64 = 0.4;
-
 /// Oyen is the mascot of every theme.
 pub fn on(_theme: Theme) -> bool {
     true
-}
-
-/// Is a rest move (blink or ear flick) under way at `now`?
-fn rest_moving(now: f64) -> bool {
-    now.rem_euclid(REST_CYCLE) < BLINK_WINDOW
 }
 
 /// When the next rest move starts.
@@ -63,19 +53,19 @@ pub fn next_rest_move(now: f64) -> f64 {
 /// self-test waits for a still Oyen before it takes a picture.
 pub fn mid_rest_move(now: f64, margin: f64) -> bool {
     let phase = now.rem_euclid(REST_CYCLE);
-    phase < BLINK_WINDOW + margin || phase > REST_CYCLE - margin
+    oyen::rest_time(now - margin).is_some() || phase < margin || phase > REST_CYCLE - margin
 }
 
 /// What Oyen does while the island rests. `look` is the cursor's horizontal
 /// place over the island (-1 left .. 1 right) while it hovers: his eyes
 /// follow it, glancing down towards it. Returns the frame and whether it
 /// moves on its own (the caller then keeps frames coming).
-pub fn rest(now: f64, night: bool, look: Option<f32>) -> (Frame, bool) {
+pub fn rest(now: Option<f64>, night: bool, look: Option<f32>) -> (Frame, bool) {
     rest_eyes(now, night, look, SMALL_EYES)
 }
 
 /// [`rest`] with eyes of `eyes` (the mark's small cut for small sizes).
-fn rest_eyes(now: f64, night: bool, look: Option<f32>, eyes: f64) -> (Frame, bool) {
+fn rest_eyes(now: Option<f64>, night: bool, look: Option<f32>, eyes: f64) -> (Frame, bool) {
     if night {
         // Asleep, drawn still: no breathing frames at night.
         return (oyen::frame(Mood::Sleep, 0.6, Input::default(), eyes), false);
@@ -84,14 +74,8 @@ fn rest_eyes(now: f64, night: bool, look: Option<f32>, eyes: f64) -> (Frame, boo
         let input = Input { pencil: x.clamp(-1.0, 1.0) as f64, ..Input::default() };
         return (oyen::frame(Mood::Nulis, 0.0, input, eyes), false);
     }
-    let phase = now.rem_euclid(REST_CYCLE);
-    if !rest_moving(now) {
-        return (oyen::frame(Mood::Oyen, 0.0, Input::default(), eyes), false);
-    }
-    // The idle mood blinks at 1.7 s and flicks the folded ear at 0.6 s.
-    let flick = (now / REST_CYCLE).floor() as i64 % 3 == 2;
-    let t = if flick { 0.55 + phase } else { 1.6 + phase };
-    (oyen::frame(Mood::Oyen, t, Input::default(), eyes), true)
+    let time = now.and_then(oyen::rest_time);
+    (oyen::frame(Mood::Oyen, time.unwrap_or_default(), Input::default(), eyes), time.is_some())
 }
 
 /// Bopping to the music while it plays: eyes shut in a smile, bouncing on the
@@ -406,10 +390,10 @@ pub enum TabMove {
 /// (`look`, -1 left .. 1 right of him). At night he sleeps. Returns whether he
 /// is moving by himself (the caller keeps frames coming until he stops).
 #[allow(clippy::too_many_arguments)]
-pub fn tab(c: &mut Canvas, center: Point, w: f32, clip: Rect, now: f64, moved: Option<(TabMove, f64)>, night: bool, look: Option<f32>) -> bool {
+pub fn tab(c: &mut Canvas, center: Point, w: f32, clip: Rect, now: Option<f64>, moved: Option<(TabMove, f64)>, night: bool, look: Option<f32>) -> bool {
     // At night he rises asleep, without the wave.
     let arrive = if night { TAB_RISE } else { TAB_ARRIVE };
-    let (frame, rise, moving) = match moved.map(|(m, at)| (m, now - at)) {
+    let (frame, rise, moving) = match moved.zip(now).map(|((m, at), now)| (m, now - at)) {
         Some((TabMove::Arrive, s)) if s < arrive => {
             let rise = 1.0 - back_out((s / TAB_RISE) as f32);
             let frame = if night { oyen::frame(Mood::Sleep, 0.6, Input::default(), SMALL_EYES) } else { oyen::frame(Mood::Hello, s, Input::default(), SMALL_EYES) };
@@ -473,7 +457,7 @@ const WRITE_LINE_S: f64 = 1.6;
 pub fn coach(c: &mut Canvas, center: Point, w: f32, now: f64, what: Coach) -> bool {
     let eyes = if w * c.scale() <= 32.0 { SMALL_EYES } else { 1.0 };
     let (frame, moving) = match what {
-        Coach::Rest { look } => rest_eyes(now, false, look, eyes),
+        Coach::Rest { look } => rest_eyes(Some(now), false, look, eyes),
         Coach::Talk { since } => (talk((now - since).max(0.0), eyes), true),
         Coach::Listen { level } => {
             let mut f = oyen::frame(Mood::Nulis, 0.0, Input::default(), eyes);
@@ -482,7 +466,7 @@ pub fn coach(c: &mut Canvas, center: Point, w: f32, now: f64, what: Coach) -> bo
         }
         Coach::Think => (oyen::frame(Mood::Think, now.rem_euclid(Mood::Think.loop_secs()), Input::default(), eyes), true),
         Coach::Proud { since } if now - since < PROUD_S => (oyen::frame(Mood::Happy, (now - since).max(0.0), Input::default(), eyes), true),
-        Coach::Proud { .. } => rest_eyes(now, false, None, eyes),
+        Coach::Proud { .. } => rest_eyes(Some(now), false, None, eyes),
         Coach::Sorry { since } => {
             let t = (now - since).max(0.0);
             (oyen::frame(Mood::Sad, t, Input::default(), eyes), t < Mood::Sad.loop_secs())
@@ -494,7 +478,7 @@ pub fn coach(c: &mut Canvas, center: Point, w: f32, now: f64, what: Coach) -> bo
             (oyen::frame(Mood::Nulis, now.rem_euclid(Mood::Nulis.loop_secs()), pencil, eyes), true)
         }
         Coach::Logged { since } if now - since < Mood::Tercatat.loop_secs() => (oyen::frame(Mood::Tercatat, (now - since).max(0.0), Input::default(), eyes), true),
-        Coach::Logged { .. } => rest_eyes(now, false, None, eyes),
+        Coach::Logged { .. } => rest_eyes(Some(now), false, None, eyes),
     };
     let k = w / MARK_W;
     draw(c, &frame, Point::new(center.x, center.y + 12.0 * k), k);

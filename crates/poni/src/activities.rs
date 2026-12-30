@@ -370,11 +370,11 @@ pub fn is_live(m: &Mode, st: &AppState) -> bool {
 /// Next time the collapsed content changes on its own: eye blinks, a paused
 /// pill giving way to idle, the title peek ending. One-shot wakes, so the
 /// app stays at zero CPU in between.
-pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
+pub fn next_wake(m: &Mode, st: &AppState, still: bool) -> Option<f64> {
     let now = st.now;
     if mascot_clock(m, st) {
         let playing = st.media.as_ref().is_some_and(|media| media.is_playing());
-        let rest = (!playing && !night(st)).then(|| oyen::next_rest_move(now));
+        let rest = (!still && !playing && !night(st)).then(|| oyen::next_rest_move(now));
         return [rest, media_grace_end(st)].into_iter().flatten().filter(|t| *t > now).min_by(f64::total_cmp);
     }
     let mut next: Option<f64> = None;
@@ -384,10 +384,10 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
         }
     };
     if *m == Mode::Idle && oyen_idle(st) {
-        if !night(st) {
+        if !still && !night(st) {
             consider(oyen::next_rest_move(now));
         }
-    } else if *m == Mode::Idle && st.settings.idle_style == IdleStyle::Eyes && !crate::pill::diorama::shows(st) {
+    } else if !still && *m == Mode::Idle && st.settings.idle_style == IdleStyle::Eyes && !crate::pill::diorama::shows(st) {
         // (The Diorama theme rests as its picture, which has no eyes to blink.)
         let phase = now % BLINK_PERIOD;
         consider(if phase < BLINK_LEN { now - phase + BLINK_LEN } else { now - phase + BLINK_PERIOD });
@@ -427,9 +427,9 @@ pub(crate) fn night(st: &AppState) -> bool {
 /// Oyen at rest in the idle pill; he follows the cursor while it hovers.
 fn draw_oyen_rest(ui: &mut Ui, st: &AppState, body: Rect, cx: f32, w: f32, bar_y: f32) {
     let look = ui.input.mouse.map(|p| (p.x - body.center().x) / (body.w / 2.0));
-    let (frame, moving) = oyen::rest(st.now, night(st), look);
+    let (frame, moving) = oyen::rest((!ui.input.still).then_some(st.now), night(st), look);
     if moving {
-        ui.request_anim();
+        ui.request_live();
     }
     oyen::peek(ui.c, &frame, cx, bar_y, w, body.y + 1.0, crate::seasonal::Season::of(st.settings.theme));
 }
@@ -877,7 +877,7 @@ fn draw_game(ui: &mut Ui, st: &AppState, body: Rect) {
     let cy = body.center().y;
     let cx = body.x + 32.0;
     // No animation clock or pointer tracking over a game.
-    let (frame, _) = oyen::rest(0.0, night(st), None);
+    let (frame, _) = oyen::rest(None, night(st), None);
     oyen::gaming(ui.c, &frame, Point::new(cx, cy), st.accent, crate::seasonal::Season::of(st.settings.theme));
     let labels = ["FPS", "GPU", "GPU °C", "CPU", "CPU °C", "RAM"];
     let mut slot = 0;
@@ -1137,6 +1137,16 @@ mod tests {
     }
 
     #[test]
+    fn idle_clock_only_wakes_for_visible_motion() {
+        let mut st = AppState::new(Settings::default(), Store::default());
+        st.local.hour = 12;
+        assert!(next_wake(&Mode::Idle, &st, false).is_some());
+        assert_eq!(next_wake(&Mode::Idle, &st, true), None);
+        st.local.hour = 2;
+        assert_eq!(next_wake(&Mode::Idle, &st, false), None);
+    }
+
+    #[test]
     fn compact_clock_keeps_its_size_with_or_without_lyrics_in_every_theme() {
         let media = Mode::Activity(Activity::Media);
         for (theme, _, _) in crate::settings_window::THEMES {
@@ -1344,7 +1354,7 @@ mod tests {
         for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert!(!is_live(&m, &st), "{theme:?}");
-            assert_eq!(next_wake(&m, &st), None, "{theme:?}: it repaints as yt-dlp reports");
+            assert_eq!(next_wake(&m, &st, false), None, "{theme:?}: it repaints as yt-dlp reports");
             let g = geom(&m, &st);
             assert_eq!((g.w, g.h), (DOWNLOAD_W, 32.0), "{theme:?}");
         }

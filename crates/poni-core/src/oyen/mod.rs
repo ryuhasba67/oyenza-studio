@@ -228,6 +228,17 @@ pub struct Frame {
     pub extras: Vec<Shape>,
 }
 
+const BLINK: (f64, f64) = (1.7, 0.16);
+const FLICK: (f64, f64) = (0.6, 0.35);
+pub const REST_CYCLE: f64 = 6.5;
+
+/// Sample only the moving part of the idle pose, alternating two blinks and an ear flick.
+pub fn rest_time(now: f64) -> Option<f64> {
+    let phase = now.rem_euclid(REST_CYCLE);
+    let (start, duration) = if (now / REST_CYCLE).floor() as i64 % 3 == 2 { FLICK } else { BLINK };
+    (phase < duration).then_some(start + phase)
+}
+
 /// The head's outline, the mark's own.
 pub fn head_path() -> &'static Path {
     static PATH: OnceLock<Path> = OnceLock::new();
@@ -716,9 +727,9 @@ fn pose(mood: Mood, t: f64, input: Input, r: f64) -> Pose {
         }
         Mood::Oyen => {
             // Idle: one blink, a tiny ear flick.
-            let open = blink(t, 1.7, 0.16);
+            let open = blink(t, BLINK.0, BLINK.1);
             Pose {
-                fold: 1.0 - 0.12 * pulse(t, 0.6, 0.35),
+                fold: 1.0 - 0.12 * pulse(t, FLICK.0, FLICK.1),
                 ..Pose::new(pair(&|x| dot(x, y, r, open)))
             }
         }
@@ -787,6 +798,21 @@ mod tests {
                     "logo {a} vs face {b} at scale {eye_scale}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn idle_clock_stops_after_each_move() {
+        for cycle in 0..6 {
+            let start = cycle as f64 * REST_CYCLE;
+            let (at, duration) = if cycle % 3 == 2 { FLICK } else { BLINK };
+            assert_eq!(rest_time(start), Some(at));
+            assert_ne!(at_rest(start + duration / 2.0), at_rest(0.0));
+            assert_eq!(rest_time(start + duration + 0.001), None);
+            assert_eq!(rest_time(start + REST_CYCLE - 0.001), None);
+        }
+        fn at_rest(t: f64) -> Frame {
+            at(Mood::Oyen, rest_time(t).unwrap_or_default())
         }
     }
 

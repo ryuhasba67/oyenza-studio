@@ -4,7 +4,7 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Nhánh cục bộ `feature/remove-japanese`** tiếp tục mốc 0.2.35 từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+**Nhánh cục bộ `perf/idle-windows`** tiếp tục mốc 0.2.35 sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
 
 **Bước tiếp theo** là thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
 
@@ -38,7 +38,8 @@
 - [x] Gỡ phiên âm và từ điển tiếng Nhật cùng hai workflow liên quan ở nhánh cục bộ. Giữ lời gốc, phiên âm tiếng Hàn và tiếng Trung.
 - [x] Giữ Outfit mặc định và System từ Windows. Chuyển Itim, Mali, Pangolin, Bellota, Patrick Hand, Dancing Script và Pacifico sang gói tùy chọn.
 - [x] Tải khi chọn lần đầu, kiểm tra kích thước, SHA-256, giấy phép và tiếng Việt. Lưu ngoại tuyến, cho phép xóa, về Outfit nếu gặp lỗi. Bảo toàn cấu hình cũ.
-- [ ] Đo thời gian khởi động, RAM, CPU theo chu kỳ, GPU và số lần đánh thức. Tối ưu Aura, hiệu ứng mùa, taskbar, bộ nhớ đệm và số lần vẽ lại.
+- [x] Giảm số lần vẽ khi nghỉ, dùng chung nhịp cho Aura và hiệu ứng mùa, tạm dừng trang trí theo thiết lập chuyển động, tối ưu bộ nhớ đệm ảnh.
+- [ ] Đo lại thời gian khởi động, RAM, CPU theo chu kỳ, GPU và số lần đánh thức trên Windows. Kiểm tra taskbar, Aura và các hiệu ứng ở 60/120/144/240 Hz.
 - [ ] So sánh với R30 và `tools/weight-budget.json`. Mục tiêu Setup ≤ 3,36 MB, Portable khoảng 3,3 MB, working set nghỉ ≤ 55 MiB, private ≤ 21 MiB, CPU ≤ 3 triệu chu kỳ/s và ≤ 12 lần đánh thức/s. Ghi rõ loại installer khi so sánh.
 
 ### 0.2.36 · Search và Start
@@ -68,6 +69,10 @@
 
 - Gỡ bộ phân tích tiếng Nhật của Windows, từ điển 3.790.036 byte trong kho mã, công cụ tạo từ điển, vibrato, giao diện và bài thử riêng. Từ điển vốn không nằm trong bộ cài. Chỉ dùng ruzstd khi kiểm thử. Giữ nhận diện kana để tránh áp pinyin cho lời có kana. Không xóa tệp hay cài đặt của người dùng.
 - Chuyển bài thử Oyen sang tiếng Hàn và bỏ bước CI cố bật Prayer Times đã ngừng hỗ trợ. Không thay đổi định dạng cấu hình cũ. Kiểm tra YAML, notices và 805 bài Linux đạt, một bài bỏ qua theo khai báo. Chạy riêng hai bài kiểm tra lời bài hát trên Linux, gồm mẫu Hàn, Trung, Việt và lời có kana. Kiểm tra chéo Windows với `cargo wcheck --tests --locked --offline` đạt, 403 cảnh báo. Chưa chạy CI Windows của nhánh cục bộ.
+- Hai lần chớp mắt 160 ms và một lần vẫy tai 350 ms giữ chu kỳ 6,5 giây. Mô phỏng lịch vẽ trong ba cử động ở 60/120/144/240 Hz lần lượt từ 75/147/177/291 xuống 24/24/28/24 khung, tính cả khung kết thúc. Đây là mô phỏng riêng chuyển động nghỉ. Không quy đổi thành CPU hoặc số lần đánh thức thực tế.
+- Dùng lại lịch hẹn khi hạn không đổi, dừng hẹn khi không còn việc, bỏ yêu cầu vẽ thừa từ thông báo và kiểm tra thứ tự cửa sổ. Dùng số khung cuối cho bộ nhớ đệm ảnh. Không thêm luồng hoặc bộ hẹn giờ. Ghi thời gian từ khi vào ứng dụng đến lần hiện đảo đầu tiên. `tools/ci-weight.ps1` đọc mức sử dụng trung bình của engine GPU bận nhất của tiến trình nếu Windows cung cấp bộ đếm. PowerShell 7 đạt các mẫu giả lập kể cả thiếu dữ liệu.
+- Đường phân cách của nền mẫu Glass sáng gần như đồng màu tại mép Game Stats cao 42 DIP. Bổ sung chỉ báo tab để thấu kính có chi tiết để bẻ cong, giữ nguyên shader và ngưỡng kiểm tra. Thử công thức dịch điểm trên Linux ở 100/125/150/200% DPI, mẫu cũ trượt, mẫu mới đạt. Cần thử lại cả ba chế độ Glass trên Windows.
+- Mốc so sánh khi nghỉ trên máy GitHub cho R30 là 56,6 MiB working set, 16,2 MiB private, 4,31 triệu chu kỳ/s và 36,6 lần đánh thức/s. Setup R30 (NSIS) 4.664.132 byte, Portable 4.394.573 byte. Setup 0.2.34 dùng Inno Setup chứa MSIX.
 
 ## Nhật ký 0.2.34 · 30/12/2026 · Đã phát hành
 

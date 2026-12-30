@@ -194,13 +194,13 @@ impl Cat {
         use crate::oyen;
         let center = tile.center();
         if self.game {
-            let (frame, _) = oyen::rest(0.0, self.night, None);
+            let (frame, _) = oyen::rest(None, self.night, None);
             oyen::gaming(c, &frame, center, accent, season);
         } else if self.playing {
             let base = poni_core::geom::Point::new(center.x, center.y + 12.0);
             oyen::singing(c, &self.notes, self.now, base, tile, (tile.w * 0.54).min(25.0), season);
         } else {
-            let (frame, _) = oyen::rest(0.0, self.night, None);
+            let (frame, _) = oyen::rest(None, self.night, None);
             let saved = c.save_transform();
             if self.wiggle > 0.0 {
                 use windows::Foundation::Numerics::Matrix3x2;

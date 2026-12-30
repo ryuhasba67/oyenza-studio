@@ -93,6 +93,7 @@ pub enum Deferred {
 }
 
 pub fn main_entry() -> i32 {
+    clock::mono(); // Start the clock before Windows initialization.
     let args: Vec<String> = std::env::args().collect();
     if let Some(pid) = args.iter().position(|a| a == crate::dock_taskbar::GUARD_ARG).and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
         crate::dock_taskbar::watchdog(pid);
@@ -507,6 +508,7 @@ pub struct App {
     top_windows: Vec<[i32; 4]>,
     /// Follow-up raises still due (TIMER_RAISE).
     raises_left: u8,
+    wake_at: Option<f64>,
     /// Window classes already logged for covering the island (once each).
     covered_by: HashSet<String>,
     shown: bool,
@@ -749,6 +751,7 @@ impl App {
             fork_started: false,
             top_windows: Vec::new(),
             raises_left: 0,
+            wake_at: None,
             covered_by: HashSet::new(),
             shown: false,
             stats_on: false,
@@ -1171,7 +1174,7 @@ impl App {
                 let mut music = false;
                 let mut tray_layout_changed = false;
                 for dock in &mut self.dock_windows {
-                    if watched { music |= dock.music_tick(tick.vblank); }
+                    if watched && !self.reduce_motion { music |= dock.music_tick(tick.vblank); }
                     let expanded = dock.tray_expanded();
                     again |= dock.animate_at(watched, tick.vblank, tick.period);
                     tray_layout_changed |= expanded != dock.tray_expanded();
@@ -1208,7 +1211,6 @@ impl App {
                 while let Ok(ev) = self.rx.try_recv() {
                     self.on_event(ev);
                 }
-                self.request_frame();
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -2363,7 +2365,7 @@ impl App {
                 tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
             }
         }
-        let playing = !self.locked && !self.display_off && !self.st.power.saver && self.st.media.as_ref().is_some_and(|m| m.is_playing());
+        let playing = !self.reduce_motion && !self.locked && !self.display_off && !self.st.power.saver && self.st.media.as_ref().is_some_and(|m| m.is_playing());
         for d in &mut self.dock_windows {
             d.update_status(self.st.volume, self.st.power);
             d.update_theme(self.st.accent, self.st.settings.theme, self.glass.app_light);
@@ -2599,6 +2601,7 @@ impl App {
                         let _ = KillTimer(self.hwnd, TIMER_RAISE);
                     }
                 }
+                return; // Z-order alone does not change the island contents.
             }
             TIMER_COLLAPSE => {
                 unsafe {
@@ -2609,6 +2612,7 @@ impl App {
                 }
             }
             TIMER_WAKE => unsafe {
+                self.wake_at = None;
                 let _ = KillTimer(self.hwnd, TIMER_WAKE);
             },
             TIMER_SAVE => {
@@ -4226,9 +4230,10 @@ impl App {
         // invisible once there; coming back, it drops from the edge.
         let hidden_idle = self.rests_hidden() && (self.mode != Mode::Aside || self.island.settled());
         let season = crate::seasonal::Season::of(self.st.settings.theme);
-        let season_live = season != crate::seasonal::Season::None && !hidden_idle
+        let show_season = season != crate::seasonal::Season::None && !hidden_idle
             && !self.locked && !self.display_off && !self.st.power.saver
             && !self.expanded && self.mode != GAME_READOUT && body.h <= 60.0;
+        let season_live = show_season && !self.input.still;
         let floating = self.island.floating();
         // Software renderer: what of the floating island's hit area isn't
         // drawn (the gap above it) is painted at 1/255 (see hit_mask_for).
@@ -4299,10 +4304,10 @@ impl App {
                     canvas.fill_rect(r, Color::black(1.0 / 255.0));
                 }
                 let glow = !hidden_idle && self.st.settings.glow != GlowStyle::Off;
-                let glow_time = if self.st.power.saver { 0.0 } else { now };
+                let decor_time = if self.input.still { 0.0 } else { now };
                 let backlight = glow && self.st.settings.glow == GlowStyle::Aura && canvas.on_gpu();
                 if backlight {
-                    canvas.aura(&poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, glow_time));
+                    canvas.aura(&poni_core::aura::Aura::new(&self.st.settings, self.st.accent, body, decor_time));
                 }
                 if let Some(p) = glass.as_ref() {
                     canvas.glass(p, canvas_r);
@@ -4320,10 +4325,10 @@ impl App {
                 }
 
                 if glow && !backlight {
-                    draw_glow(&mut canvas, body, geom.r, floating, &self.st.settings, self.st.accent, glow_time);
+                    draw_glow(&mut canvas, body, geom.r, floating, &self.st.settings, self.st.accent, decor_time);
                 }
-                if season_live {
-                    season.fall(&mut canvas, body, geom.r, now);
+                if show_season {
+                    season.fall(&mut canvas, body, geom.r, decor_time);
                 }
 
                 // Content scales about the top centre, where the island hangs
@@ -4443,6 +4448,7 @@ impl App {
                 let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             self.gfx.set_shown(true);
+            pinfo!("startup: island shown in {:.0} ms", clock::mono() * 1000.0);
         }
 
         match focus {
@@ -4459,7 +4465,7 @@ impl App {
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
         let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let glow_live = self.shown && !hidden_idle && !self.fullscreen_hidden && !self.st.power.saver
+        let glow_live = self.shown && !hidden_idle && !self.fullscreen_hidden && !self.input.still
             && !matches!(self.st.settings.glow, GlowStyle::Off | GlowStyle::Steady);
         let drift_live = ambient_ok && (ui_live || glow_live);
         self.glass_moving = glass_moving;
@@ -4479,8 +4485,8 @@ impl App {
             1
         } else if eq_live {
             ambient_divisor(hz, 60.0)
-        } else if season_live && !drift_live {
-            // Petals and flakes move less than one DIP per frame at 20 fps.
+        } else if !ui_live && (self.st.settings.glow == GlowStyle::Aura || (season_live && !glow_live)) {
+            // Slow decorative motion shares one ambient cadence.
             ambient_divisor(hz, 20.0)
         } else {
             ambient_divisor(hz, 30.0)
@@ -4596,7 +4602,7 @@ impl App {
         // display events ask for a frame, which picks them up again).
         let singing = self.mode == Mode::Activity(activities::Activity::Media);
         let watched = visible && !((pill::on(self.st.settings.theme) || singing) && (self.locked || self.display_off));
-        if let Some(t) = activities::next_wake(&self.mode, &self.st).filter(|_| watched) {
+        if let Some(t) = activities::next_wake(&self.mode, &self.st, self.input.still).filter(|_| watched) {
             consider(t);
         }
         if let Mode::Expanded(p) = self.mode {
@@ -4604,15 +4610,17 @@ impl App {
             // page's countdown ticks every second); the lock and display
             // events ask for a frame, which picks them up again.
             let away = self.locked || self.display_off;
-            if let Some(t) = pages::next_wake(p, &self.st).filter(|_| visible && !away) {
+            if let Some(t) = pages::next_wake(p, &self.st, self.input.still).filter(|_| visible && !away) {
                 consider(t + 0.005);
             }
         }
+        if next == self.wake_at { return; }
         if let Some(t) = next {
             let ms = (((t - now) * 1000.0).ceil() as u32).clamp(10, 3_600_000);
-            unsafe {
-                SetTimer(self.hwnd, TIMER_WAKE, ms, None);
-            }
+            self.wake_at = (unsafe { SetTimer(self.hwnd, TIMER_WAKE, ms, None) } != 0).then_some(t);
+        } else {
+            self.wake_at = None;
+            unsafe { let _ = KillTimer(self.hwnd, TIMER_WAKE); }
         }
     }
 
