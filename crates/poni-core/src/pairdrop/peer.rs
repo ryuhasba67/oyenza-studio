@@ -97,12 +97,22 @@ pub struct Peer {
     cfg: PeerCfg,
 }
 
+// str0m's builder panics if the provider cannot create a certificate. Request
+// it first so the caller can report the error and end just this connection.
+pub(super) fn new_rtc() -> Result<Rtc, String> {
+    let provider = str0m::crypto::CryptoProvider::get_default().cloned()
+        .unwrap_or_else(str0m::crypto::from_feature_flags);
+    let cert = provider.dtls_provider.generate_certificate()
+        .ok_or_else(|| "Could not create the DTLS certificate for the phone connection".to_owned())?;
+    Ok(Rtc::builder().set_crypto_provider(Arc::new(provider)).set_dtls_cert(cert).build(Instant::now()))
+}
+
 /// Turn the phone's offer into our answer. Binding the sockets and asking
 /// STUN takes up to about a second.
 pub fn answer(offer_sdp: &str, cfg: PeerCfg, tx_seed: u64) -> Result<(Peer, String), String> {
     let offer_sdp = clean_offer(offer_sdp);
     let offer = SdpOffer::from_sdp_string(&offer_sdp).map_err(|e| format!("bad offer: {e}"))?;
-    let mut rtc = Rtc::builder().build(Instant::now());
+    let mut rtc = new_rtc()?;
 
     let mut sockets = Vec::new();
     for ip in &cfg.local_ips {

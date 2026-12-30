@@ -49,7 +49,7 @@ struct Phone {
 
 impl Phone {
     fn new() -> (Phone, String) {
-        let mut rtc = Rtc::builder().build(Instant::now());
+        let mut rtc = peer::new_rtc().expect("test phone needs DTLS");
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         rtc.add_local_candidate(Candidate::host(sock.local_addr().unwrap(), "udp").unwrap());
         let mut change = rtc.sdp_api();
