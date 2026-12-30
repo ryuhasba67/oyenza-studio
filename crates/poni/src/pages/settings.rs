@@ -390,30 +390,14 @@ fn check_text() -> TextStyle {
 
 // ---------------------------------------------------------------- the Update sheet
 
-/// The Update sheet: a disc, "Update available 0.2.5" over what the
-/// download is, Not now; a line; the release's headline under What's new;
-/// a card that gets it; and its notes. Once Windows has the Setup it reads
-/// "Update ready to install", with Install now and Install on next start,
-/// as Screen Studio's does. Shorter than the rows it replaces.
+/// The update sheet fits inside the settings page.
 const SHEET_CAPTION_Y: f32 = 66.0;
 const SHEET_HEADLINE_Y: f32 = 82.0;
 const CARDS_Y: f32 = 114.0;
 const CARD_H: f32 = 58.0;
-const CARD_GAP: f32 = 10.0;
 const CARD_DISC: f32 = 30.0;
 const NOTES_Y: f32 = CARDS_Y + CARD_H + 12.0;
 const SHEET_H: f32 = NOTES_Y + PILL_SMALL;
-
-/// What a card of the sheet does when clicked.
-#[derive(Clone, Copy)]
-enum Get {
-    /// The release page until the Setup is ready.
-    Download,
-    /// Run the downloaded Setup now (Windows).
-    InstallNow,
-    /// Run it before the app opens next time (Windows).
-    NextStart,
-}
 
 fn draw_sheet(ui: &mut Ui, st: &mut AppState, area: Rect, rel: &Release) {
     let head = Rect::new(area.x, area.y, area.w, SHEET_HEADER_H);
@@ -429,15 +413,9 @@ fn draw_sheet(ui: &mut Ui, st: &mut AppState, area: Rect, rel: &Release) {
     }
     let x = head.x + TEXT_X;
     let w = (later.x - 16.0 - x).max(0.0);
-    let ready = st.update.ready;
-    let title = if ready { "Update ready to install" } else { "Update available" };
-    text_with_dim(ui, title, &rel.version, Rect::new(x, cy - 19.0, w, 20.0), TextStyle::headline());
-    let size = rel.download(false).map(|d| fmt_bytes(d.size)).unwrap_or_default();
-    let line = if ready {
-        "A new version of Oyenza Studio is ready to be installed.".to_string()
-    } else {
-        format!("A new version of Oyenza Studio is ready to download ({size}).")
-    };
+    text_with_dim(ui, "Update available", &rel.version, Rect::new(x, cy - 19.0, w, 20.0), TextStyle::headline());
+    let kind = if rel.portable() { "Portable" } else { "Setup" };
+    let line = format!("Oyenza Studio · {kind} · {}", fmt_bytes(rel.size));
     ui.c.text(&line, Rect::new(x, cy + 1.0, w, 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
 
     let px = 1.0 / ui.c.scale().max(0.5);
@@ -446,34 +424,17 @@ fn draw_sheet(ui: &mut Ui, st: &mut AppState, area: Rect, rel: &Release) {
     ui.c.text("WHAT'S NEW", Rect::new(area.x, area.y + SHEET_CAPTION_Y, area.w, 14.0), &label_st);
     ui.c.text(&rel.headline, Rect::new(area.x, area.y + SHEET_HEADLINE_Y, area.w, 20.0), &TextStyle::body());
 
-    // Offer the release page if the Setup could not be downloaded.
-    let cards: Vec<(Get, Icon, String, &str)> = if ready {
-        let next = if st.update.next_start {
-            (Get::NextStart, Icon::Check, "Installs on next start".to_string(), "Set: before it next opens")
-        } else {
-            (Get::NextStart, Icon::Reset, "Install on next start".to_string(), "Before it next opens")
-        };
-        vec![(Get::InstallNow, Icon::Download, "Install now".to_string(), "Closes, updates and opens again"), next]
-    } else {
-        vec![(Get::Download, Icon::Download, format!("Download {}", rel.version), "Opens its release page: run the Setup there, your settings stay.")]
-    };
-    let n = cards.len() as f32;
-    let card_w = ((area.w - (n - 1.0) * CARD_GAP) / n).max(0.0);
-    for (i, (get, icon, title, line)) in cards.iter().enumerate() {
-        let r = Rect::new(area.x + i as f32 * (card_w + CARD_GAP), area.y + CARDS_Y, card_w, CARD_H);
-        if card(ui, wid_n("update.card", i as u64), r, *icon, title, line, accent) {
-            match get {
-                Get::Download | Get::InstallNow => st.cmd(Command::Update),
-                Get::NextStart => st.cmd(Command::InstallOnNextStart),
-            }
-        }
+    let r = Rect::new(area.x, area.y + CARDS_Y, area.w, CARD_H);
+    let (label, hint) = st.update.phase.action();
+    if card(ui, wid("update.card"), r, Icon::Download, label, hint, accent) {
+        st.cmd(Command::Update);
     }
 
     let notes = format!("See what's new in Oyenza Studio {}", rel.version);
     let nw = ui.pill_width(&notes, true, true).min(area.w);
     let nr = Rect::new(area.x, area.y + NOTES_Y, nw, PILL_SMALL);
     if ui.pill(wid("update.notes"), nr, &notes, Some(Icon::Open), PillStyle::Utility).clicked {
-        st.cmd(Command::OpenUrl(rel.notes.clone()));
+        st.cmd(Command::OpenUrl(rel.notes()));
     }
 }
 

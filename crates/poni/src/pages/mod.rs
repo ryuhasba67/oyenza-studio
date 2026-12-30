@@ -1036,11 +1036,10 @@ mod tests {
         // Nor its new version's row, nor the Update sheet in its place.
         let rel = poni_core::update::Release {
             version: "9.9.9".into(),
-            date: String::new(),
             headline: "Something new".into(),
-            notes: String::new(),
-            windows: None,
-            mac: None,
+            name: "Oyenza-Studio-9.9.9-Setup.exe".into(),
+            size: 42,
+            sha256: "0".repeat(64),
         };
         st.update.offer = Some(rel);
         let row = content_height(PageKind::Settings, &st);

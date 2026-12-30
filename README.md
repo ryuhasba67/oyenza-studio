@@ -130,7 +130,7 @@ On Windows it draws on your graphics card in step with your display's refresh ra
 
 - **No account, no tracking.** Tasks, the Shelf, focus history and the drinks you add to Caffeine are files in your own user folder. There are no ads and no analytics.
 - **Your files stay yours.** Phone drop asks before it takes anything and uses your own Wi-Fi. Files from paired phones are encrypted with keys made on the two devices, and the meeting server never sees them.
-- **Little goes online.** Lyrics lookups go to LRCLIB while a song plays, and once an hour the app reads one small file to see whether a new version is out. Apple Music lyrics, Oyenza, paired phones and add-ons connect only after you turn them on, and the AI tab asks your AI services only while it's open or its notices are on. [PRIVACY.md](PRIVACY.md) lists every request.
+- **Little goes online.** Lyrics lookups go to LRCLIB while a song plays, and by default the app checks this fork’s GitHub releases every six hours. Apple Music lyrics, Oyenza, paired phones and add-ons connect only after you turn them on, and the AI tab asks your AI services only while it's open or its notices are on. [PRIVACY.md](PRIVACY.md) lists every request.
 
 ## Install
 
@@ -333,11 +333,15 @@ This PC gets a key of its own that can do only these things: it reads the last 7
 
 ### New versions
 
-Oyenza Studio looks for a new version a couple of minutes after it starts and then every hour, by reading one small signed file from studio.oyenza.com. It doesn't look while your PC is locked, the screen is off or battery saver is on. **Check for updates…** in the menu looks right away and says on the island what it found; **Check now** in Settings does the same and answers there. When there is a new version, the island says **Update available** with the version and keeps saying it until you click it or **Hide** it. The new version is already downloaded by then, and checked: click the notice for the Update sheet, then **Install now** (Oyenza Studio closes, updates and opens again in a few seconds, your settings and data stay) or **Install on next start**.
+From 0.2.34, the app checks [this fork’s releases](https://github.com/ryuhasba67/oyenza-studio/releases) shortly after launch and every six hours. The island announces each new version once. You can also use **Check for updates…** in the menu or **Check now** in Settings. Both Setup and Portable show these notices.
+
+Open the notice and choose **Download**, then **Install now**. You can enable automatic downloads under **About**. Installation always requires confirmation. Setup uses the MSIX installer. Portable replaces the app and bundled notices in its current folder. If the matching download is missing, the app stops. [How updates work](docs/updates.md)
+
+**Coming from R30?** Upgrade manually once. Run the new Setup over the installed version, or quit Portable and extract the new ZIP into its existing folder. Keep your data folder.
 
 ### Notifications
 
-In the Microsoft Store copy, other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. It's on from the start, with a **Notifications** tab: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**, like a Money in notice). Nothing is read until you press **Allow** on the tab and say yes to Windows' question, and you can take it back in Windows Settings > Privacy & security > Notifications. Windows lets only an app installed as a package read notifications, so the download from GitHub has no Notifications. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings (or under **Tabs** in **Advanced settings**): there's no tab then, and nothing listens.
+In the Setup (MSIX) copy, other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. It's on from the start, with a **Notifications** tab: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**, like a Money in notice). Nothing is read until you press **Allow** on the tab and say yes to Windows' question, and you can take it back in Windows Settings > Privacy & security > Notifications. Windows lets only an app installed as a package read notifications, so Portable has no Notifications tab. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings (or under **Tabs** in **Advanced settings**): there's no tab then, and nothing listens.
 
 ### Add-ons
 

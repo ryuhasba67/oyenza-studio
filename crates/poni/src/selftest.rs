@@ -1070,13 +1070,11 @@ fn fake_release() -> poni_core::update::Release {
         *last += 1;
     }
     let version = parts.iter().map(u64::to_string).collect::<Vec<_>>().join(".");
-    let repo = "https://github.com/lucacadalora/oyenza-studio/releases";
     poni_core::update::Release {
-        date: "2026-10-26".into(),
         headline: "A smoother island, and fixes".into(),
-        notes: format!("{repo}/tag/v{version}"),
-        windows: Some(poni_core::update::Download { url: format!("{repo}/download/v{version}/Oyenza-Studio-Setup-{version}.exe"), size: 2_500_000, sha256: "0".repeat(64) }),
-        mac: None,
+        name: format!("Oyenza-Studio-{version}-Setup.exe"),
+        size: 2_500_000,
+        sha256: "0".repeat(64),
         version,
     }
 }

@@ -1,168 +1,104 @@
-//! New versions: reads the update file (`poni_core::update::FEED_URL`, about
-//! 1 KB) and believes it only when its signature checks out with a built-in
-//! key. Windows CNG verifies it. The check runs as a job on
-//! the add-on downloader's thread (`AddonService::run`), which sleeps the
-//! rest of the time; the app decides when (`crate::updates`).
-//!
-//! On Windows the same thread then downloads the new version's Setup, once
-//! per release, and keeps it only if its size and SHA-256 match the signed
-//! file's; [`install`] runs it silently.
-
+//! One short-lived worker per check, download or confirmed installation.
 use crate::events::{AppEvent, EventSink};
-use crate::services::http::Client;
+use crate::services::http::{Client, MtaGuard};
 use poni_core::update::{self, Release};
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-pub type Job = Box<dyn FnOnce(Result<&Client, &str>) + Send>;
-
-/// Budget for the file: it is small, but a slow line still gets it.
-const TIMEOUT: Duration = Duration::from_secs(20);
-/// Allow time for the Setup on a slow connection.
-const SETUP_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// What the update file said.
-#[derive(Clone, Debug, PartialEq)]
 pub enum UpdateEvent {
-    /// The latest release (signature checked), or why the file couldn't be
-    /// read or believed.
-    Checked(Result<Release, String>),
-    /// The verified Windows Setup or the download error.
-    Downloaded(Result<std::path::PathBuf, String>),
+    Checked(Result<Option<Release>, String>),
+    Downloaded(Result<(), String>),
+    Installing(Result<(), String>),
 }
 
-/// A job for the add-on thread: read the file, answer with `AppEvent::Update`.
-pub fn check_job(sink: EventSink) -> Job {
-    Box::new(move |client: Result<&Client, &str>| {
-        let r = client.map_err(str::to_string).and_then(check);
-        match &r {
-            Ok(rel) => crate::pinfo!("updates: the latest release is {} ({})", rel.version, rel.date),
-            Err(e) => crate::pinfo!("updates: couldn't read the update file ({e})"),
-        }
-        sink.send(AppEvent::Update(UpdateEvent::Checked(r)));
-    })
+pub fn run(sink: EventSink, job: impl FnOnce() -> UpdateEvent + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new().name("poni-update".into()).spawn(move || {
+        let _com = MtaGuard::new();
+        sink.send(AppEvent::Update(job()));
+    })?;
+    Ok(())
 }
 
-fn check(client: &Client) -> Result<Release, String> {
-    let (status, body) = client.get_bytes(update::FEED_URL, TIMEOUT, update::MAX_FILE_BYTES, |_| {}).map_err(|e| e.to_string())?;
-    if status != 200 {
-        return Err(format!("HTTP {status}"));
+fn get(url: &str, seconds: u64, limit: u64) -> Result<Vec<u8>, String> {
+    let client = Client::uncached("Oyenza-Studio").map_err(|e| e.to_string())?;
+    let (code, bytes) = client
+        .get_bytes(url, Duration::from_secs(seconds), limit, |_| {})
+        .map_err(|e| e.to_string())?;
+    if code != 200 {
+        return Err(format!("GitHub HTTP {code}"));
     }
-    believe(std::str::from_utf8(&body).map_err(|_| "not text".to_string())?)
+    Ok(bytes)
 }
 
-/// The file's text to the release it describes, once its signature checks out.
-pub fn believe(text: &str) -> Result<Release, String> {
-    let signed = update::parse_file(text)?;
-    if !verify(signed.payload.as_bytes(), &signed.signature, &signed.key) {
-        return Err("its signature doesn't match, so it was ignored".into());
-    }
-    update::parse_payload(&signed.payload)
+pub fn check(portable: bool) -> Result<Option<Release>, String> {
+    let body = get(update::API, 20, 512 * 1024)?;
+    update::candidate(&body, crate::version::VERSION, portable).map_err(str::to_owned)
 }
 
-/// A job for the add-on thread: put the Setup `d` at `path`, unless it is
-/// there already, and answer with `UpdateEvent::Downloaded`.
-pub fn download_job(sink: EventSink, d: update::Download, path: std::path::PathBuf) -> Job {
-    Box::new(move |client: Result<&Client, &str>| {
-        let r = download(client, &d, &path);
-        let r = r.map(|()| path);
-        match &r {
-            Ok(_) => crate::pinfo!("updates: {} is ready", d.file_name()),
-            Err(e) => crate::pinfo!("updates: couldn't download {} ({e})", d.file_name()),
-        }
-        sink.send(AppEvent::Update(UpdateEvent::Downloaded(r)));
-    })
+fn path(rel: &Release) -> std::path::PathBuf {
+    crate::paths::cache_dir().join("fork-updates").join(&rel.name)
 }
 
-fn download(client: Result<&Client, &str>, d: &update::Download, path: &std::path::Path) -> Result<(), String> {
-    use std::fs;
-    // Downloaded on an earlier run: checked again, no request.
-    if fs::read(path).is_ok_and(|b| d.matches(&b)) {
+fn verified(rel: &Release) -> bool {
+    let file = path(rel);
+    file.metadata().is_ok_and(|m| m.is_file() && m.len() == rel.size) && std::fs::read(file).is_ok_and(|b| rel.matches(&b))
+}
+
+pub fn download(rel: &Release) -> Result<(), String> {
+    if verified(rel) {
         return Ok(());
     }
-    let (status, bytes) = client?.get_bytes(&d.url, SETUP_TIMEOUT, d.size + 64 * 1024, |_| {}).map_err(|e| e.to_string())?;
-    if status != 200 {
-        return Err(format!("HTTP {status}"));
+    let bytes = get(&rel.url(), 180, rel.size)?;
+    if !rel.matches(&bytes) {
+        return Err("package size or SHA-256 mismatch".into());
     }
-    if !d.matches(&bytes) {
-        return Err(format!("it came back different ({} bytes, expected {})", bytes.len(), d.size));
-    }
-    let dir = path.parent().ok_or("no folder")?;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let part = path.with_extension("part");
-    fs::write(&part, &bytes).and_then(|()| fs::rename(&part, path)).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        e.to_string()
-    })
+    poni_core::store::write_bytes_atomic(&path(rel), &bytes).map_err(|e| e.to_string())
 }
 
-/// Run the Setup at `setup` silently, once it still matches `d`. Like any
-/// install it closes this copy (it saves first); it keeps Start with
-/// Windows as it is and opens the new version when done (`/reopen`,
-/// installer/poni.nsi).
-#[cfg(windows)]
-pub fn install(setup: &std::path::Path, d: &update::Download) -> Result<(), String> {
-    if !std::fs::read(setup).is_ok_and(|b| d.matches(&b)) {
-        return Err("the downloaded Setup is gone or changed".into());
+pub fn install(rel: &Release) -> Result<(), String> {
+    if rel.portable() == crate::autostart::packaged() || !verified(rel) {
+        return Err("wrong package or downloaded file changed".into());
     }
-    std::process::Command::new(setup).args(["/S", "/reopen"]).spawn().map(drop).map_err(|e| e.to_string())
+    if !rel.portable() {
+        // The signed MSIX installer handles consent, certificate trust and relaunch.
+        let status = Command::new(path(rel)).status().map_err(|e| e.to_string())?;
+        // Inno exits with 2 when the user cancels during the wizard.
+        return if status.success() || status.code() == Some(2) {
+            Ok(())
+        } else {
+            Err(format!("Setup exited with {status}"))
+        };
+    }
+    portable(rel).map_err(|e| e.to_string())
 }
 
-/// ECDSA P-256 over SHA-256: `signature` is r and s, `key` an uncompressed point.
-#[cfg(windows)]
-fn verify(message: &[u8], signature: &[u8; 64], key: &[u8; 65]) -> bool {
-    use windows::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptDestroyKey, BCryptImportKeyPair, BCryptOpenAlgorithmProvider, BCryptVerifySignature, BCRYPT_ALG_HANDLE,
-        BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_FLAGS, BCRYPT_KEY_HANDLE,
-        BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-    };
-    // BCRYPT_ECCKEY_BLOB: magic, key length, then X and Y.
-    let mut blob = Vec::with_capacity(72);
-    blob.extend_from_slice(&BCRYPT_ECDSA_PUBLIC_P256_MAGIC.to_le_bytes());
-    blob.extend_from_slice(&32u32.to_le_bytes());
-    blob.extend_from_slice(&key[1..]);
-    let hash = poni_core::sha256::sha256(message);
-    unsafe {
-        let mut alg = BCRYPT_ALG_HANDLE::default();
-        if BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_ECDSA_P256_ALGORITHM, None, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0)).is_err() {
-            return false;
-        }
-        let mut handle = BCRYPT_KEY_HANDLE::default();
-        let ok = BCryptImportKeyPair(alg, BCRYPT_KEY_HANDLE::default(), BCRYPT_ECCPUBLIC_BLOB, &mut handle, &blob, 0).is_ok()
-            && BCryptVerifySignature(handle, None, &hash, signature, BCRYPT_FLAGS(0)).is_ok();
-        if !handle.is_invalid() {
-            let _ = BCryptDestroyKey(handle);
-        }
-        let _ = BCryptCloseAlgorithmProvider(alg, 0);
-        ok
+fn portable(rel: &Release) -> std::io::Result<()> {
+    let ps = crate::shell::system_powershell().ok_or_else(|| std::io::Error::other("PowerShell unavailable"))?;
+    let mut child = Command::new(ps)
+        .creation_flags(0x08000000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../../../../tools/update-portable.ps1"),
+        ])
+        .env("PONI_ZIP", path(rel))
+        .env("PONI_EXE", std::env::current_exe()?)
+        .env("PONI_SHA256", &rel.sha256)
+        .env("PONI_VERSION", &rel.version)
+        .env("PONI_PID", std::process::id().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Stay open if the folder is read-only or the archive is incomplete.
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
+    if line.trim() != "READY" {
+        let _ = child.wait();
+        return Err(std::io::Error::other("could not stage the portable update"));
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A real file, signed with the signing key for v0.2.3.
-    const SAMPLE: &str = include_str!("../../../poni-core/data/update-sample.json");
-
-    #[test]
-    fn a_signed_file_is_believed() {
-        let r = believe(SAMPLE).expect("the sample's signature checks out");
-        assert_eq!((r.version.as_str(), r.headline.as_str()), ("0.2.3", "Sing along from the closed island"));
-        assert_eq!(r.windows.as_ref().map(|d| d.size), Some(2457657));
-    }
-
-    #[test]
-    fn a_changed_file_is_not() {
-        // One character of the payload, or of the signature.
-        let changed = SAMPLE.replacen("2457657", "2457658", 1);
-        assert!(believe(&changed).unwrap_err().contains("signature"), "payload changed");
-        let signed = update::parse_file(SAMPLE).unwrap();
-        let mut sig = signed.signature;
-        sig[10] ^= 1;
-        assert!(!verify(signed.payload.as_bytes(), &sig, &signed.key));
-        assert!(verify(signed.payload.as_bytes(), &signed.signature, &signed.key));
-        // The spare key didn't sign it.
-        let spare = update::trusted_key("f835f77c60bd2b7f").unwrap();
-        assert!(!verify(signed.payload.as_bytes(), &signed.signature, &spare));
-    }
+    child.stdin.take().unwrap().write_all(b"install\n")
 }

@@ -723,7 +723,7 @@ jobs:
   # no website deploy. It says what a tag would publish instead.
   release:
     name: GitHub Release (tags v*)
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_dry_run
+    if: github.repository != 'ryuhasba67/oyenza-studio' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_dry_run)
     needs: [core, windows, unit-tests, selftest, installer, install-test]
     runs-on: ubuntu-latest
     permissions:
@@ -780,7 +780,7 @@ jobs:
   # otherwise open a "Landing page not updated" issue. A dry run only says which.
   site:
     name: Website shows the release (tags v*)
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_dry_run
+    if: github.repository != 'ryuhasba67/oyenza-studio' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_dry_run)
     needs: release
     runs-on: ubuntu-latest
     permissions:

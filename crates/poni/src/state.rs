@@ -221,13 +221,12 @@ pub struct UpdateView {
     /// Settings shows the Update sheet in place of its rows (until the
     /// island closes or the page changes).
     pub sheet: bool,
-    /// Its Setup is downloaded and checked (Windows): the sheet offers
-    /// Install now and Install on next start.
-    pub ready: bool,
-    /// Install on next start was picked for it.
-    pub next_start: bool,
-    /// This copy reads the update file itself (not a Microsoft Store copy):
-    /// Settings has Check now.
+    pub phase: crate::updates::Phase,
+    pub due: f64,
+    pub tray_check: bool,
+    pub checking: bool,
+    pub announced: String,
+    /// Disabled for the offline scene tests.
     pub looks: bool,
     /// What Settings says in Check now's place since it was clicked, until
     /// the island closes or the page changes.

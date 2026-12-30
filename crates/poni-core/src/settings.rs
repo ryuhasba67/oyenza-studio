@@ -424,6 +424,8 @@ pub struct Settings {
     /// of the kernel counters once a second), so they're full when it opens.
     /// Only while the System tab is on ([`Settings::system_history_on`]).
     pub system_history: bool,
+    pub check_updates: bool,
+    pub download_updates: bool,
     /// Add-ons switched on, by id (`poni_core::addons`). Ids this version
     /// doesn't know are kept, so a newer Poni's choices survive a save.
     pub addons: BTreeMap<String, bool>,
@@ -608,6 +610,8 @@ impl Default for Settings {
             pomodoro: PomodoroConfig::default(),
             oyenza_show_amounts: false,
             system_history: true,
+            check_updates: true,
+            download_updates: false,
             addons: BTreeMap::new(),
             prayer: PrayerSettings::default(),
             caffeine: crate::caffeine::Prefs::default(),

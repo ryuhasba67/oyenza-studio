@@ -6,7 +6,7 @@ Codex, Claude Code, Kimi or any other agent working in this repo: read this befo
 
 Read the current handoff and 0.2.34–0.2.39 checklist at the top of [FORK-PROGRESS.md](FORK-PROGRESS.md) before switching branches. Compare the recorded work branch with `git status --short --branch`, `git log -1` and `builds/`. Resume pending work on its branch. Keep unpublished commits. Older round notes are history. The current checklist records the agreed scope, including exclusions.
 
-At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. The personal fork builds Windows only. Preserve shared data formats, including the signed upstream update feed. Website deployment and upstream release instructions apply only when explicitly requested.
+At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. The personal fork builds Windows only. Preserve shared data formats. The app checks only [personal GitHub releases](docs/updates.md). Keep the upstream website feed separate. Website deployment and upstream release instructions apply only when explicitly requested.
 
 ## Personal fork workflow
 
@@ -54,7 +54,7 @@ The app is Oyenza Studio; it was Oyen Poni until 0.2.0. Only the names people se
 
 Never create a repository named `lucacadalora/poni`: GitHub forwards that old name to this repository, and the add-on downloads of the 0.1.x versions go through it.
 
-## Every release updates the website
+## Upstream releases and website only
 
 The landing page, https://studio.oyenza.com/, is `site/index.html`. The Website workflow (`.github/workflows/pages.yml`) publishes it whenever `site/` or `docs/brand/` changes on main. A release changes neither, so it never updates the page by itself. Every release ships with a website update, and a release isn't done until the page shows it.
 
@@ -83,6 +83,6 @@ The personal fork follows the integration workflow above. Upstream merges, tags 
 
 The version lives in several files: copy the last "Release x.y.z" commit (`git log --grep '^Release '`). `Cargo.lock` holds it once for each of the workspace's crates (poni, poni-core, studio-usage and studio-diorama), and CI's `cargo fetch --locked` fails if one is left behind. Add `docs/release-notes/vX.md`, which becomes the release text, and the website change above. Then push an annotated tag `vX`. The `ci` workflow builds, tests and publishes the release from the tag.
 
-Every deploy of the website also carries `studio.oyenza.com/latest.json`, the signed file every copy of the app reads to learn that a new version is out ([docs/updates.md](docs/updates.md)). It describes GitHub's latest release, so a release updates it without a step of yours. The `UPDATE_FEED_KEY` secret that signs it stays in the `release` environment, like the Mac signing secrets: never print it or move it.
+Every deploy of the website also carries `studio.oyenza.com/latest.json`, the signed file used by upstream clients. It describes GitHub's latest release, so a release updates it without a step of yours. The `UPDATE_FEED_KEY` secret that signs it stays in the `release` environment, like the Mac signing secrets: never print it or move it.
 
 To try the release path without releasing, run `ci` by hand with `release_dry_run` on (`gh workflow run ci.yml --ref <branch> -f release_dry_run=true`). It runs every job a tag runs and publishes nothing: no tag, release or issue, and no website deploy. Its summary says what a tag would publish and what would happen to the website.

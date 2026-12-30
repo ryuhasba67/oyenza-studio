@@ -43,9 +43,8 @@ if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumb")) {
     }
 }
 
-# One island at a time: the test copy can't start while the usual one runs.
-$running = Get-Process -Name poni -ErrorAction SilentlyContinue
-if ($running) {
+# Personal Setup lets Windows close only the package it updates.
+if (!$ExpectedVersion -and ($running = Get-Process -Name poni -ErrorAction SilentlyContinue)) {
     "Quitting the Oyenza Studio that's running (its settings stay)."
     $running | Stop-Process -Force
 }

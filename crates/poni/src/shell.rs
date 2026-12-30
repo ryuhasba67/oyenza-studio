@@ -117,7 +117,7 @@ pub fn open_app(app_id: &str) {
     });
 }
 
-fn system_powershell() -> Option<std::path::PathBuf> {
+pub(crate) fn system_powershell() -> Option<std::path::PathBuf> {
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buf = [0u16; 260];
     let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;

@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 30/12/2026
 
-**Bản Windows đã đóng gói gần nhất là R30** (`0.2.33.30`, `builds/R30/`, `c3c0127`). Nhánh tích hợp là `latest`. Công việc giao diện cho R31 đang ở nhánh cục bộ `ui/press-feedback`. Chưa có Setup hoặc Portable R31, chưa đẩy lên origin. Xem `git log -1` trên nhánh làm việc trước khi tiếp tục.
+**Nhánh đang làm là `feature/windows-roadmap`**, tách từ `latest`. Mã nguồn đã lên **0.2.34**. Chưa tích hợp, đẩy nhánh, đóng gói hay phát hành bản này. Bản Windows gần nhất vẫn là [R30](https://github.com/ryuhasba67/oyenza-studio/releases/tag/R30) (`0.2.33.30`, `builds/R30/`, `c3c0127`). Các gói và nhật ký cũ giữ nguyên tên để đối chiếu SHA-256.
 
-**Bước tiếp theo** là thử giao diện trên Windows, đặc biệt lúc bấm nhanh, kéo ra ngoài, mất capture và đổi DPI. Tiếp tục các mục R31 còn trống. Chỉ tăng số bản dựng khi tích hợp và đóng gói theo `AGENTS.md`. Các ghi chú Round cũ bên dưới phản ánh từng thời điểm.
+**Bước tiếp theo** là kiểm thử trên Windows x64 rồi đóng gói bằng `tools/package_fork.ps1`. Thử nâng thủ công từ R30 bằng đúng loại gói. Thử tiếp từ 0.2.34 lên bản mới hơn qua [kênh cập nhật riêng](docs/updates.md). Một số phần của mốc 0.2.35 và 0.2.36 đã có trong nhánh này. Các mốc sau là kế hoạch, chưa phải bản phát hành.
 
 ### Phạm vi đã chốt
 
@@ -13,48 +13,63 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows R31–R36
+## Lộ trình Windows 0.2.34–0.2.39
 
-### R31 · Ổn định và phản hồi giao diện · đang làm
+### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đang làm
 
 - [x] Bỏ nút, hộp xác nhận và lệnh gỡ ứng dụng của Search. Toàn bộ dòng mở kết quả, giữ phím ↑, ↓ và Enter.
 - [x] Thêm phản hồi nhấn, giữ, nhả và rê chuột cho các thành phần liệt kê trong nhật ký bên dưới. Giữ nguyên vùng bấm.
 - [x] Thiết kế lại viền taskbar Kuromi với đầu lâu hồng, cánh dơi tím, tim và sao. Tự thu gọn theo chiều dài thanh và khoảng hở mép trên.
 - [x] Gộp hai đoạn MIT giống nhau của phần dock dưới tên Oyenza Studio. Giữ hai dòng bản quyền và đưa nội dung thủ công lên trước vùng tự sinh. Kiểm tra notices đạt.
 - [ ] Kiểm tra giao diện trên Windows thật, gồm cả các thành phần vẽ riêng ở Start, menu, Alt+Tab và khay hệ thống. Rà nốt phản hồi, tooltip và luồng bàn phím.
-- [ ] Làm mới ứng dụng Shell khi cài/gỡ và kết quả tệp khi tìm lại cùng từ khóa. Ưu tiên sự kiện hoặc khi mở Search, tránh quét nền.
-- [ ] Loại bỏ phần riêng cho macOS trong mã, phụ thuộc, cấu hình và workflow của fork. Giữ phần dùng chung.
-- [ ] Đồng bộ số bản dựng Windows giữa Setup, MSIX, Portable và kiểm tra cài đặt. Kiểm tra giấy phép font, CI, mã thừa và cảnh báo. Đối chiếu cùng poni.exe, lưu gói và SHA256SUMS.txt.
+- [x] Làm mới ứng dụng Shell khi cài/gỡ và kết quả tệp khi tìm lại cùng từ khóa. Ưu tiên sự kiện hoặc khi mở Search, tránh quét nền.
+- [x] Loại bỏ phần riêng cho macOS trong mã, phụ thuộc, cấu hình và workflow của fork. Giữ phần dùng chung.
+- [x] Dùng phiên bản 0.x.y cho Cargo, CI, Setup và Portable. Metadata số Windows và MSIX thêm .0. Kiểm tra định danh, thông báo, giấy phép và cùng `poni.exe` khi đóng gói.
+- [x] Chỉ kiểm tra GitHub Releases của `ryuhasba67/oyenza-studio`. Tự kiểm tra sau khi mở rồi mỗi 6 giờ, báo trên đảo một lần mỗi phiên bản. Cho phép kiểm tra thủ công và tùy chọn tự tải trong About. Luôn đợi người dùng bấm Install now.
+- [x] Chọn Setup cho MSIX, ZIP cho Portable. Từ chối thiếu gói hoặc sai SHA-256. Portable thay tệp tại chỗ, có hoàn tác nếu lỗi.
+- [ ] Thử hai đường nâng cấp riêng trên Windows, gồm hủy, thiếu gói, mất mạng, cấp quyền chứng chỉ, lưu thiết lập, ghim ứng dụng và mở lại. Kiểm tra quyền đọc thông báo của MSIX.
+- [ ] Rà cảnh báo, chạy CI và đóng gói x64. Lưu Setup, Portable và SHA256SUMS.txt dưới `builds/0.2.34/` sau khi xác minh.
 
-### R32 · Phông chữ và hiệu năng
+### 0.2.35 · Phông chữ và hiệu năng
 
-- [ ] Giữ Outfit mặc định và System từ Windows. Chuyển Itim, Mali, Pangolin, Bellota, Patrick Hand, Dancing Script và Pacifico sang gói tùy chọn.
-- [ ] Tải khi chọn lần đầu, kiểm tra kích thước, SHA-256, giấy phép và tiếng Việt. Lưu ngoại tuyến, cho phép xóa, về Outfit nếu gặp lỗi. Bảo toàn cấu hình cũ.
+- [x] Giữ Outfit mặc định và System từ Windows. Chuyển Itim, Mali, Pangolin, Bellota, Patrick Hand, Dancing Script và Pacifico sang gói tùy chọn.
+- [x] Tải khi chọn lần đầu, kiểm tra kích thước, SHA-256, giấy phép và tiếng Việt. Lưu ngoại tuyến, cho phép xóa, về Outfit nếu gặp lỗi. Bảo toàn cấu hình cũ.
 - [ ] Đo thời gian khởi động, RAM, CPU theo chu kỳ, GPU và số lần đánh thức. Tối ưu Aura, hiệu ứng mùa, taskbar, bộ nhớ đệm và số lần vẽ lại.
 - [ ] So sánh với R30 và `tools/weight-budget.json`. Mục tiêu Setup ≤ 3,36 MB, Portable khoảng 3,3 MB, working set nghỉ ≤ 55 MiB, private ≤ 21 MiB, CPU ≤ 3 triệu chu kỳ/s và ≤ 12 lần đánh thức/s. Ghi rõ loại installer khi so sánh.
 
-### R33 · Search và Start
+### 0.2.36 · Search và Start
 
-- [ ] Tìm tiếng Việt không dấu, kể cả đ/Đ. Ưu tiên khớp chính xác rồi tiền tố. Giữ lựa chọn theo đích khi kết quả về muộn, kiểm tra portable và bàn phím.
-- [ ] Đổi tên, đổi icon thư mục Start. Hoàn thiện kéo thả, sắp xếp, thêm và lấy ứng dụng ra khỏi thư mục. Kiểm tra lưu và khôi phục bố cục.
+- [x] Tìm tiếng Việt không dấu trong Search và Start, kể cả đ/Đ.
+- [ ] Kiểm tra thứ tự khớp chính xác và tiền tố, lựa chọn theo đích khi kết quả về muộn, ứng dụng portable và bàn phím trên Windows.
+- [x] Đổi tên, đổi icon thư mục Start bằng chuột và bàn phím.
+- [ ] Hoàn thiện kéo thả, sắp xếp, thêm và lấy ứng dụng ra khỏi thư mục. Kiểm tra lưu và khôi phục bố cục.
 
-### R34 · Tiết kiệm tài nguyên tự động
+### 0.2.37 · Tiết kiệm tài nguyên tự động
 
 - [ ] Thêm công tắc tự động. Giảm hiệu ứng khi dùng pin, dừng trang trí liên tục khi tiết kiệm pin, ưu tiên game và giữ Game Overlay.
 - [ ] Tận dụng tín hiệu nguồn, game, khóa và màn hình hiện có. Tạm dừng tác vụ thừa và khôi phục đúng khi quay lại. Giữ độ phản hồi chuột và bàn phím.
 
-### R35 · Settings và sao lưu
+### 0.2.38 · Settings và sao lưu
 
 - [ ] Gom nhóm General, Appearance, Island, Taskbar, Shortcuts, Performance, Backup & Restore và About. Thêm tìm kiếm cài đặt, thống nhất khoảng cách, icon và tooltip.
 - [ ] Xuất/nhập JSON gồm theme, Aura, font, thứ tự tab, bố cục, ghim taskbar và Start, thư mục, phím tắt và hiệu năng. Kiểm tra dữ liệu và sao lưu cấu hình hiện tại trước khi ghi đè. Loại trừ đăng nhập, clipboard và dữ liệu riêng tư.
 
-### R36 · Kiểm thử bản ổn định
+### 0.2.39 · Kiểm thử bản ổn định
 
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
 
-## Nhật ký R31 · 30/12/2026 · Chưa đóng gói
+## Nhật ký 0.2.34 · 30/12/2026 · Chưa đóng gói
+
+- Trên `feature/windows-roadmap`, làm mới Search khi cần và tìm không dấu (`ba8e04b`), bỏ ứng dụng macOS (`8b4b721`), thêm kiểm tra gói (`bd7eb63`) và đồng bộ phiên bản (`a7a5355`). Đối chiếu SHA-256 của cả hai tệp R30 với GitHub. MSIX trong Setup R30 có phiên bản 0.2.33.30 và cùng định danh, publisher, kiến trúc x64, ID ứng dụng với mẫu 0.2.34.0.
+- Phông chữ (`b65ca85`) giữ bốn độ đậm Outfit. Chín tệp tùy chọn tải thử trùng SHA-256 với R30, tổng 2.263.052 byte, đủ 146 ký tự tiếng Việt kiểm tra. Outfit dùng phông thay thế của Windows khi thiếu ký tự. Start (`9144427`) thêm F2, dán tên, đổi giữa bảy icon, Enter lưu và Esc hủy.
+- Thay luồng cập nhật ứng dụng bằng GitHub Releases của fork, tách khỏi dữ liệu website gốc. Kiểm tra tên gói, phiên bản, dung lượng và SHA-256 do GitHub cung cấp. Đây là kiểm tra toàn vẹn, không phải chữ ký độc lập của tác giả. CI của fork tạo gói để kiểm tra và không tự đăng khi gắn tag.
+- Linux chạy `cargo test --locked --offline --workspace` đạt 832 bài, bỏ qua `prayer::tests::fit_muhammadiyah` theo khai báo. `cargo wcheck --locked --offline --tests` đạt với 403 cảnh báo. PowerShell 7 đạt sáu mô phỏng cập nhật Portable, gồm khôi phục khi thay tệp lỗi. Bộ thử MSIX giả lập chấp nhận mẫu hợp lệ, từ chối bốn mẫu sai. Kiểm tra YAML, design tokens và notices đạt.
+- `cargo wbuild --offline --locked` biên dịch chéo MinGW x64 thành công với 567 cảnh báo. Tệp thử `poni.exe` 7.123.968 byte có chuỗi 0.2.34, FileVersion và ProductVersion số 0.2.34.0, API của fork, trình cập nhật Portable và bốn phông Outfit. Không thấy địa chỉ feed cũ hoặc chín tệp phông tùy chọn trong EXE. Thử riêng qua pipe với tiến trình tạm trên Linux đã xác nhận helper chờ thoát và thay tệp trong thư mục có dấu tiếng Việt, mô phỏng bước mở lại.
+- Wine 9 thiếu CoreMessaging.dll nên không chạy được bộ thử giao diện. Chưa xác nhận Windows PowerShell 5.1, cài đè, thông báo, hiệu năng hoặc kích thước gói trên Windows.
+
+### Ghi nhận từ nhánh giao diện trước khi tiếp tục
 
 - Thêm `feedback.rs` dùng lò xo và đồng hồ khung hình hiện có. Icon màn hình sáng lên khi nhấn trong Control và Show desktop. Nút media, loa, mic, slider âm lượng, mixer, tua nhạc và RGB phản hồi theo thao tác. Tab, nút viên, bộ chọn, tăng giảm, công tắc, Tasks, Clipboard, thông báo, Shelf, System và các dòng Search dùng phản hồi tương ứng. Mũi tên Hidden items giữ cơ chế đảo chiều riêng.
 - Khi bật Follow island theme, Kuromi có hai đầu lâu nghiêng ngược chiều, mũi tim và cánh dơi. Thanh ngắn còn một, thanh hẹp ẩn cánh và thanh sát mép trên thu nhỏ họa tiết. Dùng vị trí tổ ong Honey, giữ vùng bấm cũ. Đã xem bản dựng SVG từ mã vẽ trên thanh mẫu, lưu cục bộ ở `design-review/kuromi-rim.png`.

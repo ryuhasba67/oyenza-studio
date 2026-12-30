@@ -130,10 +130,8 @@ pub fn main_entry() -> i32 {
         return 2;
     }
     if crate::autostart::packaged() {
-        pinfo!("running as the Microsoft Store package");
+        pinfo!("running as an MSIX package");
     }
-    // Local builds are updated manually, including when an older copy
-    // left an installer queued for the next start.
     let code = match run(selftest_dir) {
         Ok(code) => code,
         Err(e) => {
@@ -398,7 +396,7 @@ fn run_deferred(d: Deferred) {
             let Some((helper, items, theme, accent)) = with_app(|app| {
                 // Right-clicked on the open island (the tray's menu leaves it as it is).
                 app.menu_open = app.expanded && app.hovering;
-                let items = tray::menu_items(&app.st.settings, app.st.pinned, &app.st.oyenza.link, false, crate::updates::UpdateLine::None);
+                let items = tray::menu_items(&app.st.settings, app.st.pinned, &app.st.oyenza.link, false, crate::updates::menu_line(&app.st));
                 (app.helper, items, app.st.settings.theme, app.st.accent)
             }) else {
                 return;
@@ -797,6 +795,7 @@ impl App {
     fn start(&mut self) {
         self.layout_surface();
         let fake = self.selftest.is_some();
+        if !fake { self.st.update.start(self.st.now); }
         self.select_font(false);
         self.st.power = services::power::query();
         services::power::register(self.helper);
@@ -2624,6 +2623,9 @@ impl App {
             TIMER_DOCK_NET => self.sample_dock_net(),
             TIMER_MINUTE => {
                 if !self.locked && !self.display_off && !self.st.power.saver {
+                    if self.st.settings.check_updates && !self.st.game.active && !self.fullscreen_on && clock::mono() >= self.st.update.due {
+                        self.st.update.check(&self.sink, false);
+                    }
                     for d in &mut self.dock_windows { d.update_clock(); }
                 }
                 self.schedule_minute_timer();
@@ -3124,7 +3126,7 @@ impl App {
                 self.st.open_update();
                 self.expand();
             }
-            CheckForUpdates => shell::open(&crate::version::notes_url()),
+            CheckForUpdates => self.st.update.check(&self.sink, true),
             ToggleOyenzaAmounts => s.oyenza_show_amounts = !s.oyenza_show_amounts,
             Quit => {
                 self.quit(0);
@@ -3381,7 +3383,13 @@ impl App {
             AppEvent::Paired(e) => self.on_paired(e),
             AppEvent::Oyenza(ev) => self.on_oyenza(ev),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
-            AppEvent::Addon { .. } | AppEvent::Update(_) | AppEvent::Located(_) => {}
+            AppEvent::Addon { .. } | AppEvent::Located(_) => {}
+            AppEvent::Update(event) => {
+                let auto = !self.locked && !self.display_off && !self.st.power.saver && !self.fullscreen_on && !self.st.game.active;
+                if crate::updates::receive(&mut self.st, &self.sink, event, auto) {
+                    self.quit(0);
+                }
+            }
             AppEvent::Control(c) => {
                 self.st.control = c;
                 self.request_frame();
@@ -4067,6 +4075,10 @@ impl App {
             if !self.expanded && now >= n.until {
                 self.st.notice = None;
             }
+        }
+        if !self.expanded && !self.locked && !self.display_off && !self.fullscreen_on && !self.st.game.active
+            && self.st.notice.is_none() && self.st.hud.is_none() && !self.st.power.saver {
+            crate::updates::announce(&mut self.st);
         }
         if let Some(ended) = self.st.pomodoro.tick(now) {
             pages::focus::on_phase_ended(&mut self.st, ended);
@@ -4804,8 +4816,14 @@ impl App {
                     self.st.await_pro();
                     self.oyenza(OyenzaCmd::AccountOpened);
                 }
-                Command::Update | Command::CheckForUpdates => shell::open(&crate::version::notes_url()),
-                Command::InstallOnNextStart => {}
+                Command::CheckForUpdates => self.st.update.check(&self.sink, false),
+                Command::Update => {
+                    if self.st.update.phase == crate::updates::Phase::Ready {
+                        self.save_settings();
+                        self.save_now();
+                    }
+                    self.st.update.apply(&self.sink);
+                }
                 Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);

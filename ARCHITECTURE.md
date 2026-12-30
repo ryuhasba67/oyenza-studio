@@ -340,7 +340,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
 | `settings_window.rs`, `settings_host.rs` | the Settings window: its sections, rows and drawing (shared with the Mac), and the Windows window that shows them |
 | `dragdrop.rs`, `shell.rs`, `tray.rs`, `autostart.rs` | OS integration |
 | `version.rs` | which build this is for the menu's About line: the version, and from `build.rs` release, test build (commit) or local build, and the day CI built it |
-| `updates.rs` | new versions, the app's side: when to read the update file (`update.json` remembers), the island's notice ("Update available x", Hide), the offer the menu and Settings show, and on Windows the new version's Setup (downloaded first, run with `/S /reopen` now or before the next start); the Update sheet it opens is drawn by `pages/settings.rs` (rules in `poni_core::update`, the read and signature check in `services/update.rs`; docs/updates.md) |
+| `updates.rs` | Schedules checks on the minute timer and shares the update offer between the island, tray and Settings. Core selects the matching GitHub asset. `services/update.rs` verifies the download and launches Setup or the embedded Portable helper after consent. See [updates](docs/updates.md). |
 | `selftest.rs` | `poni.exe --selftest <dir>` scripted screenshots for CI |
 
 ## Data

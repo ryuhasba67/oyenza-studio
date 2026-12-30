@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   fork:
-    if: inputs.personal
+    if: inputs.personal || (github.repository == 'ryuhasba67/oyenza-studio' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +38,9 @@ jobs:
             cargo test --locked -p poni --release $case -- --ignored --test-threads=1
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Test Portable updates and rollback
+        shell: powershell
+        run: ./tools/test-portable-update.ps1
       - name: Build Windows Setup and Portable
         shell: powershell
         run: ./tools/package_fork.ps1
@@ -48,7 +51,7 @@ jobs:
           if-no-files-found: error
 
   msix:
-    if: ${{ !inputs.personal }}
+    if: ${{ !inputs.personal && !(github.repository == 'ryuhasba67/oyenza-studio' && startsWith(github.ref, 'refs/tags/v')) }}
     name: Build, install and self-test the Store package (Windows)
     runs-on: windows-2025
     steps:

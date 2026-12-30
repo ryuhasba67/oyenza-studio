@@ -276,6 +276,8 @@ pub enum Key {
     Sounds,
     Clock24,
     SystemHistory,
+    CheckUpdates,
+    DownloadUpdates,
     IdleLook,
     AppFont,
     FontPackage,
@@ -810,6 +812,8 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             Block::Group(
                 None,
                 vec![
+                    switch(Key::CheckUpdates, "Check for updates", Some("Look for new releases every six hours"), s.check_updates),
+                    switch(Key::DownloadUpdates, "Download automatically", Some("Always ask before installing"), s.download_updates),
                     item(Key::ReleaseNotes, "What's new", Some("This version's release notes"), Ctl::Button("Open")),
                     item(Key::LyricsCredit, "Lyrics", Some("Synced lyrics come from LRCLIB"), Ctl::Button("lrclib.net")),
                 ],
@@ -906,6 +910,8 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         }
         Key::Sounds => s.sounds = !s.sounds,
         Key::Clock24 => s.use_24h = !s.use_24h,
+        Key::CheckUpdates => s.check_updates = !s.check_updates,
+        Key::DownloadUpdates => s.download_updates = !s.download_updates,
         Key::SystemHistory => s.system_history = !s.system_history,
         Key::FontPackage => {
             st.cmd(Command::FontPackage);
@@ -1958,16 +1964,10 @@ fn draw_version(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surfac
     let row = Rect::new(head.x, head.bottom(), head.w, r.bottom() - head.bottom());
     ui.c.fill_rect(Rect::new(row.x, row.y, row.w, px), RULE);
     let accent = st.accent;
-    // Windows with the Setup in: now or next start; otherwise its page (or the Mac's DMG).
-    let mut buttons: Vec<(&str, Command, PillStyle)> = Vec::new();
-    if st.update.ready {
-        buttons.push(("Install now", Command::Update, PillStyle::Primary(accent)));
-        let later = if st.update.next_start { "Set for next start" } else { "On next start" };
-        buttons.push((later, Command::InstallOnNextStart, PillStyle::Utility));
-    } else {
-        buttons.push(("Download", Command::Update, PillStyle::Primary(accent)));
-    }
-    buttons.push(("What's new", Command::OpenUrl(rel.notes.clone()), PillStyle::Utility));
+    let buttons = [
+        (st.update.phase.action().0, Command::Update, PillStyle::Primary(accent)),
+        ("What's new", Command::OpenUrl(rel.notes()), PillStyle::Utility),
+    ];
     let mut x = row.right();
     let by = row.center().y - PILL_SMALL / 2.0;
     let mut picked = None;
