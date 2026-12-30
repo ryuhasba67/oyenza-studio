@@ -153,8 +153,8 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         if r.bottom() <= list.y || r.y >= list.bottom() {
             continue;
         }
-        let resp = ui.button(wid_n("clips.row", i as u64), r);
-        ui.c.fill_rrect(r, 9.0, if resp.hovered { palette::SURFACE_HOVER } else { palette::SURFACE });
+        let (resp, fx) = ui.action(wid_n("clips.row", i as u64), r);
+        ui.c.fill_rrect(fx.surface(r), 9.0, fx.tint(palette::SURFACE, palette::SURFACE_HOVER, palette::SURFACE_PRESSED));
         if let Some(img) = &clip.image {
             let k = 40.0 / img.width.max(img.height).max(1) as f32;
             ui.c.image(
@@ -176,7 +176,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         };
         ui.c.text(&label, Rect::new(r.x + 55.0, r.y, r.w - 103.0, r.h), &TextStyle::footnote());
         let paste = Rect::new(r.right() - 40.0, r.center().y - 16.0, 32.0, 32.0);
-        ui.c.icon(Icon::Paste, paste.inset(6.0, 6.0), st.accent);
+        ui.c.icon(Icon::Paste, fx.icon(paste.inset(6.0, 6.0)), st.accent);
         if ui.hovered(list) && ui.hovered(paste) {
             super::action_tip(ui, paste, "Paste");
         }

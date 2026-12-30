@@ -402,17 +402,11 @@ fn draw_items(
         // Remove button on hover, tucked onto the thumbnail's corner.
         if hot {
             let c = Point::new(thumb.right() - 2.0, thumb.y + 2.0);
-            let cr = ui.button(wid_n("shelf.remove", wid(&k)), intersect(Rect::from_center(c, 22.0, 22.0), row));
-            let fill = if cr.pressed {
-                Color::white(0.42)
-            } else if cr.hovered {
-                Color::white(0.34)
-            } else {
-                Color::white(0.24)
-            };
+            let (cr, fx) = ui.action(wid_n("shelf.remove", wid(&k)), intersect(Rect::from_center(c, 22.0, 22.0), row));
+            let fill = fx.tint(Color::white(0.24), Color::white(0.34), Color::white(0.42));
             ui.c.fill_circle(c, 11.0, palette::ISLAND);
-            ui.c.fill_circle(c, 9.0, fill);
-            ui.c.icon(Icon::Close, Rect::from_center(c, 10.0, 10.0), palette::TEXT);
+            ui.c.fill_circle(c, 9.0 - fx.depth, fill);
+            ui.c.icon(Icon::Close, fx.icon(Rect::from_center(c, 10.0, 10.0)), palette::TEXT);
             if cr.clicked {
                 actions.push(Action::Remove(it.path.clone()));
             }

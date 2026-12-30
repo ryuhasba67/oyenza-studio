@@ -257,13 +257,12 @@ fn draw_advanced(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f3
     let px = 1.0 / ui.c.scale().max(0.5);
     ui.c.fill_rect(Rect::new(r.x, r.y, r.w, px), Color::white(0.10));
     let hit = Rect::new(r.x - ROW_BLEED, r.y, r.w + 2.0 * ROW_BLEED, r.h);
-    let resp = ui.button(wid(ADVANCED_ID), hit);
-    let lit = resp.hovered || resp.pressed;
-    if lit {
-        super::card::fill_box(ui, card, hit.inset(0.0, 1.0), 8.0, Color::white(if resp.pressed { 0.10 } else { 0.06 }));
+    let (resp, fx) = ui.action(wid(ADVANCED_ID), hit);
+    if fx.hot > 0.0 {
+        super::card::fill_box(ui, card, hit.inset(0.0, 1.0), 8.0, Color::white(0.06 * fx.hot + 0.04 * fx.depth));
     }
     let icon = Rect::new(r.right() - ADVANCED_ICON, r.center().y - ADVANCED_ICON / 2.0, ADVANCED_ICON, ADVANCED_ICON);
-    ui.c.icon(Icon::Open, icon, if lit { palette::TEXT } else { palette::TEXT_DIM });
+    ui.c.icon(Icon::Open, fx.icon(icon), Color::lerp(palette::TEXT_DIM, palette::TEXT, fx.hot));
     ui.c.text("Advanced settings", Rect::new(r.x, r.y, (icon.x - 10.0 - r.x).max(0.0), r.h), &TextStyle::body());
     if resp.clicked {
         st.cmd(Command::OpenSettings);
@@ -293,21 +292,16 @@ fn draw_tabs(ui: &mut Ui, st: &mut AppState, r: Rect) {
         let c = Rect::new(x, y, w, CHIP_H);
         x += w + CHIP_GAP;
         let on = !st.tab_hidden(p);
-        let resp = ui.button(wid_n("settings.tab", i as u64), c);
+        let (resp, fx) = ui.action(wid_n("settings.tab", i as u64), c);
         if resp.clicked {
             flip = Some(p);
         }
-        let fill = match (on, resp.pressed, resp.hovered) {
-            (_, true, _) => Color::white(0.22),
-            (true, _, true) => Color::white(0.20),
-            (true, _, false) => Color::white(0.16),
-            (false, _, true) => Color::white(0.12),
-            (false, _, false) => palette::SURFACE,
-        };
-        ui.c.fill_rrect(c, CHIP_H / 2.0, fill);
+        let fill = if on { fx.tint(Color::white(0.16), Color::white(0.20), palette::SURFACE_PRESSED) }
+            else { fx.tint(palette::SURFACE, Color::white(0.12), palette::SURFACE_PRESSED) };
+        ui.c.fill_rrect(fx.surface(c), CHIP_H / 2.0, fill);
         let color = if on { palette::TEXT } else { palette::TEXT_DIM };
         let ix = if names { c.x + CHIP_PAD } else { c.center().x - CHIP_ICON / 2.0 };
-        let ir = Rect::new(ix, c.center().y - CHIP_ICON / 2.0, CHIP_ICON, CHIP_ICON);
+        let ir = fx.icon(Rect::new(ix, c.center().y - CHIP_ICON / 2.0, CHIP_ICON, CHIP_ICON));
         ui.c.icon(p.icon(), ir, color);
         if !on {
             ui.c.line(Point::new(ir.x, ir.bottom()), Point::new(ir.right(), ir.y), color, 1.5);
@@ -585,16 +579,14 @@ fn picker_padded(ui: &mut Ui, id: &str, x: f32, y: f32, h: f32, names: &[&str], 
             ui.c.fill_rrect(*cell, inner_h / 2.0, Color::white(0.16));
             palette::TEXT
         } else {
-            let resp = ui.button(wid_n(id, i as u64), Rect::new(cell.x, y, cell.w, h));
+            let (resp, fx) = ui.action(wid_n(id, i as u64), Rect::new(cell.x, y, cell.w, h));
             if resp.clicked {
                 picked = Some(i);
             }
-            if resp.pressed || resp.hovered {
-                ui.c.fill_rrect(*cell, inner_h / 2.0, Color::white(if resp.pressed { 0.10 } else { 0.06 }));
-                palette::TEXT
-            } else {
-                palette::TEXT_DIM
+            if fx.hot > 0.0 {
+                ui.c.fill_rrect(fx.surface(*cell), inner_h / 2.0, Color::white(0.06 * fx.hot + 0.04 * fx.depth));
             }
+            Color::lerp(palette::TEXT_DIM, palette::TEXT, fx.hot)
         };
         ui.c.text(name, *cell, &st.color(color).center());
     }
@@ -626,23 +618,25 @@ pub(crate) fn switch_row(ui: &mut Ui, id: u64, r: Rect, label: &str, on: Option<
 /// Pill, a bottom row's hover wash follows the card's rounder corners.
 fn switch_row_on(ui: &mut Ui, id: u64, r: Rect, label: &str, on: Option<bool>, accent: Color, card: Option<(Rect, f32)>) -> bool {
     let hit = Rect::new(r.x - ROW_BLEED, r.y, r.w + 2.0 * ROW_BLEED, r.h);
-    let resp = if on.is_some() { ui.button(id, hit) } else { Default::default() };
-    if resp.hovered || resp.pressed {
-        super::card::fill_box(ui, card, hit.inset(0.0, 1.0), 8.0, Color::white(if resp.pressed { 0.10 } else { 0.06 }));
+    let (resp, fx) = if on.is_some() { ui.action(id, hit) } else { Default::default() };
+    if fx.hot > 0.0 {
+        super::card::fill_box(ui, card, hit.inset(0.0, 1.0), 8.0, Color::white(0.06 * fx.hot + 0.04 * fx.depth));
     }
     let sw = Rect::new(r.right() - SWITCH_W, r.center().y - SWITCH_H / 2.0, SWITCH_W, SWITCH_H);
     ui.c.text(label, Rect::new(r.x, r.y, (sw.x - 10.0 - r.x).max(0.0), r.h), &TextStyle::body());
     let alpha = if on.is_some() { 1.0 } else { 0.5 };
-    ui.c.with_alpha(alpha, |c| draw_switch(c, sw, on == Some(true), accent));
+    let k = ui.switch_position(id, on == Some(true));
+    ui.c.with_alpha(alpha, |c| draw_switch_at(c, sw, k, accent, fx.depth));
     resp.clicked
 }
 
-/// A switch's track and knob (also the Add-ons page's).
-pub(crate) fn draw_switch(c: &mut crate::gfx::Canvas, r: Rect, on: bool, accent: Color) {
-    c.fill_rrect(r, r.h / 2.0, if on { accent } else { palette::TRACK });
+pub(crate) fn draw_switch_at(c: &mut crate::gfx::Canvas, r: Rect, k: f32, accent: Color, depth: f32) {
+    let k = k.clamp(0.0, 1.0);
+    c.fill_rrect(r, r.h / 2.0, Color::lerp(palette::TRACK, accent, k));
     let d = r.h - 2.0 * KNOB_INSET;
-    let x = if on { r.right() - KNOB_INSET - d / 2.0 } else { r.x + KNOB_INSET + d / 2.0 };
-    c.fill_circle(Point::new(x, r.center().y), d / 2.0, palette::ON_ACCENT);
+    let w = d + 3.0 * depth;
+    let x = r.x + KNOB_INSET + (r.w - 2.0 * KNOB_INSET - w) * k;
+    c.fill_rrect(Rect::new(x, r.y + KNOB_INSET, w, d), d / 2.0, palette::ON_ACCENT);
 }
 
 #[cfg(test)]

@@ -268,6 +268,7 @@ pub struct DockWindow {
     pub hover: Option<usize>,
     pub tracking: bool,
     pub pressed: Option<usize>,
+    reduce_motion: bool,
     press_origin: (i32, i32),
     drag_target: Option<usize>,
     positions: Vec<(f32, f32)>,
@@ -800,6 +801,7 @@ impl DockWindow {
             hover: None,
             tracking: false,
             pressed: None,
+            reduce_motion: crate::settings_host::animations_off(),
             press_origin: (0, 0),
             drag_target: None,
             positions: Vec::new(),
@@ -1349,7 +1351,10 @@ impl DockWindow {
         self.drag_target = None;
         // The chevron has a fixed size. Draw it once with the new direction
         // on the presentation clock instead of repainting twice per click.
-        if self.pressed.is_some() && !self.pressing_overflow() { self.paint(); }
+        if let Some(i) = self.pressed.filter(|_| !self.pressing_overflow()) {
+            self.items[i].motion.press.set(true, false, self.reduce_motion);
+            if self.reduce_motion { self.paint(); }
+        }
     }
 
     pub fn drag(&mut self, x: i32, y: i32) {
@@ -1388,10 +1393,12 @@ impl DockWindow {
         self.drag(x, y);
         let Some(from) = self.pressed.take() else { return Action::None };
         let target = self.drag_target.take();
-        if self.items[from].button == Button::TrayOverflow && self.item_at(x,y) == Some(from) {
+        let clicked = target.is_none() && self.item_at(x, y) == Some(from);
+        if self.items[from].button == Button::TrayOverflow && clicked {
             return self.open(from);
         }
-        if target.is_none() && self.items[from].button == Button::Desktop && self.item_at(x,y) == Some(from) {
+        self.items[from].motion.press.set(false, clicked, self.reduce_motion);
+        if clicked && self.items[from].button == Button::Desktop {
             let action = self.open(from);
             self.paint();
             return action;
@@ -1399,7 +1406,7 @@ impl DockWindow {
         self.paint();
         if let Some(to) = target {
             if from != to { return self.reorder(from, to); }
-        } else if self.item_at(x, y) == Some(from) {
+        } else if clicked {
             if self.items[from].windows.len() > 1 && !unsafe {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
                 GetKeyState(VK_CONTROL.0 as i32) < 0
@@ -1416,7 +1423,9 @@ impl DockWindow {
     }
 
     pub fn cancel_press(&mut self) {
-        self.pressed = None;
+        if let Some(i) = self.pressed.take() {
+            self.items[i].motion.press.set(false, false, self.reduce_motion);
+        }
         self.drag_target = None;
         self.paint();
     }
@@ -1710,6 +1719,7 @@ impl DockWindow {
     }
 
     pub fn refresh_effects(&mut self) {
+        self.reduce_motion = crate::settings_host::animations_off();
         if let Some(glass) = &mut self.glass { glass.refresh_effects(); }
         if let Some(menu) = &mut self.menu { menu.refresh_effects(); }
     }
@@ -2363,7 +2373,8 @@ impl DockWindow {
                 let grouped = item.button == Button::App && item.windows.len() > 1;
 
                 let base = Self::icon_base(self.options.icon_scale as f32, t.w);
-                let press = if self.pressed == Some(i) { 0.92 } else { 1.0 };
+                let depth = motion.press.depth();
+                let press = 1.0 - 0.11 * depth;
                 let icon_size = base * (1.0 + z - 0.04 * mini) * press * (0.40 + 0.60 * presence);
                 let icon_size = match item.button {
                     Button::Tray | Button::Volume | Button::TrayOverflow | Button::Desktop => icon_size.min(18.0),
@@ -2384,7 +2395,7 @@ impl DockWindow {
                     _ => r.y -= lift,
                 }
                 // Apply the same lift and scale to fixed-size glyphs, text and the cat.
-                let control_transform = if item.button != Button::App && z != 0.0 {
+                let control_transform = if item.button != Button::App && (z != 0.0 || depth != 0.0) {
                     let saved = c.save_transform();
                     let rise = 4.0 * z.max(0.0) / 0.34;
                     let (dx,dy) = match self.edge {
@@ -2392,11 +2403,11 @@ impl DockWindow {
                         DockEdge::Top => (0.0,rise), _ => (0.0,-rise),
                     };
                     c.translate(dx,dy);
-                    c.scale_about(t.center(),1.0+z);
+                    c.scale_about(t.center(), (1.0 + z) * press);
                     let size = match item.button {
                         Button::Tray | Button::Volume | Button::TrayOverflow | Button::Desktop => base.min(18.0),
                         _ => base,
-                    } * press;
+                    };
                     r = t.inset((t.w-size)*0.5,(t.h-size)*0.5);
                     Some(saved)
                 } else { None };
@@ -2444,6 +2455,9 @@ impl DockWindow {
                         Color::white(0.9)
                     };
                     c.icon(glyph, r, color);
+                    if glyph == Icon::Screen && depth > 0.0 {
+                        c.icon(Icon::ScreenLight, r, color.mul_alpha(depth));
+                    }
                     if item.button == Button::Network && self.options.net_speed {
                         c.text(
                             &self.net_speed,

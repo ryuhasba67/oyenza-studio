@@ -328,7 +328,6 @@ pub struct PageUiState {
     pub search_input: String,
     pub search_focus: bool,
     pub search_selection: Option<(crate::services::search::Kind, String)>,
-    pub search_arm: Option<String>,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
     /// The Today page's list: how far it's scrolled (DIPs), the date clicked

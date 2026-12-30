@@ -341,11 +341,9 @@ enum RowAction {
 #[allow(clippy::too_many_arguments)]
 fn draw_row(ui: &mut Ui, row: Rect, hit: Rect, view: Rect, id: u64, done: bool, text: &str, pop: Option<f32>) -> RowAction {
     let mut action = RowAction::None;
-    let resp = ui.button(wid_n("tasks.row", id), hit);
-    if resp.pressed {
-        ui.c.fill_rrect(row, 9.0, palette::SURFACE_HOVER);
-    } else if resp.hovered {
-        ui.c.fill_rrect(row, 9.0, palette::SURFACE);
+    let (resp, fx) = ui.action(wid_n("tasks.row", id), hit);
+    if fx.hot > 0.0 {
+        ui.c.fill_rrect(row, 9.0, fx.tint(Color::white(0.0), palette::SURFACE, palette::SURFACE_HOVER));
     }
     if resp.clicked {
         action = RowAction::Toggle;
@@ -355,7 +353,7 @@ fn draw_row(ui: &mut Ui, row: Rect, hit: Rect, view: Rect, id: u64, done: bool, 
     // Checkbox (pops when toggled).
     let scale = pop.map(|t| 1.0 + 0.22 * (t * std::f32::consts::PI).sin()).unwrap_or(1.0);
     let c = Point::new(row.x + MARK_X, cy);
-    let size = 18.0 * scale;
+    let size = 18.0 * scale * (1.0 - 0.14 * fx.depth);
     let icon_r = Rect::from_center(c, size, size);
     if done {
         ui.c.fill_circle(c, size * 9.0 / 24.0, palette::GREEN.with_alpha(0.16));

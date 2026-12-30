@@ -104,6 +104,7 @@ pub enum Icon {
     Recorder,
     /// The Record page's targets: a display, an app window, a dragged-out area.
     Screen,
+    ScreenLight,
     AppWindow,
     Area,
     /// The Record page's inputs (system sound is `Volume`).
@@ -358,6 +359,8 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Record => p![f("M6.5 12a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z")],
         Recorder => p![s(CIRCLE_9), f("M8.5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z")],
         Screen => p![s("M4.5 4.5h15A1.5 1.5 0 0 1 21 6v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15V6a1.5 1.5 0 0 1 1.5-1.5z"), s("M12 16.5v3.5"), s("M8.5 20h7")],
+        // The panel lights up behind two diagonal glints. The bezel stays in place.
+        ScreenLight => p![f("M5 6.5H19V14.5H5Z M7 12L11 8H9L6 11V12Z M10 13L15 8H13L8 13Z")],
         AppWindow => p![s("M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z"), s("M3 9h18"), f("M5.6 6.75a.9.9 0 1 0 1.8 0a.9.9 0 1 0-1.8 0z"), f("M8.6 6.75a.9.9 0 1 0 1.8 0a.9.9 0 1 0-1.8 0z")],
         // Four corner marks: the frame of a selection.
         Area => p![
@@ -509,7 +512,7 @@ mod tests {
         Icon::Unlink, Icon::Gear,
         Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Moon, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
         Icon::Stocks, Icon::Search,
-        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Notes, Icon::Message,
+        Icon::Recorder, Icon::Screen, Icon::ScreenLight, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Notes, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
         Icon::MiniMax, Icon::OpenRouter, Icon::Oyenza,
         Icon::Lock,

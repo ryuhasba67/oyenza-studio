@@ -398,7 +398,6 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     let bar = Rect::new(mid.x, snap(y0 + BAR_Y, scale), mid.w, BAR_H);
     if has_dur {
         let seekable = m.can_seek;
-        let hover = seekable && ui.hovered(Rect::new(bar.x, bar.y - 6.0, bar.w, bar.h + 12.0));
         let scrub = ui.progress_bar(wid("media_seek"), bar, tl.progress_at(now), accent, seekable);
         if scrub.began {
             // A drag starts: the player can get ready for the seek meanwhile.
@@ -409,14 +408,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
         }
         // While dragging, the knob and times follow the pointer; the player
         // only seeks on release.
-        let (progress, pos) = match scrub.held {
-            Some(f) => (f, f as f64 * tl.duration_s),
-            None => (tl.progress_at(now), pos),
-        };
-        if hover || scrub.held.is_some() {
-            let c = Point::new(bar.x + bar.w * progress, bar.y + bar.h / 2.0);
-            ui.c.fill_circle(c, 6.0, palette::TEXT);
-        }
+        let pos = scrub.held.or(scrub.released).map_or(pos, |f| f as f64 * tl.duration_s);
         let ts = TextStyle::footnote().tabular().color(palette::TEXT_DIM);
         let half = mid.w / 2.0;
         let remaining = (tl.duration_s.floor() - pos.floor()).max(0.0);
@@ -552,21 +544,14 @@ fn play_button(ui: &mut Ui, c: Point, playing: bool, enabled: bool) -> bool {
         ui.c.icon(icon, icon_r, palette::DISABLED);
         return false;
     }
-    let resp = ui.button(wid("media_play"), Rect::from_center(c, PLAY_D, PLAY_D));
+    let (resp, fx) = ui.action(wid("media_play"), Rect::from_center(c, PLAY_D, PLAY_D));
     // A look with its own accent (Oyen's, cream or black) plays in it; the others in white.
     let (rest, hover, press, glyph) = match ui.c.look().accent {
         Some(a) => (a, Color::lerp(a, Color::white(1.0), 0.08), Color::lerp(a, Color::black(1.0), 0.15), palette::ON_ACCENT),
         None => (palette::TEXT, Color::white(1.0), Color::white(0.82), Color::black(1.0)),
     };
-    let (radius, fill) = if resp.pressed {
-        (PLAY_D / 2.0 - 1.5, press)
-    } else if resp.hovered {
-        (PLAY_D / 2.0 + 1.0, hover)
-    } else {
-        (PLAY_D / 2.0, rest)
-    };
-    ui.c.fill_circle(c, radius, fill);
-    ui.c.icon(icon, icon_r, glyph);
+    ui.c.fill_circle(c, PLAY_D / 2.0 + fx.hot - 2.5 * fx.depth, fx.tint(rest, hover, press));
+    ui.c.icon(icon, fx.icon(icon_r), glyph);
     resp.clicked
 }
 

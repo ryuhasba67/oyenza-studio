@@ -241,7 +241,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
         }
         // While dragging, the times follow the pointer; the player only
         // seeks on release.
-        let pos = scrub.held.map_or(pos, |f| f as f64 * tl.duration_s);
+        let pos = scrub.held.or(scrub.released).map_or(pos, |f| f as f64 * tl.duration_s);
         let remaining = (tl.duration_s.floor() - pos.floor()).max(0.0);
         let cap = row_cy - FONT_CAP * times.size / 2.0;
         ui.c.text(&fmt_duration(pos), row(block.x, slot, cap, times.size), &times);
@@ -496,11 +496,19 @@ fn control(ui: &mut Ui, id: WidgetId, c: Point, hit: f32, g: Glyph, enabled: boo
         glyph(ui, g, c, palette::DISABLED);
         return false;
     }
-    let resp = ui.button(id, Rect::from_center(c, hit, hit));
-    if resp.pressed || resp.hovered {
-        ui.c.fill_circle(c, hit / 2.0, Color::white(if resp.pressed { PRESS_INK } else { HOVER_INK }));
+    let r = Rect::from_center(c, hit, hit);
+    let (resp, fx) = ui.action(id, r);
+    if fx.hot > 0.0 || fx.depth > 0.0 {
+        ui.c.fill_circle(c, hit / 2.0 - fx.depth, fx.tint(Color::white(0.0), Color::white(HOVER_INK), Color::white(PRESS_INK)));
     }
-    glyph(ui, g, c, if resp.pressed { palette::TEXT.mul_alpha(0.8) } else { palette::TEXT });
+    if fx.hot == 0.0 && fx.depth == 0.0 {
+        glyph(ui, g, c, palette::TEXT);
+    } else {
+        let saved = ui.c.save_transform();
+        ui.c.scale_about(c, fx.icon(r).w / hit);
+        glyph(ui, g, c, palette::TEXT);
+        ui.c.restore_transform(saved);
+    }
     resp.clicked
 }
 

@@ -240,7 +240,7 @@ impl SettingsWindow {
 }
 
 /// Windows' Animation effects are off (Settings › Accessibility › Visual effects).
-fn animations_off() -> bool {
+pub(crate) fn animations_off() -> bool {
     let mut on = windows::Win32::Foundation::BOOL(1);
     let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut core::ffi::c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
     read.is_ok() && !on.as_bool()

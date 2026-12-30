@@ -64,7 +64,6 @@ const PICKER_H: f32 = 26.0;
 /// The picker's and the switch's insides, as the island's Settings page has them.
 const SEG_INSET: f32 = 2.0;
 const SEG_PAD: f32 = 11.0;
-const KNOB_INSET: f32 = 2.0;
 const STEP_BTN: f32 = 26.0;
 const STEP_VALUE_W: f32 = 84.0;
 /// The Appearance section's theme cards: three to a row, each a column of
@@ -1287,7 +1286,8 @@ impl View {
             self.scroll = Scroll::default();
             self.motion.leave_section();
         }
-        self.motion.begin(now, frame.still);
+        self.motion.begin(now, frame.still || st.power.saver);
+        self.input.still = self.motion.snap;
         let mut out = Painted::default();
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
@@ -1304,6 +1304,12 @@ impl View {
                 None => {}
             }
             out.again |= ui.repaint_requested();
+            for feedback in ui.input.feedback.iter().filter(|f| f.seen && f.moving()) {
+                if let Some(hit) = ui.hits.iter().find(|h| h.id == feedback.id) {
+                    self.motion.cover(hit.rect.inset(-10.0, -2.0));
+                    self.motion.moving = true;
+                }
+            }
         }
         self.hits = hits;
         self.input.end_frame();
@@ -1534,7 +1540,7 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
 fn draw_close(ui: &mut Ui, card: Rect, m: &mut Motion) -> bool {
     let r = Rect::new(card.right() - 14.0 - 28.0, card.y + 14.0, 28.0, 28.0);
     let id = wid("settingswin.close");
-    let resp = ui.button(id, r);
+    let (resp, fx) = ui.action(id, r);
     let to = if resp.pressed { 0.8 } else if resp.hovered { 0.6 } else { 0.0 };
     let a = m.fade(mkey(id, K_WASH), to, WASH);
     if a != to {
@@ -1544,7 +1550,7 @@ fn draw_close(ui: &mut Ui, card: Rect, m: &mut Motion) -> bool {
         ui.c.fill_rrect(r, 8.0, palette::RED.with_alpha(a));
     }
     let t = (a / 0.6).min(1.0);
-    let x = Rect::from_center(r.center(), 14.0, 14.0);
+    let x = fx.icon(Rect::from_center(r.center(), 14.0, 14.0));
     ui.c.icon(Icon::Close, x, palette::TEXT_DIM.mul_alpha(1.0 - t));
     if t > 0.0 {
         ui.c.icon(Icon::Close, x, palette::ON_ACCENT.mul_alpha(t));
@@ -1577,7 +1583,7 @@ fn draw_sidebar(ui: &mut Ui, st: &mut AppState, side: Rect, section: Section, to
     for (i, s) in list.iter().enumerate() {
         let r = Rect::new(side.x + 10.0, row_y(i, *s), side.w - 20.0, NAV_H);
         let id = wid_n("settingswin.nav", i as u64);
-        let resp = ui.button(id, r);
+        let (resp, fx) = ui.action(id, r);
         if resp.clicked {
             picked = Some(*s);
         }
@@ -1591,13 +1597,14 @@ fn draw_sidebar(ui: &mut Ui, st: &mut AppState, side: Rect, section: Section, to
             ui.c.fill_rrect(r, 8.0, Color::white(wash));
         }
         let tile = Rect::new(r.x + 8.0, r.center().y - NAV_TILE / 2.0, NAV_TILE, NAV_TILE);
+        let tx = tile.right() + 10.0;
+        let tile = fx.icon(tile);
         if *s == Section::About {
-            crate::oyen::app_icon(ui.c, tile.center(), NAV_TILE);
+            crate::oyen::app_icon(ui.c, tile.center(), tile.w);
         } else {
             ui.c.fill_rrect(tile, 6.0, s.tint());
-            ui.c.icon(s.icon(), Rect::from_center(tile.center(), 14.0, 14.0), palette::ON_ACCENT);
+            ui.c.icon(s.icon(), fx.icon(Rect::from_center(tile.center(), 14.0, 14.0)), palette::ON_ACCENT);
         }
-        let tx = tile.right() + 10.0;
         let style = TextStyle::body().weight(if on { Weight::Semibold } else { Weight::Regular }).color(if on { palette::TEXT } else { Color::white(0.82) });
         ui.c.text(s.title(), Rect::new(tx, r.y, (r.right() - tx - 6.0).max(0.0), r.h), &style);
     }
@@ -1737,8 +1744,8 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         Ctl::Switch(on) => {
             // The whole row toggles, as on the island's Settings page.
             let rid = id("row");
-            let resp = match (on, shown) {
-                (Some(_), Some(hit)) => ui.button(rid, hit),
+            let (resp, fx) = match (on, shown) {
+                (Some(_), Some(hit)) => ui.action(rid, hit),
                 _ => Default::default(),
             };
             let to = if resp.pressed { 0.04 } else { 0.0 };
@@ -1760,7 +1767,7 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
                 m.cover(sw.inset(-1.0, -1.0));
             }
             let alpha = if on.is_some() { 1.0 } else { 0.5 };
-            ui.c.with_alpha(alpha, |c| draw_switch_at(c, sw, k, accent));
+            ui.c.with_alpha(alpha, |c| crate::pages::settings::draw_switch_at(c, sw, k, accent, fx.depth));
         }
         Ctl::Choice(names, sel) => {
             let y = row.center().y - PICKER_H / 2.0;
@@ -1774,25 +1781,21 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
             let plus = Rect::new(inner.right() - STEP_BTN, cy - STEP_BTN / 2.0, STEP_BTN, STEP_BTN);
             for (r, icon, d, what) in [(minus, Icon::Minus, -1, "minus"), (plus, Icon::Plus, 1, "plus")] {
                 let bid = id(what);
-                let resp = match visible(r, view) {
-                    Some(hit) => ui.button(bid, hit),
+                let (resp, fx) = match visible(r, view) {
+                    Some(hit) => ui.action(bid, hit),
                     None => Default::default(),
                 };
-                let to = if resp.pressed { 1.0 } else if resp.hovered { 0.5 } else { 0.0 };
-                let lit = m.fade(mkey(bid, K_WASH), to, WASH);
-                if lit != to {
-                    m.cover(r.inset(-1.0, -1.0));
-                }
-                let fill = if lit <= 0.5 { Color::lerp(palette::SURFACE, palette::SURFACE_HOVER, lit * 2.0) } else { Color::lerp(palette::SURFACE_HOVER, palette::SURFACE_PRESSED, lit * 2.0 - 1.0) };
-                ui.c.fill_circle(r.center(), STEP_BTN / 2.0, fill);
+                let fill = fx.tint(palette::SURFACE, palette::SURFACE_HOVER, palette::SURFACE_PRESSED);
+                ui.c.fill_circle(r.center(), STEP_BTN / 2.0 - fx.depth, fill);
+                let glyph = fx.icon(Rect::from_center(r.center(), 12.0, 12.0));
                 if it.key == Key::AppFont {
                     let p = r.center();
-                    let dx = d as f32 * 2.0;
-                    for dy in [-4.0, 4.0] {
+                    let dx = d as f32 * glyph.w / 6.0;
+                    for dy in [-glyph.h / 3.0, glyph.h / 3.0] {
                         ui.c.line(Point::new(p.x - dx, p.y + dy), Point::new(p.x + dx, p.y), palette::TEXT, 1.6);
                     }
                 } else {
-                    ui.c.icon(icon, Rect::from_center(r.center(), 12.0, 12.0), palette::TEXT);
+                    ui.c.icon(icon, glyph, palette::TEXT);
                 }
                 if resp.clicked {
                     act = Some(Act::Step(d));
@@ -1841,18 +1844,13 @@ fn rgb_sliders(ui: &mut Ui, inner: Rect, view: Rect, label: &str, mut rgb: [u8; 
         let track = Rect::new(inner.x + 196.0, cy - 2.0, inner.w - 242.0, 4.0);
         let id = wid_n("settingswin.aura", i as u64);
         let live = visible(track.inset(0.0, -6.0), view).is_some_and(|r| r.h >= track.h + 11.5);
-        let scrub = ui.progress_bar(id, track, rgb[i] as f32 / 255.0, Color::hex(tint), live);
+        let scrub = ui.slider(id, track, rgb[i] as f32 / 255.0, Color::hex(tint), live);
         if let Some(p) = scrub.released.or(scrub.held) {
             let value = (p * 255.0).round() as u8;
             changed |= scrub.released.is_some() && value != rgb[i];
             rgb[i] = value;
         }
-        let knob = Point::new(track.x + track.w * rgb[i] as f32 / 255.0, cy);
         ui.c.text(channel, Rect::new(track.x - 24.0, cy - 10.0, 16.0, 20.0), &text);
-        ui.c.unthemed(|c| {
-            c.fill_circle(knob, if scrub.held.is_some() { 7.0 } else { 6.0 }, Color::hex(tint));
-            c.stroke_circle(knob, 5.5, Color::white(0.9), 1.5);
-        });
         ui.c.text(&rgb[i].to_string(), Rect::new(track.right() + 14.0, cy - 10.0, 32.0, 20.0), &text);
     }
     let [r, g, b] = rgb;
@@ -1864,20 +1862,6 @@ fn rgb_sliders(ui: &mut Ui, inner: Rect, view: Rect, label: &str, mut rgb: [u8; 
     ui.c.stroke_rrect(chip, 5.0, palette::TEXT_DIM, 1.0);
     ui.c.text(&format!("#{hex:06X}"), Rect::new(chip.right() + 8.0, cy + 2.0, 90.0, 20.0), &text);
     changed.then_some(Act::Rgb(rgb))
-}
-
-/// A switch `k` of the way on (0 off, 1 on): the knob slides across and
-/// the track takes the accent as it goes (the island's switch, in motion).
-fn draw_switch_at(c: &mut Canvas, r: Rect, k: f32, accent: Color) {
-    let k = k.clamp(0.0, 1.0);
-    c.fill_rrect(r, r.h / 2.0, palette::TRACK.mul_alpha(1.0 - k));
-    if k > 0.0 {
-        c.fill_rrect(r, r.h / 2.0, accent.mul_alpha(k));
-    }
-    let d = r.h - 2.0 * KNOB_INSET;
-    let x0 = r.x + KNOB_INSET + d / 2.0;
-    let x1 = r.right() - KNOB_INSET - d / 2.0;
-    c.fill_circle(Point::new(x0 + (x1 - x0) * k, r.center().y), d / 2.0, palette::ON_ACCENT);
 }
 
 /// The island's picker (choices side by side in a track, the chosen one

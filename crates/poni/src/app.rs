@@ -547,6 +547,7 @@ pub struct App {
     wheel_acc: f32,
     wheel_t: f64,
     page_switch_t: f64,
+    reduce_motion: bool,
     /// Session locked / display off: pause ambient animation.
     locked: bool,
     display_off: bool,
@@ -769,6 +770,7 @@ impl App {
             wheel_acc: 0.0,
             wheel_t: 0.0,
             page_switch_t: 0.0,
+            reduce_motion: crate::settings_host::animations_off(),
             locked: false,
             display_off: false,
             tray_retries: 0,
@@ -1481,6 +1483,7 @@ impl App {
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 self.refresh_monitor();
                 if msg == WM_SETTINGCHANGE {
+                    self.reduce_motion = crate::settings_host::animations_off();
                     self.glass.app_light = services::apps_use_light_theme();
                     for dock in &mut self.dock_windows { dock.refresh_effects(); }
                 }
@@ -2086,7 +2089,10 @@ impl App {
                 let (x, y) = xy(lp);
                 if !d.start_at(x,y) { d.menu = None; }
                 d.begin_press(x, y);
-                if d.pressed.is_some() { unsafe { SetCapture(hwnd); } }
+                if d.pressed.is_some() {
+                    unsafe { SetCapture(hwnd); }
+                    if !d.pressing_overflow() && d.moving() { self.request_dock_frame(); }
+                }
                 return Some(LRESULT(0));
             }
             WM_LBUTTONUP => {
@@ -2102,6 +2108,7 @@ impl App {
                 if !matches!(result, dock_host::Action::ToggleTray) || d.tray_update_pending {
                     self.dock_tray_dirty = self.dock_tray.is_some();
                 }
+                if d.moving() { self.request_dock_frame(); }
                 self.dock_policy_dirty = true;
                 unsafe { let _ = ReleaseCapture(); }
                 unsafe { SetTimer(hwnd, 3, 350, None); }
@@ -4012,6 +4019,7 @@ impl App {
             self.schedule_wake();
             return;
         }
+        self.input.still = self.reduce_motion || self.locked || self.display_off || self.st.power.saver;
         let rendered_at = clock::mono();
         self.refresh_time();
         // Stamp the frame with the vblank it will be shown after, so every

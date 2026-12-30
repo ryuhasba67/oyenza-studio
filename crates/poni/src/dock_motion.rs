@@ -8,6 +8,7 @@ pub(super) struct Motion {
     pub zoom: Zoom,
     pub hop: f32,
     pub hot: Spring,
+    pub press: crate::feedback::Press,
     pub active: Spring,
     pub lift: Spring,
     pub minimized: Spring,
@@ -21,6 +22,7 @@ impl Default for Motion {
             presence: Spring::new(100.0, 860.0, 52.0),
             zoom: Zoom::default(),
             hop: 0.0,
+            press: Default::default(),
             hot: Spring::new(0.0, 2300.0, 85.0),
             active: Spring::new(0.0, 1050.0, 60.0),
             lift: Spring::new(0.0, 520.0, 22.0),
@@ -62,13 +64,14 @@ impl Motion {
     }
 
     pub fn moving(&self) -> bool {
-        self.hop > 0.0 || !self.zoom.is_settled() || !self.hot.is_settled() || !self.presence.is_settled()
+        self.hop > 0.0 || self.press.moving() || !self.zoom.is_settled() || !self.hot.is_settled() || !self.presence.is_settled()
             || !self.lift.is_settled() || !self.minimized.is_settled()
             || !self.running.is_settled() || !self.active.is_settled()
     }
 
     pub fn advance(&mut self, dt: f32, watched: bool) {
         self.zoom.advance(dt, watched);
+        self.press.advance(dt, watched);
         // Finish the current landing once the first window arrives. Stop on
         // failed launches too, without a timeout thread or polling the app.
         if self.hop > 0.0 {

@@ -36,6 +36,8 @@ mod dragdrop;
 mod events;
 #[cfg(any(windows, target_os = "macos", test))]
 mod fonts;
+#[cfg(any(windows, target_os = "macos", test))]
+mod feedback;
 #[cfg(windows)]
 mod gfx;
 #[cfg(windows)]

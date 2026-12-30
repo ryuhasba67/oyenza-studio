@@ -244,7 +244,8 @@ fn addon_row(ui: &mut Ui, st: &AppState, r: Rect, i: usize, a: &Addon, card: Opt
     let status = status(st, a);
     let accent = st.accent;
     let hit = Rect::new(r.x - ROW_BLEED, r.y + 2.0, r.w + 2.0 * ROW_BLEED, r.h - 4.0);
-    let resp = ui.button(wid_n("addons.row", i as u64), hit);
+    let key = wid_n("addons.row", i as u64);
+    let (resp, fx) = ui.action(key, hit);
     if resp.hovered || resp.pressed {
         super::card::fill_box(ui, card, hit, 10.0, Color::white(if resp.pressed { 0.10 } else { 0.06 }));
     }
@@ -270,7 +271,8 @@ fn addon_row(ui: &mut Ui, st: &AppState, r: Rect, i: usize, a: &Addon, card: Opt
         r.right() - 16.0
     } else {
         let sw = Rect::new(r.right() - SWITCH_W, cy - SWITCH_H / 2.0, SWITCH_W, SWITCH_H);
-        crate::pages::settings::draw_switch(ui.c, sw, status.is_on(), accent);
+        let k = ui.switch_position(key, status.is_on());
+        crate::pages::settings::draw_switch_at(ui.c, sw, k, accent, fx.depth);
         sw.x
     };
     // The size, while there is a choice to make.

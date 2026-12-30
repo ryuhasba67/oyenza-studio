@@ -610,20 +610,20 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let mut hover: Option<(usize, Rect)> = None;
     for (i, &p) in row.iter().enumerate() {
         let tr = tabs[i];
-        let resp = ui.button(wid_n("tab", i as u64), tr);
+        let (resp, fx) = ui.action(wid_n("tab", i as u64), tr);
         if drag.is_some_and(|(src, _, _)| src == i) { continue; }
         let active = p == page;
-        if resp.hovered && !active && drag.is_none() {
-            ui.c.fill_rrect(tr, TAB_H / 2.0, palette::SURFACE);
-            hover = Some((i, tr));
+        if !active && drag.is_none() {
+            if fx.hot > 0.0 { ui.c.fill_rrect(fx.surface(tr), TAB_H / 2.0, palette::SURFACE.mul_alpha(fx.hot)); }
+            if resp.hovered { hover = Some((i, tr)); }
         }
         if p == PageKind::Oyenza {
             draw_oyen_tab(ui, st, r, tr);
         } else {
             let k = if active { e } else if from.tabbed() && i == fi { 1.0 - e } else { 0.0 };
-            let ic = if resp.hovered { palette::TEXT } else { Color::lerp(palette::TEXT_FAINT, palette::TEXT, k) };
+            let ic = Color::lerp(palette::TEXT_FAINT, palette::TEXT, k.max(fx.hot));
             let ix = snap(tr.x + (TAB_W - TAB_ICON) / 2.0, scale);
-            ui.c.icon(p.icon(), Rect::new(ix, snap(cy - TAB_ICON / 2.0, scale), TAB_ICON, TAB_ICON), ic);
+            ui.c.icon(p.icon(), fx.icon(Rect::new(ix, snap(cy - TAB_ICON / 2.0, scale), TAB_ICON, TAB_ICON)), ic);
         }
         if resp.clicked && !active && drag.is_none() {
             st.cmd(Command::SetPage(p));

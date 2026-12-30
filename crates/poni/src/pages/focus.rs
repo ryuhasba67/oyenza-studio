@@ -321,16 +321,14 @@ fn draw_segments(ui: &mut Ui, st: &mut AppState, x0: f32, y: f32) {
         let (name_c, num_c) = if i == sel {
             (palette::TEXT, palette::TEXT_DIM)
         } else {
-            let resp = ui.button(wid_n("focus.chip", i as u64), Rect::new(r.x, y, r.w, CHIP_H));
+            let (resp, fx) = ui.action(wid_n("focus.chip", i as u64), Rect::new(r.x, y, r.w, CHIP_H));
             if resp.clicked {
                 picked = Some(*ph);
             }
-            if resp.pressed || resp.hovered {
-                ui.c.fill_rrect(*r, inner_h / 2.0, Color::white(if resp.pressed { 0.10 } else { 0.06 }));
-                (palette::TEXT, palette::TEXT_DIM)
-            } else {
-                (palette::TEXT_DIM, palette::TEXT_DIM)
+            if fx.hot > 0.0 {
+                ui.c.fill_rrect(fx.surface(*r), inner_h / 2.0, Color::white(0.06 * fx.hot + 0.04 * fx.depth));
             }
+            (Color::lerp(palette::TEXT_DIM, palette::TEXT, fx.hot), palette::TEXT_DIM)
         };
         let tx = r.x + SEG_PAD;
         ui.c.text(name, Rect::new(tx, y, nw + 2.0, CHIP_H), &name_st.color(name_c));

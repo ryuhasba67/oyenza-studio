@@ -954,8 +954,10 @@ fn row(ui: &mut Ui, st: &mut AppState, id: ProviderId, r: Rect, view: Rect) -> O
     // The switch, then the buttons right to left.
     let sw = Rect::new(r.right() - SWITCH_W, cy - SWITCH_H / 2.0, SWITCH_W, SWITCH_H);
     let hit = sw.inset(-8.0, -5.0);
-    let resp = if inside(view, hit) { ui.button(wid_n("usage.switch", idx), hit) } else { Default::default() };
-    super::settings::draw_switch(ui.c, sw, on, st.accent);
+    let key = wid_n("usage.switch", idx);
+    let (resp, fx) = if inside(view, hit) { ui.action(key, hit) } else { Default::default() };
+    let k = ui.switch_position(key, on);
+    super::settings::draw_switch_at(ui.c, sw, k, st.accent, fx.depth);
     if resp.clicked {
         st.cmd(Command::Usage(if on { UsageCmd::Hide(id) } else { UsageCmd::Show(id) }));
     }

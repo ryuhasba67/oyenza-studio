@@ -319,17 +319,6 @@ fn indexed_files(query: &str) -> Vec<Entry> {
     }
 }
 
-#[cfg(windows)]
-fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000)
-}
-
-#[cfg(not(windows))]
-fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    cmd
-}
-
 /// Open an app or a Settings page the way Explorer would.
 pub fn open(entry: &Entry) {
     if entry.kind == Kind::ThisPc {
@@ -346,17 +335,4 @@ pub fn open(entry: &Entry) {
     if entry.kind == Kind::Setting { let _ = std::process::Command::new("explorer.exe").arg(&entry.target).spawn(); }
     else if let Some(id) = crate::dock_pins::app_id(&entry.target) { crate::shell::open_app(id); }
     else { crate::shell::open(&entry.target); }
-}
-
-/// Run the app's own uninstaller (found by its name in the uninstall list
-/// of the registry), or open Settings → Apps when it has none (a Store app).
-pub fn uninstall(name: &str) {
-    let n = name.replace('\'', "''");
-    let script = format!(
-        "$n='{n}'; \
-         $keys='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; \
-         $app=Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -and $_.UninstallString -and ($_.DisplayName -like \"*$n*\") }} | Select-Object -First 1; \
-         if ($app) {{ Start-Process cmd.exe -ArgumentList ('/c \"' + $app.UninstallString + '\"') }} else {{ Start-Process 'ms-settings:appsfeatures' }}"
-    );
-    let _ = hidden(std::process::Command::new("powershell").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])).spawn();
 }

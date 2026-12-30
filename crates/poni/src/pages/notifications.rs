@@ -92,9 +92,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let choices = &st.settings.notifications;
     for (i, (id, seen, _)) in st.recent_notifications.iter().take(5).enumerate() {
         let r = Rect::new(area.x, area.y + i as f32 * 48.0, area.w, 44.0);
-        let resp = ui.button(wid_n("recent", *id as u64), r);
-        ui.c.fill_rrect(r, 11.0, if resp.hovered { st.accent.with_alpha(0.15) } else { palette::SURFACE_HOVER });
-        let icon = Rect::new(r.x + 10.0, r.y + 8.0, 28.0, 28.0);
+        let (resp, fx) = ui.action(wid_n("recent", *id as u64), r);
+        ui.c.fill_rrect(fx.surface(r), 11.0, fx.tint(palette::SURFACE_HOVER, st.accent.with_alpha(0.15), st.accent.with_alpha(0.24)));
+        let icon = fx.icon(Rect::new(r.x + 10.0, r.y + 8.0, 28.0, 28.0));
         if let Some(image) = app_icon(st, &seen.app_id) { ui.c.image(&image, icon, 6.0); }
         else { ui.c.icon(Icon::Message, icon.inset(4.0, 4.0), st.accent); }
         let said = notifications::compose(seen, choices.who, choices.text);

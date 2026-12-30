@@ -246,16 +246,11 @@ fn draw_strip(ui: &mut Ui, st: &mut AppState, mods: &[Module], module: Module, r
     for (i, (&m, &w)) in mods.iter().zip(&widths).enumerate() {
         let chip = Rect::new(x, r.y, w, r.h);
         x += w + CHIP_GAP;
-        let resp = ui.button(wid_n("system-module", i as u64), chip);
+        let (resp, fx) = ui.action(wid_n("system-module", i as u64), chip);
         let selected = m == module;
-        let fill = if selected {
-            Color::white(0.15)
-        } else if resp.hovered {
-            Color::white(0.11)
-        } else {
-            palette::SURFACE
-        };
-        ui.c.fill_rrect(chip, 10.0, fill);
+        let fill = if selected { Color::white(0.15) }
+            else { fx.tint(palette::SURFACE, Color::white(0.11), palette::SURFACE_PRESSED) };
+        ui.c.fill_rrect(fx.surface(chip), 10.0, fill);
         if resp.clicked && !selected {
             st.ui.system_module = m;
         }

@@ -5,6 +5,7 @@
 //! resolved against the previous frame's hits, so a click shows up as
 //! `clicked == true` on the next frame (the app always repaints after input).
 
+use crate::feedback::{Feedback, Motion};
 use crate::gfx::{Align, Canvas, TextStyle, Weight};
 use crate::icons::Icon;
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -88,16 +89,29 @@ pub struct Input {
     pub focused: Option<WidgetId>,
     /// Caret position (chars) inside the focused field.
     pub caret: usize,
+    pub still: bool,
+    pub feedback: Vec<Motion>,
+    pub last_slider: Option<(WidgetId, f32)>,
 }
 
 impl Input {
+    // Animation frames during a drag must not repeat volume commands.
+    fn slider_change(&mut self, id: WidgetId, value: f32) -> bool {
+        let previous = self.last_slider.replace((id, value));
+        self.just_pressed || previous != Some((id, value))
+    }
+
     /// Called after each frame: one-shot inputs are consumed.
     pub fn end_frame(&mut self) {
+        if !self.down {
+            self.last_slider = None;
+        }
         self.clicked = None;
         self.released = None;
         self.just_pressed = false;
         self.wheel = 0.0;
         self.keys.clear();
+        self.feedback.retain_mut(|m| std::mem::take(&mut m.seen) && m.active());
     }
 }
 
@@ -112,6 +126,19 @@ pub struct Resp {
     pub drag: Option<(f32, f32)>,
 }
 
+#[test]
+fn slider_sends_each_position_once_per_drag() {
+    let mut input = Input { down: true, ..Input::default() };
+    assert!(input.slider_change(1, 0.5));
+    input.end_frame();
+    assert!(!input.slider_change(1, 0.5));
+    assert!(input.slider_change(1, 0.7));
+    input.down = false;
+    assert!(input.slider_change(1, 0.5));
+    input.end_frame();
+    assert!(input.slider_change(1, 0.5));
+}
+
 /// What a seekable [`Ui::progress_bar`] did this frame (fractions 0..=1).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scrub {
@@ -121,6 +148,8 @@ pub struct Scrub {
     pub released: Option<f32>,
     /// The press on the bar began this frame.
     pub began: bool,
+    /// A new slider position, including a tap or the last movement on release.
+    pub changed: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -235,43 +264,62 @@ impl<'a, 'g> Ui<'a, 'g> {
         self.interact(id, r, CursorKind::Hand)
     }
 
+    /// Only controls that draw feedback keep motion, and only until the pointer leaves and they settle.
+    pub fn action(&mut self, id: WidgetId, r: Rect) -> (Resp, Feedback) {
+        let resp = self.button(id, r);
+        let motions = &mut self.input.feedback;
+        let m = if let Some(i) = motions.iter().position(|m| m.id == id) {
+            &mut motions[i]
+        } else if resp.hovered || resp.pressed || resp.clicked {
+            let mut m = Motion::default();
+            m.id = id;
+            motions.push(m);
+            motions.last_mut().unwrap()
+        } else {
+            return (resp, Feedback::default());
+        };
+        let fx = m.sample(self.now, resp.hovered, resp.pressed, resp.clicked, self.input.still);
+        self.animating |= m.moving();
+        (resp, fx)
+    }
+
+    pub fn switch_position(&mut self, id: WidgetId, on: bool) -> f32 {
+        let target = if on { 1.0 } else { 0.0 };
+        let Some(m) = self.input.feedback.iter_mut().find(|m| m.id == id) else { return target };
+        let k = m.switch_position(target, self.input.still);
+        self.animating |= m.sliding();
+        k
+    }
+
     /// Round icon button with hover/pressed background.
     pub fn icon_button(&mut self, id: WidgetId, r: Rect, icon: Icon, color: Color, icon_size: f32) -> Resp {
-        let resp = self.button(id, r);
-        let bg = if resp.pressed {
-            palette::SURFACE_PRESSED
-        } else if resp.hovered {
-            palette::SURFACE_HOVER
-        } else {
-            Color::white(0.0)
-        };
+        let (resp, fx) = self.action(id, r);
+        let bg = fx.tint(Color::white(0.0), palette::SURFACE_HOVER, palette::SURFACE_PRESSED);
         if bg.a > 0.0 {
-            self.c.fill_rrect(r, r.h.min(r.w) / 2.0, bg);
+            let face = fx.surface(r);
+            self.c.fill_rrect(face, face.h.min(face.w) / 2.0, bg);
         }
-        let ir = Rect::from_center(r.center(), icon_size, icon_size);
-        let col = if resp.pressed { color.mul_alpha(0.8) } else { color };
-        self.c.icon(icon, ir, col);
+        let ir = fx.icon(Rect::from_center(r.center(), icon_size, icon_size));
+        self.c.icon(icon, ir, color);
+        if icon == Icon::Screen && fx.depth > 0.0 {
+            self.c.icon(Icon::ScreenLight, ir, color.mul_alpha(fx.depth));
+        }
         resp
     }
 
     /// Filled capsule button with an optional leading icon.
     pub fn pill_button(&mut self, id: WidgetId, r: Rect, label: &str, icon: Option<Icon>, fill: Color, text: Color) -> Resp {
-        let resp = self.button(id, r);
-        let f = if resp.pressed {
-            Color::lerp(fill, Color::white(1.0), 0.18)
-        } else if resp.hovered {
-            Color::lerp(fill, Color::white(1.0), 0.1)
-        } else {
-            fill
-        };
-        self.c.fill_rrect(r, r.h / 2.0, f);
+        let (resp, fx) = self.action(id, r);
+        let f = fx.tint(fill, Color::lerp(fill, Color::white(1.0), 0.1), Color::lerp(fill, Color::white(1.0), 0.18));
+        let face = fx.surface(r);
+        self.c.fill_rrect(face, face.h / 2.0, f);
         let st = TextStyle::new(12.5).weight(Weight::Semibold).color(text).center();
         match icon {
             Some(i) => {
                 let (tw, _) = self.c.measure(label, &st, r.w);
                 let total = 14.0 + if label.is_empty() { 0.0 } else { 5.0 + tw };
                 let x = r.x + (r.w - total) / 2.0;
-                self.c.icon(i, Rect::new(x, r.center().y - 7.0, 14.0, 14.0), text);
+                self.c.icon(i, fx.icon(Rect::new(x, r.center().y - 7.0, 14.0, 14.0)), text);
                 if !label.is_empty() {
                     self.c.text(label, Rect::new(x + 19.0, r.y, tw + 2.0, r.h), &st.align(Align::Left));
                 }
@@ -292,34 +340,24 @@ impl<'a, 'g> Ui<'a, 'g> {
     /// A capsule button from the button system. Height decides the size:
     /// `PILL_SMALL` (28) = 12 pt label / 13 icon, `PILL_REGULAR` (34) = 13 / 14.
     pub fn pill(&mut self, id: WidgetId, r: Rect, label: &str, icon: Option<Icon>, style: PillStyle) -> Resp {
-        let resp = self.button(id, r);
+        let (resp, fx) = self.action(id, r);
         let small = r.h <= 30.0;
+        let surface = fx.tint(palette::SURFACE, palette::SURFACE_HOVER, palette::SURFACE_PRESSED);
         let (fill, text) = match style {
-            PillStyle::Utility => {
-                let f = if resp.pressed { Color::white(0.22) } else if resp.hovered { Color::white(0.15) } else { palette::SURFACE };
-                (f, if resp.hovered || resp.pressed { palette::TEXT } else { palette::TEXT_DIM })
-            }
-            PillStyle::Neutral => {
-                let f = if resp.pressed { Color::white(0.22) } else if resp.hovered { Color::white(0.15) } else { palette::SURFACE };
-                (f, palette::TEXT)
-            }
-            PillStyle::Primary(c) => {
-                let a = if resp.pressed { 0.36 } else if resp.hovered { 0.28 } else { 0.20 };
-                (c.with_alpha(a), c)
-            }
-            PillStyle::UtilityAccent(c) => {
-                let f = if resp.pressed { Color::white(0.22) } else if resp.hovered { Color::white(0.15) } else { palette::SURFACE };
-                (f, c)
-            }
+            PillStyle::Utility => (surface, fx.tint(palette::TEXT_DIM, palette::TEXT, palette::TEXT)),
+            PillStyle::Neutral => (surface, palette::TEXT),
+            PillStyle::Primary(c) => (fx.tint(c.with_alpha(0.20), c.with_alpha(0.28), c.with_alpha(0.36)), c),
+            PillStyle::UtilityAccent(c) => (surface, c),
         };
-        self.c.fill_rrect(r, r.h / 2.0, fill);
+        let face = fx.surface(r);
+        self.c.fill_rrect(face, face.h / 2.0, fill);
         let (size, isz) = if small { (crate::gfx::ts::FOOTNOTE, 13.0) } else { (crate::gfx::ts::BODY, 14.0) };
         let st = TextStyle::new(size).weight(Weight::Semibold).color(text);
         let tw = if label.is_empty() { 0.0 } else { self.c.measure(label, &st, r.w).0 };
         let iw = if icon.is_some() { isz + if label.is_empty() { 0.0 } else { 6.0 } } else { 0.0 };
         let x = r.x + (r.w - iw - tw) / 2.0;
         if let Some(i) = icon {
-            self.c.icon(i, Rect::new(x, r.center().y - isz / 2.0, isz, isz), text);
+            self.c.icon(i, fx.icon(Rect::new(x, r.center().y - isz / 2.0, isz, isz)), text);
         }
         if !label.is_empty() {
             self.c.text(label, Rect::new(x + iw, r.y, tw + 2.0, r.h), &st);
@@ -477,23 +515,42 @@ impl<'a, 'g> Ui<'a, 'g> {
     /// while held it shows (and reports) the fraction under the pointer, and
     /// the release reports where to seek, even if the pointer slid off the bar.
     pub fn progress_bar(&mut self, id: WidgetId, r: Rect, progress: f32, fill: Color, seekable: bool) -> Scrub {
+        self.track(id, r, progress, fill, seekable, false)
+    }
+
+    /// Volume and RGB values keep a thumb even when the pointer leaves.
+    pub fn slider(&mut self, id: WidgetId, r: Rect, progress: f32, fill: Color, enabled: bool) -> Scrub {
+        self.track(id, r, progress, fill, enabled, true)
+    }
+
+    fn track(&mut self, id: WidgetId, r: Rect, progress: f32, fill: Color, seekable: bool, slider: bool) -> Scrub {
         let hit = Rect::new(r.x, r.y - 6.0, r.w, r.h + 12.0);
-        let resp = if seekable { self.button(id, hit) } else { Resp::default() };
+        let (resp, fx) = if seekable { self.action(id, hit) } else { Default::default() };
         let frac = |x: f32| if r.w > 0.0 { ((x - r.x) / r.w).clamp(0.0, 1.0) } else { 0.0 };
         let held = if resp.pressed { self.input.mouse.map(|m| frac(m.x)) } else { None };
         let began = resp.pressed && self.input.just_pressed;
         let released = self.input.released.filter(|(rid, _)| seekable && *rid == id).map(|(_, p)| frac(p.x));
-        let thick = if (resp.hovered || held.is_some()) && seekable { r.h + 2.0 } else { r.h };
+        let touch = fx.depth.max(0.0);
+        let thick = r.h + 1.5 * fx.hot + 0.5 * touch;
         let bar = Rect::new(r.x, r.center().y - thick / 2.0, r.w, thick);
         self.c.fill_rrect(bar, thick / 2.0, palette::TRACK);
         let p = held.or(released).unwrap_or(progress).clamp(0.0, 1.0);
         if p > 0.0 {
             self.c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * p).max(thick), bar.h), thick / 2.0, fill);
         }
+        if slider || fx.hot > 0.0 || touch > 0.0 {
+            let center = Point::new(bar.x + bar.w * p, bar.center().y);
+            let radius = 5.0 + fx.hot + 1.2 * touch;
+            let alpha = if slider { 1.0 } else { fx.hot.max(touch) };
+            self.c.fill_circle(center, radius + 2.0, fill.mul_alpha(0.22 * fx.hot));
+            self.c.fill_circle(center, radius, palette::TEXT.mul_alpha(alpha));
+            self.c.fill_circle(center, radius - 1.6, fill.mul_alpha(alpha));
+        }
         if released.is_some() {
             self.repaint = true;
         }
-        Scrub { held, released, began }
+        let changed = held.or(released).filter(|&v| slider && self.input.slider_change(id, v));
+        Scrub { held, released, began, changed }
     }
 
     /// Release keyboard focus (e.g. after submitting).

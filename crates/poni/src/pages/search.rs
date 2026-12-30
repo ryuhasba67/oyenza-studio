@@ -1,12 +1,11 @@
 //! Search (fork): type, and the apps and Settings pages that match are
-//! listed; Enter or a click opens one. An app can be uninstalled from its
-//! row (two clicks, the second one sure). Alt+Space opens this page.
+//! listed. Enter or a click opens one. Alt+Space opens this page.
 
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::services::search::{self, Kind};
 use crate::state::AppState;
-use crate::ui::{wid, wid_n, KeyInput, PillStyle, Ui};
+use crate::ui::{wid, wid_n, KeyInput, Ui};
 use poni_core::geom::{palette, Rect};
 
 const INPUT_H: f32 = 36.0;
@@ -43,7 +42,6 @@ fn open(st: &mut AppState, entry: &search::Entry) {
     search::open(entry);
     st.ui.search_input.clear();
     st.ui.search_selection = None;
-    st.ui.search_arm = None;
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -52,7 +50,6 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if st.ui.search_focus {
         st.ui.search_focus = false;
         st.ui.search_selection = None;
-        st.ui.search_arm = None;
         ui.focus_input(input, &st.ui.search_input);
     }
     let mut moves = 0;
@@ -69,9 +66,6 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     let r = Rect::new(area.x, area.y, area.w, INPUT_H);
     let resp = ui.text_input_row(input, r, &mut st.ui.search_input, "Search apps, settings and files", 1024, accent, Some(Icon::Search));
-    if resp.changed || resp.cancelled || moves != 0 {
-        st.ui.search_arm = None;
-    }
     if resp.changed {
         st.ui.search_selection = None;
         search::files(&st.ui.search_input);
@@ -92,45 +86,26 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     for (i, e) in hits.iter().enumerate() {
         let row = Rect::new(area.x, y, area.w, ROW_H - 2.0);
-        let resp = ui.button(wid_n("search.row", i as u64), row);
+        let (resp, fx) = ui.action(wid_n("search.row", wid(&e.target) ^ e.kind as u64), row);
         if selected == Some(i) {
-            ui.c.fill_rrect(row, 8.0, accent.with_alpha(0.18));
+            ui.c.fill_rrect(row, 8.0, accent.with_alpha(0.18 + 0.08 * fx.depth));
             ui.c.stroke_rrect(row.inset(0.5, 0.5), 8.0, accent.with_alpha(0.6), 1.0);
-        } else if resp.hovered {
-            ui.c.fill_rrect(row, 8.0, palette::SURFACE_HOVER);
+        } else if fx.hot > 0.0 {
+            ui.c.fill_rrect(fx.surface(row), 8.0, palette::SURFACE_HOVER.mul_alpha(fx.hot));
         }
         let icon = match e.kind { Kind::App => Icon::Open, Kind::Setting => Icon::Sliders, Kind::File => Icon::File, Kind::ThisPc => Icon::Search };
         let image = if e.kind == Kind::App { crate::dock_host::app_icon(&e.target) } else { None };
         if let Some(img) = image {
-            ui.c.image(&img, Rect::new(row.x + 6.0, row.center().y - 11.0, 22.0, 22.0), 4.0);
+            ui.c.image(&img, fx.icon(Rect::new(row.x + 6.0, row.center().y - 11.0, 22.0, 22.0)), 4.0);
         } else {
-            ui.c.icon(icon, Rect::new(row.x + 10.0, row.center().y - 8.0, 16.0, 16.0), palette::TEXT_DIM);
+            ui.c.icon(icon, fx.icon(Rect::new(row.x + 10.0, row.center().y - 8.0, 16.0, 16.0)), palette::TEXT_DIM);
         }
-        let armed = e.kind == Kind::App && st.ui.search_arm.as_deref() == Some(e.name.as_str());
-        let right = if armed { 88.0 } else if e.kind == Kind::App { 42.0 } else { 70.0 };
+        let right = if matches!(e.kind, Kind::File | Kind::Setting) { 70.0 } else { 10.0 };
         ui.c.text(&e.name, Rect::new(row.x + 34.0, row.y, row.w - 34.0 - right, row.h), &TextStyle::footnote().weight(Weight::Semibold));
         if e.kind == Kind::File {
             ui.c.text("File", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_FAINT).right());
         } else if e.kind == Kind::Setting {
             ui.c.text("Settings", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_FAINT).right());
-        } else if e.kind == Kind::App {
-            let id = wid_n("search.uninstall", i as u64);
-            if armed {
-                let pill = Rect::new(row.right() - 82.0, row.y + 3.0, 76.0, row.h - 6.0);
-                if ui.pill(id, pill, "Uninstall?", None, PillStyle::Primary(palette::RED)).clicked {
-                    search::uninstall(&e.name);
-                    st.ui.search_arm = None;
-                }
-            } else {
-                let r = Rect::new(row.right() - 34.0, row.y + 1.0, 30.0, 30.0);
-                let delete = ui.icon_button(id, r, Icon::Trash, palette::RED, 17.0);
-                if delete.hovered {
-                    super::action_tip(ui, r, "Uninstall");
-                }
-                if delete.clicked {
-                    st.ui.search_arm = Some(e.name.clone());
-                }
-            }
         }
         if resp.clicked {
             open(st, e);
@@ -205,7 +180,7 @@ fn search_recent_portable_application() {
 #[cfg(windows)]
 #[test]
 #[ignore = "uses the Windows software renderer and a private search index"]
-fn notch_search_keys_and_uninstall_hover() {
+fn notch_search_keys_and_full_row_hover() {
     use crate::ui::Input;
     use windows::Win32::Foundation::{HWND, RECT};
     search::seed_test_apps();
@@ -224,8 +199,11 @@ fn notch_search_keys_and_uninstall_hover() {
     for (frame, key) in [KeyInput::Char('C'), KeyInput::Down, KeyInput::Up, KeyInput::Down, KeyInput::Enter].into_iter().enumerate() {
         input.keys.push(key);
         if frame == 1 {
-            input.mouse = hits.iter().find(|h: &&crate::ui::Hit| h.id == wid_n("search.uninstall", 0)).map(|h| h.rect.center());
-            assert!(input.mouse.is_some());
+            let id = wid_n("search.row", wid(&entries[0].target) ^ entries[0].kind as u64);
+            let row = hits.iter().find(|h: &&crate::ui::Hit| h.id == id).unwrap().rect;
+            let edge = poni_core::geom::Point::new(row.right() - 8.0, row.center().y);
+            assert_eq!(hits.iter().filter(|h| h.rect.contains(edge)).count(), 1);
+            input.mouse = Some(edge);
         }
         hits.clear();
         gfx.request_capture(area);
