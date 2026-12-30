@@ -4,9 +4,9 @@
 
 **Đã phát hành [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34)** từ tag `v0.2.34` (`1aaca1b`) trên nhánh `feature/windows-roadmap`. Nhánh tích hợp là `latest`. Gói Windows x64 gần nhất nằm tại `builds/0.2.34/`. Từ R30 cần cài đè thủ công một lần bằng đúng loại gói.
 
-**Nhánh cục bộ `feature/automatic-savings`** tiếp tục mốc 0.2.37 từ `feature/search-start` (`f9bfeb9`) sau `perf/idle-windows` (`d23fd65`) sau `feature/remove-japanese` (`1b94039`) từ `latest` (`e4b89bb`). Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
+**Nhánh cục bộ `feature/settings-backup`** đang ở mốc 0.2.38. Các nhánh trước theo thứ tự là `feature/remove-japanese` (`1b94039`), `perf/idle-windows` (`d23fd65`), `feature/search-start` (`f9bfeb9`) và `feature/automatic-savings` (`77b528e`). Nhánh `latest` vẫn ở `e4b89bb`. Giữ thay đổi của bản sau trên máy. Chưa tăng phiên bản hay đóng gói.
 
-**Bước tiếp theo** là Settings và sao lưu trên máy. Khi có Windows cần thử cập nhật trong ứng dụng từ 0.2.34 lên phiên bản mới hơn theo [kênh riêng](docs/updates.md), đo lại tài nguyên khi nghỉ và kiểm tra Glass sáng. Các mốc sau là kế hoạch.
+**Bước tiếp theo** là kiểm thử 0.2.39 trên Windows thật. Ưu tiên kiểm tra sao lưu và khôi phục, đo lại tài nguyên khi nghỉ, kiểm tra Glass sáng và thử cập nhật trong ứng dụng từ 0.2.34 khi có bản mới hơn theo [kênh riêng](docs/updates.md).
 
 ### Phạm vi đã chốt
 
@@ -58,14 +58,34 @@
 
 ### 0.2.38 · Settings và sao lưu
 
-- [ ] Gom nhóm General, Appearance, Island, Taskbar, Shortcuts, Performance, Backup & Restore và About. Thêm tìm kiếm cài đặt, thống nhất khoảng cách, icon và tooltip.
-- [ ] Xuất/nhập JSON gồm theme, Aura, font, thứ tự tab, bố cục, ghim taskbar và Start, thư mục, phím tắt và hiệu năng. Kiểm tra dữ liệu và sao lưu cấu hình hiện tại trước khi ghi đè. Loại trừ đăng nhập, clipboard và dữ liệu riêng tư.
+- [x] Gom nhóm General, Appearance, Island, Taskbar, Shortcuts, Performance, Backup & Restore và About. Thêm tìm kiếm cài đặt, thống nhất khoảng cách, icon và tooltip.
+- [x] Xuất/nhập JSON gồm theme, Aura, font, thứ tự tab, bố cục, ghim taskbar và Start, thư mục, phím tắt và hiệu năng. Kiểm tra dữ liệu và sao lưu cấu hình hiện tại trước khi ghi đè. Loại trừ đăng nhập, clipboard và dữ liệu riêng tư.
+- [ ] Kiểm tra trực tiếp Ctrl+F, Esc, cuộn, tooltip, hộp chọn tệp và khôi phục bố cục trên cả hai loại gói Windows. Xác nhận không mất cài đặt khi hủy hoặc khi tệp bị hỏng.
 
 ### 0.2.39 · Kiểm thử bản ổn định
+
+- [x] Thêm bài thử Windows cho Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI và đưa vào workflow cá nhân. Đã kiểm tra biên dịch chéo, chưa chạy bài này trên Windows.
 
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Chuẩn bị kiểm thử 0.2.39 · 30/12/2026 · Cục bộ
+
+- Trên Linux, PowerShell 7 chạy lại sáu ca `tools/test-portable-update.ps1` trong thư mục tạm, gồm sai mã băm, sai phiên bản, hủy, đường dẫn ra ngoài thư mục, hoàn tác và thành công. Mẫu giả lập bộ đếm GPU đạt. Kiểm tra bộ chọn gói với phản hồi API đã lưu của 0.2.34 đạt cho cả Setup và Portable.
+- Bài `settings_search_toggle_and_escape_at_four_scales` dùng cửa sổ 440 DIP, nhập truy vấn, đổi công tắc ngay trong kết quả, nhấn Esc và chuyển sang Backup & Restore. Workflow cá nhân chạy riêng bài này với sáu bài giao diện cũ. Chưa đẩy nhánh lên GitHub.
+- Trên máy Windows thử nghiệm, ghi trạng thái tự ẩn taskbar ban đầu. Thử cả bật và tắt tự ẩn. Khi thay taskbar, kiểm tra lại sau khi khởi động lại Explorer, thoát bình thường và dừng đột ngột tiến trình giao diện. Kiểm tra cả thanh phụ và trạng thái tự ẩn ban đầu sau khi thoát.
+- Kiểm tra xuất, thay font, vị trí đảo, thứ tự tab, ghim Start, thư mục và phím tắt, rồi khôi phục. Đóng mở lại ứng dụng, so với cấu hình đã xuất. Dùng bản dự phòng vừa được chọn trong Explorer để quay về cấu hình trước lúc khôi phục. Thử hủy và tệp JSON bị cắt. Xác nhận dữ liệu cá nhân còn nguyên.
+- Đo hai lần với bộ dựng mặc định và `PONI_RENDERER=software` trên cùng máy. Dùng `tools/ci-weight.ps1` với thư mục đầu ra riêng cho từng lần. So sánh cùng trạng thái nguồn và tần số quét. Ghi riêng trường hợp Windows không cung cấp số đo GPU.
+
+## Nhật ký 0.2.38 · 30/12/2026 · Cục bộ
+
+- Advanced settings có tám nhóm. General chứa cả nhạc, thông báo, pop-up và tập trung. Island chứa tùy chọn tab. Phím tắt chuyển sang Shortcuts, tiết kiệm tự động và lịch sử System sang Performance. Bấm ô tìm hoặc Ctrl+F, gõ các từ trong tên nhóm, nhãn, mô tả hoặc lựa chọn. Đổi giá trị ngay trong kết quả. Esc xóa truy vấn trước khi đóng cửa sổ.
+- Backup & Restore xuất tệp JSON riêng vào thư mục `Backups` cạnh `settings.json` rồi chọn tệp trong Explorer. Chỉ nhập tệp đáng tin cậy vì có đường dẫn ứng dụng ghim và tên thư mục. Giữ riêng tài khoản, lịch sử, danh sách người gửi thông báo, dữ liệu clipboard, đề xuất gần đây và bộ nhớ đệm ghim Explorer. Giữ tùy chọn Win+V và đồng bộ ghim.
+- Khi khôi phục, giới hạn 2 MiB, kiểm tra phiên bản, các trường, kích thước, màu, font và đích ghim cục bộ hoặc AppsFolder. Không áp dụng khi cấu hình trên đĩa đã thay đổi hoặc không thể lưu bản dự phòng. Chỉ cập nhật giao diện sau khi ghi tệp thành công. Explorer chọn bản dự phòng để có thể khôi phục lại.
+- Linux đạt 811 bài, một bài bỏ qua theo khai báo. Kiểm tra dữ liệu riêng tư, lỗi ghi bản dự phòng, dữ liệu sai và 99 vị trí đảo khi chuyển qua JSON. Sửa trường hợp từ chối nhầm tọa độ do độ chính xác số thập phân. Kiểm tra chéo Windows gồm mã kiểm thử đạt với 403 cảnh báo. Kiểm tra YAML, tên bảy bài giao diện của workflow cá nhân, notices và SHA-256 của hai gói 0.2.34 đều đạt.
+- Bản thử x64 MinGW sau Settings đạt với 567 cảnh báo. Dùng chung bộ đọc cấu hình khi nhập JSON giảm EXE từ 7.332.352 xuống 7.304.704 byte, tăng 180.736 byte so với bản thử 0.2.34. Xác nhận chuỗi giao diện và kênh cập nhật trong EXE. Wine trên máy thiếu CoreMessaging.dll. Không dùng bản thử làm Setup hay Portable.
+- Không thêm phụ thuộc, luồng hoặc lịch chạy nền. Tìm kiếm chỉ duyệt các mục khi có truy vấn và Settings vẽ lại. Chưa có số đo Windows, chưa chạy lại CI hoặc phát hành.
 
 ## Nhật ký 0.2.37 · 30/12/2026 · Cục bộ
 

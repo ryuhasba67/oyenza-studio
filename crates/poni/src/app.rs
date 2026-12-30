@@ -86,6 +86,7 @@ thread_local! {
 
 /// Modal work that must run without the App borrowed (it pumps messages).
 pub enum Deferred {
+    SettingsFile(HWND, bool),
     DragOut(Vec<String>),
     Menu(POINT),
     DockContext(dock_host::dock_context::Request),
@@ -317,6 +318,46 @@ unsafe extern "system" fn dock_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
+fn typed_char(wp: WPARAM, high: &mut Option<u16>) -> Option<char> {
+    let u = wp.0 as u32;
+    if (0xD800..0xDC00).contains(&u) {
+        *high = Some(u as u16);
+        None
+    } else if (0xDC00..0xE000).contains(&u) {
+        high.take().and_then(|h| char::decode_utf16([h, u as u16]).next().and_then(|r| r.ok()))
+    } else {
+        *high = None;
+        char::from_u32(u)
+    }
+}
+
+fn edit_key(hwnd: HWND, wp: WPARAM, keys: &mut Vec<KeyInput>) {
+    let k = match VIRTUAL_KEY(wp.0 as u16) {
+        VK_BACK => Some(KeyInput::Backspace),
+        VK_DELETE => Some(KeyInput::Delete),
+        VK_RETURN => Some(KeyInput::Enter),
+        VK_ESCAPE => Some(KeyInput::Escape),
+        VK_LEFT => Some(KeyInput::Left),
+        VK_RIGHT => Some(KeyInput::Right),
+        VK_UP => Some(KeyInput::Up),
+        VK_DOWN => Some(KeyInput::Down),
+        VK_HOME => Some(KeyInput::Home),
+        VK_END => Some(KeyInput::End),
+        VK_V if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+            if let Some(text) = services::clipboard::read_text(hwnd) {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    keys.push(KeyInput::Char(c));
+                }
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(k) = k {
+        keys.push(k);
+    }
+}
+
 /// The Settings window's messages (`settings_window`).
 unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut deferred = Vec::new();
@@ -340,6 +381,30 @@ fn show_dock_commands(commands: Box<dock_host::dock_context::Commands>) {
 
 fn run_deferred(d: Deferred) {
     match d {
+        Deferred::SettingsFile(owner, restore) => {
+            let input = if restore {
+                match settings_host::choose_backup(owner) {
+                    Ok(Some(file)) => Some(file),
+                    Ok(None) => return,
+                    Err(e) => {
+                        pwarn!("opening backup picker: {e}");
+                        unsafe { MessageBoxW(owner, w!("Could not open the file picker."), w!("Restore settings"), MB_ICONERROR); }
+                        return;
+                    }
+                }
+            } else { None };
+            let result = with_app(|app| app.settings_file(input));
+            match result {
+                Some(Ok(path)) => shell::reveal(&path.to_string_lossy()),
+                Some(Err(e)) => {
+                    pwarn!("settings backup: {e}");
+                    let message = if restore { w!("Nothing was restored. Check the backup and the settings folder, then try again.") }
+                        else { w!("Could not save the backup. Check your settings and the available disk space.") };
+                    unsafe { MessageBoxW(owner, message, w!("Backup & Restore"), MB_ICONERROR); }
+                }
+                None => {}
+            }
+        }
         Deferred::DockContext(request) => {
             match request.commands() {
                 Ok(commands) => show_dock_commands(commands),
@@ -1100,6 +1165,25 @@ impl App {
         }
     }
 
+    fn settings_file(&mut self, input: Option<PathBuf>) -> std::io::Result<PathBuf> {
+        if !settings_host::valid_backup(&self.st.settings) {
+            return Err(std::io::Error::other("Unsupported font or pinned app in the current settings"));
+        }
+        let dir = paths::data_dir().join("Backups");
+        let Some(file) = input else { return poni_core::backup::export(&dir, &self.st.settings) };
+        let path = paths::settings_path();
+        if !self.settings_writable || parse_json::<Settings>(&std::fs::read_to_string(&path)?).map_err(std::io::Error::other)?.sanitized() != self.saved_settings {
+            return Err(std::io::Error::other("Reload settings before restoring"));
+        }
+        let (next, backup) = poni_core::backup::restore(&path, &file, &self.st.settings, settings_host::valid_backup)?;
+        let before = std::mem::replace(&mut self.st.settings, next);
+        self.saved_settings = self.st.settings.clone();
+        self.settings_changed(&before);
+        self.dock_pins_dirty = true;
+        self.request_frame();
+        Ok(backup)
+    }
+
     /// Write settings only when they changed and the file is safe to overwrite.
     fn save_settings(&mut self) {
         if self.st.settings == self.saved_settings {
@@ -1428,16 +1512,7 @@ impl App {
             WM_MOUSEACTIVATE => Some(LRESULT(if self.text_focus { MA_ACTIVATE as isize } else { MA_NOACTIVATE as isize })),
             WM_CHAR => {
                 if self.text_focus {
-                    let u = wp.0 as u32;
-                    let c = if (0xD800..0xDC00).contains(&u) {
-                        self.high_surrogate = Some(u as u16);
-                        None
-                    } else if (0xDC00..0xE000).contains(&u) {
-                        self.high_surrogate.take().and_then(|h| char::decode_utf16([h, u as u16]).next().and_then(|r| r.ok()))
-                    } else {
-                        self.high_surrogate = None;
-                        char::from_u32(u)
-                    };
+                    let c = typed_char(wp, &mut self.high_surrogate);
                     if let Some(c) = c.filter(|c| !c.is_control()) {
                         self.input.keys.push(KeyInput::Char(c));
                         self.request_frame();
@@ -1447,30 +1522,7 @@ impl App {
             }
             WM_KEYDOWN => {
                 if self.text_focus {
-                    let k = match VIRTUAL_KEY(wp.0 as u16) {
-                        VK_BACK => Some(KeyInput::Backspace),
-                        VK_DELETE => Some(KeyInput::Delete),
-                        VK_RETURN => Some(KeyInput::Enter),
-                        VK_ESCAPE => Some(KeyInput::Escape),
-                        VK_LEFT => Some(KeyInput::Left),
-                        VK_RIGHT => Some(KeyInput::Right),
-                        VK_UP => Some(KeyInput::Up),
-                        VK_DOWN => Some(KeyInput::Down),
-                        VK_HOME => Some(KeyInput::Home),
-                        VK_END => Some(KeyInput::End),
-                        VK_V if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
-                            if let Some(text) = services::clipboard::read_text(self.hwnd) {
-                                for c in text.chars().filter(|c| !c.is_control()) {
-                                    self.input.keys.push(KeyInput::Char(c));
-                                }
-                            }
-                            None
-                        }
-                        _ => None,
-                    };
-                    if let Some(k) = k {
-                        self.input.keys.push(k);
-                    }
+                    edit_key(self.hwnd, wp, &mut self.input.keys);
                     self.request_frame();
                     return Some(LRESULT(0));
                 }
@@ -2538,10 +2590,23 @@ impl App {
                 self.paint_settings(deferred);
                 None
             }
+            WM_CHAR if w.view.input.focused.is_some() => {
+                if let Some(c) = typed_char(wp, &mut self.high_surrogate).filter(|c| !c.is_control()) {
+                    w.view.input.keys.push(KeyInput::Char(c));
+                    self.paint_settings(deferred);
+                }
+                Some(LRESULT(0))
+            }
             WM_KEYDOWN => {
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
-                if wp.0 == VK_ESCAPE.0 as usize || (ctrl && wp.0 == b'W' as usize) {
+                if (ctrl && wp.0 == b'W' as usize) || (wp.0 == VK_ESCAPE.0 as usize && w.view.input.focused.is_none()) {
                     self.close_settings_window();
+                } else if ctrl && wp.0 == b'F' as usize {
+                    w.view.focus_search();
+                    self.paint_settings(deferred);
+                } else if w.view.input.focused.is_some() {
+                    edit_key(hwnd, wp, &mut w.view.input.keys);
+                    self.paint_settings(deferred);
                 }
                 Some(LRESULT(0))
             }
@@ -4769,6 +4834,11 @@ impl App {
                             }
                         }
                         _ => {}
+                    }
+                }
+                Command::ExportSettings | Command::RestoreSettings => {
+                    if let Some(w) = &self.settings_win {
+                        deferred.push(Deferred::SettingsFile(w.hwnd, matches!(c, Command::RestoreSettings)));
                     }
                 }
                 Command::SaveSettings => {

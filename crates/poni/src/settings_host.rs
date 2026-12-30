@@ -417,3 +417,47 @@ fn differ(a: &[u8], b: &[u8], w: i32) -> Option<(usize, RECT)> {
     }
     (n > 0).then_some((n, r))
 }
+
+pub fn choose_backup(owner: HWND) -> Result<Option<std::path::PathBuf>> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT)?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Oyenza settings"), pszSpec: w!("*.json") }])?;
+        dialog.SetTitle(w!("Restore a trusted backup including pinned apps and shortcuts"))?;
+        dialog.SetOkButtonLabel(w!("Restore settings"))?;
+        if let Err(e) = dialog.Show(owner) {
+            if e.code() == ERROR_CANCELLED.to_hresult() { return Ok(None); }
+            return Err(e);
+        }
+        let raw = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        Ok(Some(path?.into()))
+    }
+}
+
+pub fn valid_backup(s: &poni_core::settings::Settings) -> bool {
+    let d = &s.dock_options;
+    let pins = d.pins.iter().flatten().chain(&d.added_start_pins).chain(&d.hidden_start_pins)
+        .chain(d.start_slots.iter().flat_map(|slot| &slot.paths));
+    crate::fonts::choice(&s.app_font, 0) == s.app_font && pins.into_iter().all(|pin| {
+        let target = crate::dock_pins::app_id(pin).unwrap_or(pin);
+        crate::dock_pins::desktop_target(target).is_some_and(|p| p.eq_ignore_ascii_case(pin))
+    })
+}
+
+#[test]
+fn backups_only_restore_valid_application_targets() {
+    let mut s = poni_core::settings::Settings::default();
+    for pin in [r"C:\Apps\Tool.exe", r"C:\Programs\Start.lnk", r"shell:AppsFolder\Example!App"] {
+        s.dock_options.pins = Some(vec![pin.into()]);
+        assert!(valid_backup(&s), "{pin}");
+    }
+    for pin in ["tool.exe", r"C:\Apps\..\App.exe", r"\\server\Tool.exe", "https://example.com", r"C:\script.cmd", r"shell:AppsFolder\.."] {
+        s.dock_options.added_start_pins = vec![pin.into()];
+        assert!(!valid_backup(&s), "{pin}");
+    }
+}

@@ -11,6 +11,7 @@ pub mod addons;
 pub mod agenda;
 pub mod applemusic;
 pub mod aura;
+pub mod backup;
 pub mod caffeine;
 pub mod datetime;
 pub mod downloads;

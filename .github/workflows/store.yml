@@ -34,7 +34,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fetch --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in 'notch_search_keys_and_full_row_hover', 'noel_snow_tracks_the_dock_without_moving_its_buttons', 'hidden_items_rapid_toggle_during_close', 'dock_interaction_and_rendering', 'start_drags_recent_apps_and_saves_folders', 'group_picker_keeps_every_window_and_close_hit_box') {
+          foreach ($case in 'notch_search_keys_and_full_row_hover', 'settings_search_toggle_and_escape_at_four_scales', 'noel_snow_tracks_the_dock_without_moving_its_buttons', 'hidden_items_rapid_toggle_during_close', 'dock_interaction_and_rendering', 'start_drags_recent_apps_and_saves_folders', 'group_picker_keeps_every_window_and_close_hit_box') {
             cargo test --locked -p poni --release $case -- --ignored --test-threads=1
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

@@ -149,6 +149,9 @@ pub enum Section {
     Appearance,
     Island,
     Taskbar,
+    Shortcuts,
+    Performance,
+    Backup,
     Music,
     Popups,
     Tabs,
@@ -161,16 +164,14 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 8] = [
         Section::General,
         Section::Appearance,
         Section::Island,
         Section::Taskbar,
-        Section::Music,
-        Section::Popups,
-        Section::Notifications,
-        Section::Tabs,
-        Section::Focus,
+        Section::Shortcuts,
+        Section::Performance,
+        Section::Backup,
         Section::About,
     ];
 
@@ -180,6 +181,9 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Island => "Island",
             Section::Taskbar => "Taskbar",
+            Section::Shortcuts => "Shortcuts",
+            Section::Performance => "Performance",
+            Section::Backup => "Backup & Restore",
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
             Section::Tabs => "Tabs",
@@ -199,6 +203,9 @@ impl Section {
             Section::Appearance => "appearance",
             Section::Island => "island",
             Section::Taskbar => "taskbar",
+            Section::Shortcuts => "shortcuts",
+            Section::Performance => "performance",
+            Section::Backup => "backup",
             Section::Music => "music",
             Section::Popups => "popups",
             Section::Tabs => "tabs",
@@ -217,6 +224,9 @@ impl Section {
             Section::Appearance => Icon::Eye,
             Section::Island => Icon::AppWindow,
             Section::Taskbar => Icon::Windows,
+            Section::Shortcuts => Icon::Bolt,
+            Section::Performance => Icon::Battery,
+            Section::Backup => Icon::Folder,
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
             Section::Tabs => Icon::App,
@@ -236,6 +246,9 @@ impl Section {
             Section::Appearance => Color::hex(0x5E5CE6),
             Section::Island => palette::BLUE,
             Section::Taskbar => palette::BLUE,
+            Section::Shortcuts => palette::PURPLE,
+            Section::Performance => palette::GREEN,
+            Section::Backup => palette::ORANGE,
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
             Section::Tabs => palette::GREEN,
@@ -367,6 +380,8 @@ pub enum Key {
     CaffeineRemind,
     AiNotices,
     AiNear,
+    ExportSettings,
+    RestoreSettings,
     SettingsFile,
     DataFolder,
     ReleaseNotes,
@@ -531,15 +546,16 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
     let s = &st.settings;
     match section {
         Section::General => {
-            let mut rows = vec![
+            let rows = vec![
                 item(Key::Autostart, AUTOSTART.0, Some(AUTOSTART.1), Ctl::Switch(st.ui.autostart)),
                 switch(Key::Sounds, "Sounds", Some("A soft sound for timers, drops and reminders"), s.sounds),
                 switch(Key::Clock24, "24-hour clock", None, s.use_24h),
             ];
-            if s.system_on() {
-                rows.push(switch(Key::SystemHistory, "Keep System page history", Some("The charts keep the last minute while the page is closed"), s.system_history));
+            let mut content = vec![Block::Version, Block::Group(None, rows)];
+            for group in [Section::Music, Section::Popups, Section::Focus, Section::Notifications] {
+                content.extend(blocks(group, st));
             }
-            vec![Block::Version, Block::Group(None, rows)]
+            content
         }
         Section::Appearance => {
             let looks = status::looks(s.theme);
@@ -624,7 +640,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     }),
                 ),
             ));
-            vec![
+            let mut content = vec![
                 Block::Group(
                     Some("Opening and closing"),
                     vec![
@@ -634,11 +650,35 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     ],
                 ),
                 Block::Group(Some("Where it shows"), shows),
-                Block::Group(Some("Performance"), vec![
-                    switch(Key::AutoPowerSaving, "Automatic power saving", Some("Reduce effects on battery and during games"), s.auto_power_saving),
+            ];
+            content.extend(blocks(Section::Tabs, st));
+            content
+        }
+        Section::Performance => {
+            let mut rows = vec![switch(Key::AutoPowerSaving, "Automatic power saving", Some("Reduce effects on battery and during games"), s.auto_power_saving)];
+            if s.system_on() {
+                rows.push(switch(Key::SystemHistory, "Keep System page history", Some("Keep chart history while the System page is closed"), s.system_history));
+            }
+            vec![Block::Group(None, rows)]
+        }
+        Section::Shortcuts => {
+            let d = &s.dock_options;
+            vec![
+                Block::Group(Some("Shortcuts"), vec![
+                    switch(Key::WinV, "Win + V", Some("Open Windows clipboard history on the island"), d.win_v),
+                    switch(Key::AltTab, "Alt + Tab", Some("Live window switcher · type to filter · Del to close"), d.alt_tab),
+                    switch(Key::DockNumberKeys, "Win + 1 to 9", None, d.number_keys),
                 ]),
             ]
         }
+        Section::Backup => vec![
+            Block::Group(Some("Settings and pinned apps"), vec![
+                item(Key::ExportSettings, "Export settings", Some("Save a JSON file and show it in Explorer"), Ctl::Button("Export")),
+                item(Key::RestoreSettings, "Restore settings", Some("Back up current settings before applying a trusted JSON file"), Ctl::Button("Choose file")),
+            ]),
+            Block::Note("Includes pinned app paths and folder names. Keep your backup private."),
+            Block::Note("Accounts, clipboard, notification history and personal content stay on this PC."),
+        ],
         Section::Taskbar => {
             use poni_core::settings::{DockApps, DockEdge, DockHide, DockMonitors, DockTray, DockStartLogo, DockSpeed, DockAlign};
             let d = &s.dock_options;
@@ -676,11 +716,6 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::DockApps, "Apps", None, Ctl::Choice(vec!["All", "Pinned", "Running"], Some(match d.apps { DockApps::All => 0, DockApps::Pinned => 1, DockApps::Running => 2 }))),
                     switch(Key::DockPreviews, "Live window previews", None, d.previews),
                     switch(Key::DockBadges, "Notification badges", None, d.badges),
-                ]),
-                Block::Group(Some("Shortcuts"), vec![
-                    switch(Key::WinV, "Win + V", Some("Open Windows clipboard history on the island"), d.win_v),
-                    switch(Key::AltTab, "Alt + Tab", Some("Live window switcher · type to filter · Del to close"), d.alt_tab),
-                    switch(Key::DockNumberKeys, "Win + 1 to 9", None, d.number_keys),
                 ]),
                 Block::Group(Some("Start & search"), vec![
                     switch(Key::DockStart, "Start", None, d.start),
@@ -744,7 +779,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             };
             vec![
                 Block::Group(
-                    Some("Lengths"),
+                    Some("Focus and break lengths"),
                     vec![
                         item(Key::FocusMin, "Focus", None, Ctl::Stepper(minutes(p.focus_min))),
                         item(Key::ShortBreak, "Short break", None, Ctl::Stepper(minutes(p.short_break_min))),
@@ -753,7 +788,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     ],
                 ),
                 Block::Group(
-                    Some("Starting by itself"),
+                    Some("Automatic focus sessions"),
                     vec![
                         switch(Key::AutoBreaks, "Breaks", Some("A break starts when a focus session ends"), p.auto_start_breaks),
                         switch(Key::AutoFocus, "Focus sessions", Some("The next session starts when a break ends"), p.auto_start_focus),
@@ -831,6 +866,40 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             ),
         ],
     }
+}
+
+fn search_blocks(st: &AppState, query: &str) -> Vec<Block> {
+    let query = query.to_lowercase();
+    let matches = |text: &str| {
+        let text = text.to_lowercase();
+        query.split_whitespace().all(|word| text.contains(word))
+    };
+    let mut hits = Vec::new();
+    for section in sections(st) {
+        let name = section.title();
+        for b in blocks(section, st) {
+            match b {
+                Block::Group(title, mut rows) => {
+                    let group = title.unwrap_or("");
+                    rows.retain(|item| {
+                        let choices = match &item.ctl {
+                            Ctl::Choice(names, _) => names.join(" "),
+                            Ctl::Stepper(value) => value.clone(),
+                            _ => String::new(),
+                        };
+                        matches(&format!("{name} {group} {} {} {choices}", item.label, item.sub.as_deref().unwrap_or("")))
+                    });
+                    if !rows.is_empty() { hits.push(Block::Group(title.or(Some(name)), rows)); }
+                }
+                Block::Themes if THEMES.iter().any(|(_, name, _)| matches(&format!("Appearance themes {name}"))) => hits.push(b),
+                Block::Notifications if matches("General notifications senders") => hits.push(b),
+                Block::Version if section == Section::About && matches("About version updates") => hits.push(b),
+                _ => {}
+            }
+        }
+    }
+    if hits.is_empty() { hits.push(Block::Note("No matching settings")); }
+    hits
 }
 
 /// The widget id of `key`'s row in `section` (the self-test's film).
@@ -1124,6 +1193,10 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::CaffeineRemind => s.caffeine.remind = !s.caffeine.remind,
         Key::AiNotices => s.usage.notices = !s.usage.notices,
         Key::AiNear => s.usage.near_pct = (s.usage.near_pct as i32 + step * 5).clamp(50, 95) as u8,
+        Key::ExportSettings | Key::RestoreSettings => {
+            st.cmd(if key == Key::ExportSettings { Command::ExportSettings } else { Command::RestoreSettings });
+            return;
+        }
         Key::SettingsFile => {
             st.cmd(Command::OpenPath(crate::paths::settings_path().to_string_lossy().into_owned()));
             return;
@@ -1178,6 +1251,7 @@ pub struct View {
     pub input: Input,
     hits: Vec<Hit>,
     pub section: Section,
+    query: String,
     scroll: Scroll,
     motion: Motion,
     /// Something it shows changed: draw it again.
@@ -1206,13 +1280,14 @@ struct Scroll {
 
 impl View {
     pub fn new(section: Section) -> Self {
-        View { input: Input::default(), hits: Vec::new(), section, scroll: Scroll::default(), motion: Motion::default(), dirty: true, moving: false }
+        View { input: Input::default(), hits: Vec::new(), section, query: String::new(), scroll: Scroll::default(), motion: Motion::default(), dirty: true, moving: false }
     }
 
     /// Show `section`, from outside the window (it opens on it): no glide,
     /// it's there at once.
     pub fn show_section(&mut self, section: Section) {
-        if section != self.section {
+        if section != self.section || !self.query.is_empty() {
+            self.query.clear();
             self.section = section;
             self.scroll = Scroll::default();
             self.input.focused = None;
@@ -1220,6 +1295,11 @@ impl View {
         }
         self.motion.snap_next = true;
         self.dirty = true;
+    }
+
+    pub fn focus_search(&mut self) {
+        self.input.focused = Some(wid("settingswin.search"));
+        self.input.caret = self.query.chars().count();
     }
 
     /// The hit under `p` in the last frame.
@@ -1310,8 +1390,10 @@ impl View {
         hits.clear();
         {
             let mut ui = Ui::new(c, &mut self.input, &mut hits, now);
-            match draw(&mut ui, st, self.section, frame, light, &mut self.scroll, &mut self.motion) {
+            match draw(&mut ui, st, self.section, frame, light, &mut self.scroll, &mut self.motion, &mut self.query) {
                 Some(Nav::Section(s)) => {
+                    self.query.clear();
+                    ui.input.focused = None;
                     self.section = s;
                     self.scroll = Scroll::default();
                     self.motion.leave_section();
@@ -1480,7 +1562,7 @@ enum Nav {
 
 /// The whole window: the card, the sidebar and the section. Returns the
 /// section picked in the sidebar, or the close button.
-fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: bool, sc: &mut Scroll, m: &mut Motion) -> Option<Nav> {
+fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: bool, sc: &mut Scroll, m: &mut Motion, query: &mut String) -> Option<Nav> {
     let card = frame.card;
     let sf = surfaces(light);
     // Windows' borderless window: its own shadow and rounded corners.
@@ -1510,7 +1592,22 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
 
     let picked = draw_sidebar(ui, st, side, section, frame.top, m);
     let content = Rect::new(side.right() + PAD, card.y, card.right() - side.right() - 2.0 * PAD, card.h);
-    ui.c.text(section.title(), Rect::new(content.x, card.y + TITLE_Y, content.w - 40.0, TITLE_H), &TextStyle::new(22.0).weight(Weight::Bold));
+    let field = Rect::new(content.right() - 310.0, card.y + TITLE_Y, 210.0, TITLE_H);
+    let edit = ui.text_input_row(wid("settingswin.search"), field, query, "Search settings  Ctrl+F", 80, st.accent, Some(Icon::Search));
+    let clear = !query.is_empty() && ui.pill_button(wid("settingswin.clear"), Rect::new(field.right() + 6.0, field.y, 54.0, TITLE_H), "Clear", None, palette::SURFACE, palette::TEXT).clicked;
+    if clear || edit.cancelled {
+        query.clear();
+        ui.input.focused = None;
+        ui.request_repaint();
+    }
+    if edit.changed || clear || edit.cancelled {
+        *sc = Scroll::default();
+        m.leave_section();
+        ui.input.pressed_id = None;
+    }
+    let searching = !query.trim().is_empty();
+    let title = if searching { "Search results" } else { section.title() };
+    ui.c.text(title, Rect::new(content.x, card.y + TITLE_Y, field.x - content.x - 8.0, TITLE_H), &TextStyle::new(22.0).weight(Weight::Bold));
     let close = frame.own_chrome && draw_close(ui, card, m);
 
     let view = Rect::new(content.x - PAD / 2.0, card.y + CONTENT_Y, content.w + PAD, card.bottom() - CONTENT_Y - card.y - 1.0);
@@ -1538,7 +1635,8 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
     ui.c.clip(view);
     let mut y = view.y - sc.at;
     let x = content.x;
-    for (bi, b) in blocks(section, st).into_iter().enumerate() {
+    let results = if searching { search_blocks(st, query) } else { blocks(section, st) };
+    for (bi, b) in results.into_iter().enumerate() {
         y = draw_block(ui, st, &b, bi, Rect::new(x, y, content.w, 0.0), view, &sf, m);
     }
     ui.c.unclip();
@@ -1550,7 +1648,7 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
     if close {
         return Some(Nav::Close);
     }
-    picked.filter(|p| *p != section).map(Nav::Section)
+    picked.filter(|p| *p != section || !query.is_empty()).map(Nav::Section)
 }
 
 /// The close button at the card's top right (Windows). True when clicked.
@@ -1571,6 +1669,10 @@ fn draw_close(ui: &mut Ui, card: Rect, m: &mut Motion) -> bool {
     ui.c.icon(Icon::Close, x, palette::TEXT_DIM.mul_alpha(1.0 - t));
     if t > 0.0 {
         ui.c.icon(Icon::Close, x, palette::ON_ACCENT.mul_alpha(t));
+    }
+    if resp.hovered {
+        let tip = Rect::new(card.right() - 60.0, r.bottom() + 2.0, 56.0, 18.0);
+        ui.c.text("Close", tip, &TextStyle::footnote().center());
     }
     resp.clicked
 }
@@ -1732,7 +1834,12 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
         Block::Notifications => {
             fill_group(ui, r, sf.group);
+            let first = ui.hits.len();
             crate::pages::notifications::draw_settings(ui, st, r.inset(ROW_PAD, 14.0));
+            // Scroll clipping on the canvas alone leaves invisible buttons over search.
+            for hit in &mut ui.hits[first..] {
+                hit.rect = visible(hit.rect, view).unwrap_or_default();
+            }
         }
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
@@ -1813,6 +1920,17 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
                     }
                 } else {
                     ui.c.icon(icon, glyph, palette::TEXT);
+                }
+                if resp.hovered {
+                    let hint = match (it.key, d) {
+                        (Key::AppFont | Key::StartPage, -1) => "Previous",
+                        (Key::AppFont | Key::StartPage, _) => "Next",
+                        (_, -1) => "Decrease",
+                        _ => "Increase",
+                    };
+                    let tip = Rect::new(ctl_x - 78.0, cy - 10.0, 76.0, 20.0);
+                    ui.c.fill_rrect(tip, 6.0, palette::SURFACE);
+                    ui.c.text(hint, tip, &TextStyle::footnote().center());
                 }
                 if resp.clicked {
                     act = Some(Act::Step(d));
@@ -2225,6 +2343,56 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the Windows software renderer"]
+    fn settings_search_toggle_and_escape_at_four_scales() {
+        use crate::ui::KeyInput;
+        use windows::Win32::Foundation::{HWND, RECT};
+        for dpi in [96, 120, 144, 192] {
+            let mut st = state();
+            let mut view = View::new(Section::General);
+            let mut gfx = crate::gfx::Gfx::new(dpi as f32, HWND::default()).unwrap().software_only();
+            let bounds = RECT { left: 0, top: 0, right: 900 * dpi / 96, bottom: 500 * dpi / 96 };
+            gfx.set_surface(bounds.right, bounds.bottom).unwrap();
+            let mut paint = |view: &mut View, st: &mut AppState, now| {
+                let mut canvas = gfx.begin(bounds).unwrap();
+                let frame = Frame { card: Rect::new(24.0, 24.0, CARD_W, 440.0), own_chrome: true, top: 0.0, still: true };
+                view.draw(&mut canvas, st, now, frame, false);
+                gfx.end().unwrap();
+            };
+            paint(&mut view, &mut st, 0.0);
+            let click = |v: &mut View, id| {
+                let p = v.hit_rect(id).unwrap().center();
+                assert_eq!(v.hit_at(p).unwrap().id, id);
+                v.press(p);
+                v.release(p);
+            };
+            click(&mut view, wid("settingswin.search"));
+            paint(&mut view, &mut st, 0.1);
+            view.input.keys.extend("automatic power".chars().map(KeyInput::Char));
+            paint(&mut view, &mut st, 0.2);
+            assert_eq!(view.query, "automatic power");
+            click(&mut view, wid_n("settingswin.row.0", 0));
+            paint(&mut view, &mut st, 0.3);
+            assert!(st.settings.auto_power_saving);
+            view.input.keys.push(KeyInput::Escape);
+            paint(&mut view, &mut st, 0.4);
+            assert!(view.query.is_empty() && view.input.focused.is_none());
+            click(&mut view, nav_id(&st, Section::Backup).unwrap());
+            paint(&mut view, &mut st, 0.5);
+            assert_eq!(view.section, Section::Backup);
+        }
+    }
+
+    #[test]
+    fn settings_search_matches_words_across_groups_and_keeps_the_control() {
+        let st = state();
+        for (word, key) in [("POWER automatic", Key::AutoPowerSaving), ("clipboard shortcuts", Key::WinV), ("backup JSON", Key::ExportSettings), ("Taskbar opacity", Key::DockOpacity)] {
+            assert!(search_blocks(&st, word).iter().any(|b| matches!(b, Block::Group(_, rows) if rows.iter().any(|it| it.key == key))), "{word}");
+        }
+        assert!(matches!(search_blocks(&st, "xyzzy").as_slice(), [Block::Note(_)]));
+    }
+
+    #[test]
     fn every_setting_the_window_has_saves_through_the_app() {
         let mut st = state();
         for s in Section::ALL {
@@ -2243,6 +2411,8 @@ mod tests {
                 match it.key {
                     // Start with Windows waits for its reading; the buttons open things.
                     Key::Autostart => assert!(st.cmds.is_empty()),
+                    Key::ExportSettings => assert_eq!(st.cmds, [Command::ExportSettings]),
+                    Key::RestoreSettings => assert_eq!(st.cmds, [Command::RestoreSettings]),
                     Key::SettingsFile | Key::DataFolder | Key::ReleaseNotes | Key::LyricsCredit => assert!(opens, "{:?}", it.key),
                     _ => assert!(saved, "{:?} didn't save", it.key),
                 }
@@ -2295,7 +2465,7 @@ mod tests {
         st.power.on_ac = false;
         assert!(!st.saving_effects());
         apply(&mut st, Key::AutoPowerSaving, Act::Toggle);
-        assert_eq!(row(Section::Island, &st, Key::AutoPowerSaving).unwrap().ctl, Ctl::Switch(Some(true)));
+        assert_eq!(row(Section::Performance, &st, Key::AutoPowerSaving).unwrap().ctl, Ctl::Switch(Some(true)));
         assert!(st.saving_effects());
         st.power.on_ac = true;
         assert!(!st.saving_effects());
@@ -2375,7 +2545,7 @@ mod tests {
         apply(&mut st, key, Act::Toggle);
         assert!(st.system_on() && st.settings.system_history_on());
         assert!(start_pages(&st).contains(&PageKind::System));
-        assert!(row(Section::General, &st, Key::SystemHistory).is_some());
+        assert!(row(Section::Performance, &st, Key::SystemHistory).is_some());
         apply(&mut st, key, Act::Toggle);
         assert!(!st.system_on() && !st.settings.system_history_on());
         assert!(!start_pages(&st).contains(&PageKind::System));
@@ -2470,7 +2640,7 @@ mod tests {
         // `TITLEBAR` (28) of its 600.
         let rows = (Section::ALL.len() - 1) as f32;
         let last = NAV_Y + rows * (NAV_H + NAV_GAP) - NAV_GAP;
-        assert!(last + NAV_GAP <= CARD_H - 12.0 - NAV_H, "Windows: {last}");
+        assert!(last + NAV_GAP <= 440.0 - 12.0 - NAV_H, "Windows: {last}");
         assert!(28.0 + last + NAV_GAP <= 600.0 - 12.0 - NAV_H, "Mac: {last}");
     }
 

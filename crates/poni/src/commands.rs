@@ -206,6 +206,8 @@ pub enum Command {
     FontPackage,
     /// Persist `AppState::settings` now (after a page toggled a setting).
     SaveSettings,
+    ExportSettings,
+    RestoreSettings,
     /// Open the Settings window, or bring it forward (the gear, Windows).
     OpenSettings,
     SetPage(PageKind),
