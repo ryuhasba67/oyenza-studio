@@ -251,10 +251,21 @@ pub enum DockSpeed { Slow, #[default] Normal, Fast }
 #[serde(rename_all = "snake_case")]
 pub enum DockAlign { Start, #[default] Centre }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartIcon {
+    Folder, Music, Gamepad, Camera, Bolt, Gear,
+    #[default]
+    #[serde(other)]
+    Apps,
+}
+
 /// A visual grouping of existing pins. Never used as a source of launch targets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSlot {
     pub folder: Option<String>,
+    #[serde(default)]
+    pub icon: StartIcon,
     pub paths: Vec<String>,
 }
 
@@ -1087,6 +1098,16 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"ielts_spice":"pedas"}"#).unwrap();
         assert_eq!(s.ielts_spice, Spice::Ngegas);
         assert!(serde_json::to_string(&Settings::default()).unwrap().contains(r#""ielts_spice":"ngegas""#));
+    }
+
+    #[test]
+    fn start_folder_icons_are_optional_and_survive_reload() {
+        let mut slot: StartSlot = serde_json::from_str(r#"{"folder":"Ảnh","paths":["a","b"]}"#).unwrap();
+        assert_eq!(slot.icon, StartIcon::Apps);
+        slot.icon = StartIcon::Camera;
+        let saved = serde_json::to_string(&slot).unwrap();
+        assert_eq!(serde_json::from_str::<StartSlot>(&saved).unwrap(), slot);
+        assert_eq!(serde_json::from_str::<StartSlot>(&saved.replace("camera", "unknown")).unwrap().icon, StartIcon::Apps);
     }
 
     #[test]

@@ -186,7 +186,7 @@ fn start_and_win_x_anchors() {
         let i = d.start_index().unwrap();
         if dpi == 96 {
             use dock_start::{Layout, Profile, Tile};
-            let tile = |label: &str| Tile { label: label.into(), path: String::new(), icon: None, children: Vec::new() };
+            let tile = |label: &str| Tile { folder_icon: Default::default(), label: label.into(), path: String::new(), icon: None, children: Vec::new() };
             let mut layout = Layout {
                 profile: Profile { name: "Alex".into(), email: "alex@example.org".into(), photo: None },
                 pinned: ["Mail", "Calculator", "Calendar", "Camera", "Photos", "Notes"].map(tile).to_vec(),
@@ -289,7 +289,7 @@ fn start_drags_recent_apps_and_saves_folders() {
     register(proc).unwrap();
     let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
     let tile = |label: &str| Tile {
-        label: label.into(), path: format!(r"C:\Apps\{label}.lnk"), icon: None, children: vec![],
+        folder_icon: Default::default(), label: label.into(), path: format!(r"C:\Apps\{label}.lnk"), icon: None, children: vec![],
     };
     let recent = if let Ok(name) = std::env::var("PONI_TEST_RECENT") {
         let links = crate::services::search::shortcuts();
@@ -390,11 +390,30 @@ fn start_drags_recent_apps_and_saves_folders() {
         m.advance(false, 1.1, 0.016);
         assert!(m.in_folder());
         if dpi == 96 { m.capture("folder-with-recent.png"); }
+        m.edit_folder(1);
+        m.paste_start("Discard");
+        assert!(m.finish_folder_edit(false).is_none());
+        m.edit_folder(2);
+        m.paste_start("  Âm nhạc");
+        assert!(m.start_char('!' as u32));
+        assert!(m.start_char(8));
+        opts.start_slots = m.finish_folder_edit(true).unwrap();
+        assert_eq!(opts.start_slots[0].folder.as_deref(), Some("Âm nhạc"));
+        assert_eq!(opts.start_slots[0].icon, poni_core::settings::StartIcon::Music);
+        d.sync_start_pins(&opts);
+        let m = d.menu.as_mut().unwrap();
+        let (x,y) = m.test_tile("Âm nhạc");
+        m.point(x,y);
+        d.choose_menu();
+        let m = d.menu.as_mut().unwrap();
+        m.advance(false, 1.3, 0.016);
+        assert!(m.in_folder());
         let (x,y) = m.test_tile(&label);
         assert!(m.begin_start_drag(x,y));
         assert!(m.end_start_drag(4,4,&mut opts));
         assert_eq!(opts.start_slots[0].paths.len(), 2);
         assert_eq!(opts.start_slots[1].paths, [path.clone()]);
+        assert_eq!(opts.start_slots[0].icon, poni_core::settings::StartIcon::Music);
         d.sync_start_pins(&opts);
         d.menu.as_mut().unwrap().check_start_pins(4, false);
         if dpi == 96 { d.menu.as_mut().unwrap().capture("extracted.png"); }

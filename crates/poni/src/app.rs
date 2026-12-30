@@ -1950,11 +1950,31 @@ impl App {
                     }
                     return None;
                 }
+                WM_KEYDOWN if wp.0 == VK_F2.0 as usize && menu.in_folder() => {
+                    menu.edit_folder(0);
+                    return Some(LRESULT(0));
+                }
                 WM_KEYDOWN if wp.0 == VK_V.0 as usize && menu.accepts_start_text() && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
                     if let Some(text) = services::clipboard::read_text(hwnd) { menu.paste_start(&text); }
                     return Some(LRESULT(0));
                 }
                 WM_CHAR if menu.start_char(wp.0 as u32) => return Some(LRESULT(0)),
+                WM_KEYDOWN if menu.editing_folder() => {
+                    match VIRTUAL_KEY(wp.0 as u16) {
+                        VK_ESCAPE => { menu.finish_folder_edit(false); }
+                        VK_LEFT => menu.edit_folder(-1),
+                        VK_RIGHT => menu.edit_folder(1),
+                        VK_RETURN if lp.0 & (1 << 30) == 0 => {
+                            if let Some(slots) = menu.finish_folder_edit(true) {
+                                self.st.settings.dock_options.start_slots = slots;
+                                self.sync_start_edits();
+                            }
+                        }
+                        _ => {}
+                    }
+                    return Some(LRESULT(0));
+                }
+                WM_RBUTTONUP if menu.editing_folder() => return Some(LRESULT(0)),
                 WM_RBUTTONUP if menu.is_start() => {
                     let (x,y) = xy(lp);
                     menu.point(x,y);
@@ -2010,6 +2030,13 @@ impl App {
                 }
                 WM_KEYDOWN if wp.0 == VK_RETURN.0 as usize && lp.0 & (1 << 30) == 0 => {}
                 _ => return None,
+            }
+            if let Some(menu) = d.menu.as_mut().filter(|m| m.in_folder() && m.folder_control()) {
+                if let Some(slots) = menu.folder_action() {
+                    self.st.settings.dock_options.start_slots = slots;
+                    self.sync_start_edits();
+                }
+                return Some(LRESULT(0));
             }
             let result = d.choose_menu();
             if let Some(menu) = d.menu.as_mut() {

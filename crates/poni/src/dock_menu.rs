@@ -24,6 +24,8 @@ enum Choice {
     Power,
     Disabled,
     Back,
+    EditFolder,
+    FolderIcon,
     Pin,
     Open,
     Close,

@@ -24,17 +24,17 @@ fn pinned(row: &Row) -> Option<&Tile> {
     }
 }
 
-fn slots(rows: &[Row]) -> Vec<StartSlot> {
+pub(super) fn slots(rows: &[Row]) -> Vec<StartSlot> {
     rows.iter().filter_map(pinned).map(|t| {
         if t.children.is_empty() {
-            StartSlot { folder: None, paths: vec![t.path.clone()] }
+            StartSlot { icon: Default::default(), folder: None, paths: vec![t.path.clone()] }
         } else {
-            StartSlot { folder: Some(t.label.clone()), paths: t.children.iter().map(|c| c.path.clone()).collect() }
+            StartSlot { icon: t.folder_icon, folder: Some(t.label.clone()), paths: t.children.iter().map(|c| c.path.clone()).collect() }
         }
     }).collect()
 }
 
-fn slot_at(rows: &[Row], i: usize) -> usize {
+pub(super) fn slot_at(rows: &[Row], i: usize) -> usize {
     rows[..i].iter().filter_map(pinned).count()
 }
 
@@ -115,7 +115,7 @@ impl Menu {
     pub(crate) fn begin_start_drag(&mut self, x: i32, y: i32) -> bool {
         let Some(s) = &mut self.start else { return false };
         s.cancelled_drag = false;
-        if s.all || self.popup.is_some() || self.child.is_some() || s.sliding() { return false; }
+        if s.all || s.folder.as_ref().is_some_and(|f| f.edit.is_some()) || self.popup.is_some() || self.child.is_some() || s.sliding() { return false; }
         self.point(x, y);
         let Some(row) = self.selected else { return false };
         if !matches!(self.rows[row].choice, Choice::Tile(_)) { return false; }
@@ -161,11 +161,11 @@ impl Menu {
                 let mut list = slots(&f.behind);
                 let i = slot_at(&f.behind, f.origin);
                 let group = &mut list[i];
-                let path = group.paths.remove(d.row - 1);
+                let path = group.paths.remove(slot_at(&self.rows, d.row));
                 if let Some(Target::Child(j)) = dest {
-                    group.paths.insert(j - 1, path);
+                    group.paths.insert(slot_at(&self.rows, j), path);
                 } else {
-                    list.insert(i + 1, StartSlot { folder: None, paths: vec![path] });
+                    list.insert(i + 1, StartSlot { icon: Default::default(), folder: None, paths: vec![path] });
                     if list[i].paths.is_empty() { list.remove(i); }
                 }
                 Some(list)
@@ -192,7 +192,7 @@ impl Menu {
                         return true;
                     }
                     dock_start::StartPin::add(options, &t.path);
-                    StartSlot { folder: None, paths: vec![t.path.clone()] }
+                    StartSlot { icon: Default::default(), folder: None, paths: vec![t.path.clone()] }
                 };
                 if matches!(target, Target::Into(_)) {
                     let group = &mut list[index];

@@ -31,6 +31,7 @@ pub(super) struct Tile {
     pub path: String,
     pub icon: Option<Image>,
     pub children: Vec<Tile>,
+    pub folder_icon: poni_core::settings::StartIcon,
 }
 impl Tile {
     pub(super) fn same_pins(a: &[Tile], b: &[Tile]) -> bool {
@@ -66,6 +67,7 @@ impl Tile {
     fn app(path: String) -> Self {
         let name = crate::dock_pins::display_name(&path).unwrap_or_else(|| name_of(&path));
         Self {
+            folder_icon: Default::default(),
             label: clean_label(&name).to_owned(),
             icon: icon_of(&path),
             path,
@@ -165,6 +167,7 @@ fn group(pins: Vec<Tile>, grid: Vec<(String, usize)>) -> Vec<Tile> {
                 tile
             } else {
                 Tile {
+                    folder_icon: Default::default(),
                     label,
                     children: source.by_ref().take(count).collect(),
                     path: String::new(),
@@ -185,6 +188,7 @@ fn pinned_list(value: &serde_json::Value) -> Vec<Tile> {
             if let Some(folder) = v.get("folder") {
                 let children = pinned_list(&folder["pinnedList"]);
                 return (!children.is_empty()).then(|| Tile {
+                    folder_icon: Default::default(),
                     label: folder["name"].as_str().unwrap_or("Folder").into(),
                     children,
                     icon: None,
@@ -325,7 +329,7 @@ impl Layout {
                 .filter_map(|p| available.remove(&p.to_ascii_lowercase()).cloned()).collect();
             if children.is_empty() { continue; }
             if let Some(label) = &slot.folder {
-                arranged.push(Tile { label: label.clone(), path: String::new(), icon: None, children });
+                arranged.push(Tile { folder_icon: slot.icon, label: label.clone(), path: String::new(), icon: None, children });
             } else {
                 arranged.append(&mut children);
             }
@@ -432,15 +436,15 @@ mod tests {
     use super::*;
     #[test]
     fn saved_folders_only_reorder_live_pins_and_keep_new_apps() {
-        let tile = |name: &str| Tile { label: name.into(), path: name.into(), icon: None, children: vec![] };
+        let tile = |name: &str| Tile { folder_icon: Default::default(), label: name.into(), path: name.into(), icon: None, children: vec![] };
         let layout = Layout {
             pinned: group(vec![tile("a"), tile("b"), tile("c"), tile("new")],
                 vec![("Tools".into(), 2), ("C".into(), 0), ("New".into(), 0)]),
             ..Default::default()
         };
         let saved = [
-            StartSlot { folder: Some("Custom".into()), paths: vec!["C".into(), "a".into(), "removed".into()] },
-            StartSlot { folder: None, paths: vec!["c".into()] },
+            StartSlot { icon: Default::default(), folder: Some("Custom".into()), paths: vec!["C".into(), "a".into(), "removed".into()] },
+            StartSlot { icon: Default::default(), folder: None, paths: vec!["c".into()] },
         ];
         let view = layout.arranged(&[], &[], &saved);
         assert_eq!(view.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Custom", "Tools", "New"]);
@@ -454,7 +458,7 @@ mod tests {
 
     #[test]
     fn local_start_pins_toggle_and_restore_folder_items_without_duplicates() {
-        let tile = |path: &str| Tile { label: "App".into(), path: path.into(), icon: None, children: vec![] };
+        let tile = |path: &str| Tile { folder_icon: Default::default(), label: "App".into(), path: path.into(), icon: None, children: vec![] };
         let native = r"shell:AppsFolder\Tools!App";
         let local = r"C:\Apps\Editor.lnk";
         let layout = Layout {
@@ -478,6 +482,7 @@ mod tests {
     #[test]
     fn hidden_pins_preserve_other_folders_and_the_original_layout() {
         let app = |path: &str| Tile {
+            folder_icon: Default::default(),
             label: "Same name".into(),
             path: path.into(),
             icon: None,
@@ -502,6 +507,7 @@ mod tests {
     #[test]
     fn folder_counts_must_match_before_grouping() {
         let tile = Tile {
+            folder_icon: Default::default(),
             label: "A".into(),
             icon: None,
             path: "a.lnk".into(),

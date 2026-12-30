@@ -1,7 +1,7 @@
 use super::super::dock_start::{Layout, Tile};
 use super::*;
 use poni_core::geom::Point;
-use poni_core::settings::StartSlot;
+use poni_core::settings::{StartIcon, StartSlot};
 use std::sync::Arc;
 #[path = "dock_start_drag.rs"]
 mod drag;
@@ -32,7 +32,24 @@ pub(super) struct Start {
     recommended: Option<f32>,
 }
 
+const FOLDER_ICONS: &[(StartIcon, Icon)] = &[
+    (StartIcon::Apps, Icon::App), (StartIcon::Folder, Icon::Folder), (StartIcon::Music, Icon::Music),
+    (StartIcon::Gamepad, Icon::Gamepad), (StartIcon::Camera, Icon::Camera),
+    (StartIcon::Bolt, Icon::Bolt), (StartIcon::Gear, Icon::Gear),
+];
+
+fn icon_index(icon: StartIcon) -> usize {
+    FOLDER_ICONS.iter().position(|(id, _)| *id == icon).unwrap_or(0)
+}
+
+struct FolderEdit {
+    name: String,
+    icon: usize,
+}
+
 struct Folder {
+    edit: Option<FolderEdit>,
+    icon: StartIcon,
     name: String,
     anchor: Point,
     progress: f32,
@@ -60,7 +77,7 @@ impl Folder {
 }
 
 impl Menu {
-    pub(in crate::dock_host) fn in_folder(&self) -> bool {
+    pub(crate) fn in_folder(&self) -> bool {
         self.start.as_ref().is_some_and(|s| s.folder.is_some())
     }
     fn open_folder(&mut self, i: usize, tile: Tile) {
@@ -78,6 +95,12 @@ impl Menu {
             label: "Close".into(),
             choice: Choice::Back,
             divider: false,
+        }, Row {
+            rect: Rect::new(card.right() - 109.0, card.y + 12.0, 56.0, 32.0),
+            ..Row::option("Edit", Icon::Gear, Choice::EditFolder)
+        }, Row {
+            rect: Rect::new(card.x + 14.0, card.y + 12.0, 40.0, 32.0),
+            ..Row::option("Change icon", Icon::App, Choice::FolderIcon)
         }];
         for (n, t) in tile.children.into_iter().enumerate() {
             rows.push(Row::tile(
@@ -89,6 +112,8 @@ impl Menu {
         let mut anchor = self.rows[i].rect.center();
         anchor.y -= self.scroll;
         self.start.as_mut().unwrap().folder = Some(Folder {
+            edit: None,
+            icon: tile.folder_icon,
             name: tile.label,
             anchor,
             progress: 0.0,
@@ -142,7 +167,7 @@ impl Menu {
         let p = folder.local(p);
         self.rows
             .iter()
-            .position(|row| (matches!(row.choice, Choice::Back) || folder.view.contains(p)) && row.rect.contains(p))
+            .position(|row| (!matches!(row.choice, Choice::Tile(_)) || folder.view.contains(p)) && row.rect.contains(p))
     }
     fn scroll_folder(&mut self, delta: f32) {
         let Some(f) = self.start.as_mut().and_then(|s| s.folder.as_mut()) else {
@@ -150,7 +175,7 @@ impl Menu {
         };
         let next = (f.offset + delta).clamp(0.0, f.limit);
         if next != f.offset {
-            for row in &mut self.rows[1..] {
+            for row in self.rows.iter_mut().filter(|r| matches!(r.choice, Choice::Tile(_))) {
                 row.rect.y += f.offset - next;
             }
             f.offset = next;
@@ -220,12 +245,59 @@ impl Menu {
         }
     }
 
+    pub(crate) fn editing_folder(&self) -> bool {
+        self.start.as_ref().and_then(|s| s.folder.as_ref()).is_some_and(|f| f.edit.is_some())
+    }
+
+    pub(crate) fn edit_folder(&mut self, cycle: i32) {
+        let Some(f) = self.start.as_mut().and_then(|s| s.folder.as_mut()) else { return };
+        let edit = f.edit.get_or_insert_with(|| FolderEdit { name: String::new(), icon: icon_index(f.icon) });
+        edit.icon = (edit.icon as i32 + cycle).rem_euclid(FOLDER_ICONS.len() as i32) as usize;
+        let _ = self.paint();
+    }
+
+    pub(crate) fn finish_folder_edit(&mut self, save: bool) -> Option<Vec<StartSlot>> {
+        let f = self.start.as_mut()?.folder.as_mut()?;
+        let edit = f.edit.take()?;
+        if !save {
+            let _ = self.paint();
+            return None;
+        }
+        let mut slots = drag::slots(&f.behind);
+        let slot = slots.get_mut(drag::slot_at(&f.behind, f.origin))?;
+        if !edit.name.trim().is_empty() {
+            slot.folder = Some(edit.name.trim().into());
+        }
+        slot.icon = FOLDER_ICONS[edit.icon].0;
+        Some(slots)
+    }
+
+    pub(crate) fn folder_action(&mut self) -> Option<Vec<StartSlot>> {
+        match self.selected.map(|i| &self.rows[i].choice) {
+            Some(Choice::FolderIcon) => self.edit_folder(1),
+            Some(Choice::EditFolder) if self.editing_folder() => return self.finish_folder_edit(true),
+            Some(Choice::EditFolder) => self.edit_folder(0),
+            Some(Choice::Back) => { self.finish_folder_edit(false); }
+            _ => {}
+        }
+        None
+    }
+
+    pub(crate) fn folder_control(&self) -> bool {
+        self.editing_folder() || self.selected.is_some_and(|i| matches!(self.rows[i].choice, Choice::EditFolder | Choice::FolderIcon))
+    }
+
     pub(crate) fn accepts_start_text(&self) -> bool {
-        self.all_apps() && self.child.is_none()
+        (self.all_apps() || self.editing_folder()) && self.child.is_none()
     }
 
     pub(crate) fn paste_start(&mut self, text: &str) {
         if !self.accepts_start_text() { return; }
+        if let Some(edit) = self.start.as_mut().and_then(|s| s.folder.as_mut()).and_then(|f| f.edit.as_mut()) {
+            edit.name.extend(text.chars().filter(|ch| !ch.is_control()).take(48usize.saturating_sub(edit.name.chars().count())));
+            let _ = self.paint();
+            return;
+        }
         let query = &mut self.start.as_mut().unwrap().query;
         query.extend(text.chars().filter(|ch| !ch.is_control()).take(1024usize.saturating_sub(query.chars().count())));
         self.filter_apps();
@@ -233,6 +305,15 @@ impl Menu {
 
     pub fn start_char(&mut self, code: u32) -> bool {
         let Some(start) = self.start.as_mut() else { return false };
+        if let Some(edit) = start.folder.as_mut().and_then(|f| f.edit.as_mut()) {
+            match char::from_u32(code) {
+                Some('\u{8}') => { edit.name.pop(); }
+                Some(ch) if !ch.is_control() && edit.name.chars().count() < 48 => edit.name.push(ch),
+                _ => return false,
+            }
+            let _ = self.paint();
+            return true;
+        }
         if !start.all || self.popup.is_some() || self.child.is_some() { return false; }
         match char::from_u32(code) {
             Some('\u{8}') => { start.query.pop(); }
@@ -285,7 +366,7 @@ impl Menu {
             self.rows.push(back);
             let mut y = 96.0;
             for entry in crate::services::search::apps(&s.query) {
-                let t = Tile { label: entry.name, path: entry.target, icon: None, children: Vec::new() };
+                let t = Tile { folder_icon: Default::default(), label: entry.name, path: entry.target, icon: None, children: Vec::new() };
                 self.rows.push(Row::tile(t, Rect::new(18.0, y, w - 36.0, 46.0), true));
                 y += 46.0;
             }
@@ -521,7 +602,7 @@ impl Menu {
         }
         let r = self.rows[i].rect;
         if let Some(f) = self.start.as_ref().and_then(|s| s.folder.as_ref()) {
-            if i != 0 {
+            if matches!(self.rows[i].choice, Choice::Tile(_)) {
                 let delta = if r.y < f.view.y {
                     r.y - f.view.y
                 } else {
@@ -688,18 +769,29 @@ impl Start {
         let card = f.bounds;
         c.fill_rrect(card, 21.0, Color::lerp(c.look().ground, accent, 0.075).with_alpha(0.96));
         c.stroke_rrect(card.inset(0.5, 0.5), 20.5, accent.with_alpha(0.35), 1.0);
-        c.icon(Icon::Folder, Rect::new(card.x + 23.0, card.y + 18.0, 21.0, 21.0), accent);
-        c.text(
-            &f.name,
-            Rect::new(card.x + 54.0, card.y + 9.0, card.w - 108.0, 38.0),
-            &TextStyle::new(18.0).weight(Weight::Semibold),
-        );
+        let icon = &rows[2];
+        let action = &rows[1];
+        let field = Rect::new(icon.rect.right() + 4.0, card.y + 12.0, action.rect.x - icon.rect.right() - 8.0, 32.0);
+        let mut glyph = if f.icon == StartIcon::Apps { Icon::Folder } else { FOLDER_ICONS[icon_index(f.icon)].1 };
+        let mut name = f.name.as_str();
+        if let Some(edit) = &f.edit {
+            glyph = FOLDER_ICONS[edit.icon].1;
+            if !edit.name.is_empty() { name = &edit.name; }
+            c.fill_rrect(field, 7.0, accent.with_alpha(0.14));
+            c.fill_rect(Rect::new(field.x + 5.0, field.bottom() - 2.0, field.w - 10.0, 2.0), accent);
+        }
+        c.fill_rrect(icon.rect, 9.0, accent.with_alpha(if selected == Some(2) { 0.28 } else { 0.10 }));
+        c.icon(glyph, icon.rect.inset(10.0, 6.0), accent);
+        if selected == Some(2) { name = "Change icon"; }
+        c.text(name, field.inset(5.0, 0.0), &TextStyle::new(15.0).weight(Weight::Semibold));
+        c.fill_rrect(action.rect, 10.0, accent.with_alpha(if selected == Some(1) { 0.32 } else { 0.14 }));
+        c.text(if f.edit.is_some() { "Save" } else { "Edit" }, action.rect, &TextStyle::new(13.0).center());
         let close = rows[0].rect;
         c.fill_rrect(close, 11.0, Color::white(if selected == Some(0) { 0.17 } else { 0.06 }));
         c.icon(Icon::Close, close.inset(8.0, 8.0), Color::white(0.88));
         c.fill_rect(Rect::new(f.view.x, card.y + 53.0, f.view.w, 1.0), Color::white(0.10));
         c.clip(f.view);
-        for (i, row) in rows.iter().enumerate().skip(1) {
+        for (i, row) in rows.iter().enumerate().skip(3) {
             let r = row.rect;
             if r.bottom() <= f.view.y || r.y >= f.view.bottom() {
                 continue;
@@ -734,7 +826,10 @@ impl Start {
             ir = ir.inset(-1.2 * lift, -1.2 * lift);
             ir.y -= 1.3 * lift;
         }
-        if !tile.children.is_empty() {
+        if !tile.children.is_empty() && tile.folder_icon != StartIcon::Apps {
+            c.fill_rrect(ir, 8.0, accent.with_alpha(0.16));
+            c.icon(FOLDER_ICONS[icon_index(tile.folder_icon)].1, ir.inset(6.0, 6.0), accent);
+        } else if !tile.children.is_empty() {
             c.fill_rrect(ir, 8.0, Color::white(0.15));
             for (j, child) in tile.children.iter().take(4).enumerate() {
                 let u = ir.w / 34.0;
