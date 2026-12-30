@@ -49,6 +49,24 @@ jobs:
           name: oyenza-windows
           path: dist/0.*/
           if-no-files-found: error
+      - name: Upgrade R30 Portable and run the self-test
+        shell: powershell
+        run: |
+          Expand-Archive 'builds/R30/*-Portable.zip' portable
+          Expand-Archive 'dist/0.*/*-Portable.zip' portable -Force
+          if ((Get-FileHash 'portable/poni.exe').Hash -ne (Get-FileHash 'target/release/poni.exe').Hash) { throw 'Portable upgrade mismatch' }
+          $p = Start-Process 'portable/poni.exe' -ArgumentList '--selftest','portable-out' -PassThru
+          $null = $p.Handle
+          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Portable self-test failed' }
+          $report = Get-Content -Raw portable-out/report.json | ConvertFrom-Json
+          "Portable states: $($report.states_passed)/$($report.states_total)"
+          if (!$report.ok -or !$report.states_total -or $report.states_passed -ne $report.states_total) { throw 'Portable checks failed' }
+      - name: Upgrade R30 with Setup and test the installed package
+        shell: powershell
+        run: |
+          $setup = Get-Item 'dist/0.*/Oyenza-Studio-*-Setup.exe'
+          $msix = Get-Item 'target/fork-0.*/Oyenza-Studio-notifications-test.msix'
+          ./tools/ci-msix-test.ps1 -Msix $msix.FullName -Setup $setup.FullName
 
   msix:
     if: ${{ !inputs.personal && !(github.repository == 'ryuhasba67/oyenza-studio' && startsWith(github.ref, 'refs/tags/v')) }}

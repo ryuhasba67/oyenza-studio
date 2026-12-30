@@ -9,10 +9,12 @@
 param(
     [Parameter(Mandatory = $true)][string]$Msix,
     [string]$Out = "msix-out",
-    [string]$TestCopy = ""
+    [string]$TestCopy = "",
+    [string]$Setup = ""
 )
 
 $ErrorActionPreference = "Stop"
+if ($Setup -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use the disposable Windows runner for upgrade tests' }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $Msix = (Resolve-Path $Msix).Path
@@ -83,36 +85,61 @@ $unlock = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
 if (-not (Test-Path $unlock)) { New-Item -Path $unlock | Out-Null }
 Set-ItemProperty -Path $unlock -Name AllowAllTrustedApps -Value 1 -Type DWord
 
-# A throwaway certificate whose subject matches the manifest's Publisher.
-$cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature `
-    -FriendlyName "Poni CI (MSIX test)" -CertStoreLocation "Cert:\CurrentUser\My" `
-    -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-$cer = Join-Path $env:TEMP "poni-ci-msix.cer"
-Export-Certificate -Cert $cert -FilePath $cer | Out-Null
-Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" | Out-Null
+if ($Setup) {
+    # On a fresh hosted runner, exercise the actual installer over the R30 package.
+    $previous = 'builds/R30/Oyenza-Studio-R30-Setup.exe'
+    if ((Get-FileHash $previous).Hash -ne '5d0c6b6443434fdeedf250577eea206426e289eef1b7b9864ad83205cf2a990f') { throw 'Unexpected R30 installer' }
+    & 7z e $previous "-o$Out" -r '*.msix' '*.cer' -y
+    if ($LASTEXITCODE) { throw 'Could not extract R30' }
+    Import-Certificate -FilePath "$Out\Seasons.cer" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" | Out-Null
+    Add-AppxPackage -Path "$Out\Oyenza-Studio-R30.msix"
+    if ((Get-AppxPackage -Name $identity.Name).Version -ne '0.2.33.30') { throw 'R30 missing' }
+    $installer = Start-Process -FilePath $Setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$Out\setup.log" -PassThru
+    $null = $installer.Handle
+    if (!$installer.WaitForExit(150000) -or $installer.ExitCode -ne 0) {
+        Get-Content "$Out/setup.log" -Tail 35
+        throw 'Setup upgrade failed'
+    }
+    Start-Sleep -Seconds 5
+    $launched = Get-Process -Name poni -ErrorAction Stop
+    $installed = Join-Path (Get-AppxPackage -Name $identity.Name).InstallLocation 'poni.exe'
+    if ($launched.Path -ne $installed -or (Get-FileHash $installed).Hash -ne (Get-FileHash 'target/release/poni.exe').Hash) {
+        throw 'Setup did not launch the expected binary'
+    }
+    $launched | Stop-Process -Force
+    "Upgraded R30 and launched $installed"
+} else {
+    # A throwaway certificate whose subject matches the manifest's Publisher.
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature `
+        -FriendlyName "Poni CI (MSIX test)" -CertStoreLocation "Cert:\CurrentUser\My" `
+        -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+    $cer = Join-Path $env:TEMP "poni-ci-msix.cer"
+    Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+    Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" | Out-Null
 
-# Sign a copy; the unsigned package stays as built (it is what the Store gets).
-$signed = Join-Path $env:TEMP "poni-ci-signed.msix"
-Copy-Item $Msix $signed -Force
-& (Find-SdkTool "signtool.exe") sign /fd SHA256 /sha1 $cert.Thumbprint $signed | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+    # Sign a copy; the unsigned package stays as built (it is what the Store gets).
+    $signed = Join-Path $env:TEMP "poni-ci-signed.msix"
+    Copy-Item $Msix $signed -Force
+    & (Find-SdkTool "signtool.exe") sign /fd SHA256 /sha1 $cert.Thumbprint $signed | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
 
-try {
-    Add-AppxPackage -Path $signed
-} catch {
-    # The VC++ runtime framework the manifest depends on may not be on this machine yet.
-    "install needs the VCLibs framework ($($_.Exception.Message.Trim())); fetching it"
-    $vclibs = Join-Path $env:TEMP "Microsoft.VCLibs.x64.14.00.Desktop.appx"
-    Invoke-WebRequest -Uri "https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx" -OutFile $vclibs -UseBasicParsing
-    Add-AppxPackage -Path $signed -DependencyPath $vclibs
-}
-if ($TestCopy) {
-    New-Item -ItemType Directory -Force -Path $TestCopy | Out-Null
-    $name = [IO.Path]::GetFileNameWithoutExtension($Msix)
-    Copy-Item $signed (Join-Path $TestCopy "$name-test.msix") -Force
-    Copy-Item $cer (Join-Path $TestCopy "oyenza-studio-test.cer") -Force
-    Copy-Item (Join-Path $PSScriptRoot "store-test-copy\*") $TestCopy -Force
-    "test copy: $((Get-ChildItem $TestCopy).Name -join ', ')"
+    try {
+        Add-AppxPackage -Path $signed
+    } catch {
+        # The VC++ runtime framework the manifest depends on may not be on this machine yet.
+        "install needs the VCLibs framework ($($_.Exception.Message.Trim())); fetching it"
+        $vclibs = Join-Path $env:TEMP "Microsoft.VCLibs.x64.14.00.Desktop.appx"
+        Invoke-WebRequest -Uri "https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx" -OutFile $vclibs -UseBasicParsing
+        Add-AppxPackage -Path $signed -DependencyPath $vclibs
+    }
+    if ($TestCopy) {
+        New-Item -ItemType Directory -Force -Path $TestCopy | Out-Null
+        $name = [IO.Path]::GetFileNameWithoutExtension($Msix)
+        Copy-Item $signed (Join-Path $TestCopy "$name-test.msix") -Force
+        Copy-Item $cer (Join-Path $TestCopy "oyenza-studio-test.cer") -Force
+        Copy-Item (Join-Path $PSScriptRoot "store-test-copy\*") $TestCopy -Force
+        "test copy: $((Get-ChildItem $TestCopy).Name -join ', ')"
+    }
 }
 $pkg = Get-AppxPackage -Name $identity.Name
 if (-not $pkg -or [version]$pkg.Version -ne [version]$identity.Version) { throw "Expected $($identity.Name) $($identity.Version) after Add-AppxPackage" }
@@ -192,7 +219,7 @@ if ($logs.Count -eq 0) {
 } else {
     "log: $($logs[0])"
     Copy-Item $logs[0] (Join-Path $Out "packaged-poni.log")
-    if (-not (Select-String -Path $logs[0] -SimpleMatch "running as the Microsoft Store package" -Quiet)) {
+    if (-not (Select-String -Path $logs[0] -SimpleMatch "running as an MSIX package" -Quiet)) {
         $failures.Add("the normal start did not log that it runs as the Store package")
     }
 }
