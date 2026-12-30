@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 30/12/2026
 
-**Đã đóng gói Windows x64 0.2.35 trên `latest` cục bộ.** Tag `v0.2.35` trỏ tới `36b3714` trên `feature/clipboard-pins`. Gói Setup, Portable và SHA-256 nằm trong [builds/0.2.35](builds/0.2.35/). [Ghi chú phát hành](docs/release-notes/v0.2.35.md). Các mốc 0.2.35–0.2.39 bên dưới là kế hoạch ban đầu. Lần phát hành này gom các thay đổi đã hoàn thành từ nhánh thử `feature/settings-backup` và ghim Clipboard vào một bản 0.2.35.
+**Windows x64 0.2.36 đã đóng gói cục bộ.** Nhánh `fix/settings-transfer-shell-theme` từ `latest` tại `e5a56d6`, mã sửa `809a80f`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.36/) · [Ghi chú](docs/release-notes/v0.2.36.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
 
-**Đang chờ công khai.** Khi bàn giao, GitHub trả HTTP 401 cho GitHub CLI, Git không có thông tin đăng nhập. `origin/latest` vẫn ở `e4b89bb`, bản công khai gần nhất là [0.2.34](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.34). Cần xác minh lại GitHub trước khi tiếp tục. Đẩy đồng thời `latest` và tag, tạo bản nháp, đối chiếu cả ba tệp và đánh dấu bản ổn định mới nhất theo [quy trình cập nhật](docs/updates.md).
+**Chưa đẩy hoặc phát hành 0.2.36.** Bản ghi cục bộ `origin/latest` tại `e5a56d6`. Fetch mới bị Schannel từ chối với `SEC_E_NO_CREDENTIALS`. Cần đồng bộ lại trước khi đẩy theo yêu cầu.
 
 **Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -60,18 +60,28 @@
 
 - [x] Gom nhóm General, Appearance, Island, Taskbar, Shortcuts, Performance, Backup & Restore và About. Thêm tìm kiếm cài đặt, thống nhất khoảng cách, icon và tooltip.
 - [x] Xuất/nhập JSON gồm theme, Aura, font, thứ tự tab, bố cục, ghim taskbar và Start, thư mục, phím tắt và hiệu năng. Kiểm tra dữ liệu và sao lưu cấu hình hiện tại trước khi ghi đè. Loại trừ đăng nhập, clipboard và dữ liệu riêng tư.
+- [x] 0.2.36 cho chọn đích Export, hiển thị đường dẫn và hỗ trợ mở lại bản sao MSIX. Đã thử lưu, mở, hủy bằng mô phỏng và khôi phục tệp 0.2.35 trong thư mục tạm.
 - [ ] Kiểm tra trực tiếp Ctrl+F, Esc, cuộn, tooltip, hộp chọn tệp và khôi phục bố cục trên cả hai loại gói Windows. Xác nhận không mất cài đặt khi hủy hoặc khi tệp bị hỏng.
 
 ### 0.2.39 · Kiểm thử bản ổn định
 
 - [x] Gom năm commit từ 0.2.35 đến 0.2.38 trên nhánh thử riêng `feature/settings-backup` để kiểm tra trên Windows thật.
 - [x] Bài thử Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI đã chạy đạt trên Windows với thao tác mô phỏng.
+- [x] 0.2.36 đã kiểm tra đổi màu Taskbar và Start đang mở theo 10 theme ở 12 chế độ màu và tắt Follow theme bằng cửa sổ thử ẩn.
 - [x] Thêm ghim và bỏ ghim văn bản, ảnh trên Clipboard của notch. Kiểm tra giao diện, định dạng tệp, đọc lại dữ liệu mẫu, không nhận kết quả cũ và tạo gói dán Windows.
 - [ ] Kiểm tra ghim với DPAPI thật sau khi xóa lịch sử, tắt máy và mở lại. Kiểm tra dán sang ứng dụng khác và bỏ ghim. Chạy lại 18 bài còn lỗi bên ngoài sandbox.
 
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 30/12/2026 · Export, Import và màu Taskbar, Start · 0.2.36
+
+- `fix/settings-transfer-shell-theme` · `809a80f`. Bản MSIX cũ lưu vào LocalCache nên Explorer bên ngoài gói có thể mở sai chỗ. Export dùng Save As, xác nhận ghi đè và ghi nguyên tử. Import có lối tắt Backups khi Shell nhận thư mục, báo đường dẫn bản dự phòng và làm mới ghim Start khi cần. Không đưa dữ liệu cá nhân vào kho mã.
+- Kiểm tra Windows x64 GNU ngoại tuyến. 14/14 bài backup và look đạt. Nhóm Settings, dock và seasonal đạt 52/53, gồm mô phỏng giao diện trên Windows. Bài đọc ghim Start gốc `real_start_export` thất bại trên cả tệp kiểm thử 0.2.35 và 0.2.36 trong sandbox. Đã thử đọc riêng từng bản sao cũ, xuất lại và khôi phục trong thư mục tạm. Trình thử cục bộ mô phỏng Save, Open, hủy cả hai hộp thoại với tên tiếng Việt và đuôi JSON tự thêm.
+- Bảng màu đảo áp dụng cho nền, chữ, biểu tượng, thư mục và nhãn kéo thả. Giữ độ mờ thanh, hiệu ứng Glass và họa tiết. 24 ảnh chụp từ cửa sổ thử ở 96 DPI, dữ liệu mẫu, không làm mờ nền, trong `target/qa-036-shots/palette-*.png`. Không thêm crate, luồng hoặc bộ hẹn giờ. Notices, tokens và kiểm tra khoảng trắng đạt.
+- Đóng gói bằng NSIS và SDK cục bộ như 0.2.35 vì thiếu Inno Setup. Setup 3.819.595 byte, Portable 3.564.722 byte. Đã giải nén, xác minh chữ ký MSIX tự ký, định danh, phiên bản 0.2.36.0, quyền thông báo, các tệp giấy phép và cùng SHA-256 của poni.exe `0496bea06777f50cb0bcc3bcbbb508f567ccec8c56bd96e4b5377277451d10c4`. Honey trên GPU đạt 73/73 cảnh. Kiểm tra máy chủ Phone Drop bị lỗi socket 10013. Portable giải nén chạy lại ngoại tuyến đạt 73/73, mã thoát 0.
+- [ ] Thử cài đè bản MSIX trên hồ sơ thật, kiểm tra lối tắt Backups, nhập và phục hồi, ghim Start gốc, màu khi bật làm mờ, Phone Drop và tài nguyên lúc nghỉ. Chưa cài chứng chỉ hoặc thay ứng dụng đang chạy.
 
 ## Nhật ký 30/12/2026 · Đóng gói Windows 0.2.35
 
