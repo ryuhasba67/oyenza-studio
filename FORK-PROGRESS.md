@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 30/12/2026
 
-**Windows x64 0.2.36 đã đóng gói cục bộ.** Nhánh `fix/settings-transfer-shell-theme` từ `latest` tại `e5a56d6`, mã sửa `809a80f`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.36/) · [Ghi chú](docs/release-notes/v0.2.36.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
+**Windows x64 0.2.37 đã đóng gói cục bộ.** Nhánh `fix/msix-setup-launch` từ `latest` tại `a3f7806`, mã sửa `b7656f8`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.37/) · [Ghi chú](docs/release-notes/v0.2.37.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
 
-**Chưa đẩy hoặc phát hành 0.2.36.** Bản ghi cục bộ `origin/latest` tại `e5a56d6`. Fetch mới bị Schannel từ chối với `SEC_E_NO_CREDENTIALS`. Cần đồng bộ lại trước khi đẩy theo yêu cầu.
+**Chưa đẩy hoặc phát hành 0.2.37.** Đã fetch bằng OpenSSL. GitHub xác nhận bản ổn định [0.2.36](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.36) và đủ ba tệp khớp SHA-256. Nhật ký MSIX trên máy ghi nhận 0.2.36 khởi động lúc 22:00:45.
 
 **Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -29,6 +29,7 @@
 - [x] Dùng phiên bản 0.x.y cho Cargo, CI, Setup và Portable. Metadata số Windows và MSIX thêm .0. Kiểm tra định danh, thông báo, giấy phép và cùng `poni.exe` khi đóng gói.
 - [x] Chỉ kiểm tra GitHub Releases của `ryuhasba67/oyenza-studio`. Tự kiểm tra sau khi mở rồi mỗi 6 giờ, báo trên đảo một lần mỗi phiên bản. Cho phép kiểm tra thủ công và tùy chọn tự tải trong About. Luôn đợi người dùng bấm Install now.
 - [x] Chọn Setup cho MSIX, ZIP cho Portable. Từ chối thiếu gói hoặc sai SHA-256. Portable thay tệp tại chỗ, có hoàn tác nếu lỗi.
+- [x] 0.2.37 dùng đường dẫn LocalCache thật khi tải và mở Setup. Xác minh và giữ tệp đến khi khởi chạy. Có Show file sau khi tải. Đã thử mở và đóng trình cài đặt mà không thay ứng dụng.
 - [ ] Thử hai đường nâng cấp riêng trên Windows, gồm hủy, thiếu gói, mất mạng, cấp quyền chứng chỉ, lưu thiết lập, ghim ứng dụng và mở lại. Kiểm tra quyền đọc thông báo của MSIX.
 - [x] Kiểm thử nâng cấp R30 tự động trên Windows cho cả hai gói. Đóng gói x64, xác minh và lưu Setup, Portable và SHA256SUMS.txt dưới `builds/0.2.34/`. Phát hành và kiểm tra API công khai.
 - [ ] Rà cảnh báo và xử lý các bước CI chưa đạt trong nhật ký.
@@ -74,6 +75,14 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 30/12/2026 · Khởi chạy Setup từ MSIX · 0.2.37
+
+- `fix/msix-setup-launch` · `b7656f8`. Bản 0.2.35 gọi Setup từ đường dẫn LocalAppData ảo. Tệp 0.2.36 thực tế nằm dưới LocalCache của gói, khớp SHA-256 của GitHub và mở được khi dùng đường dẫn thật. Chưa tái hiện lỗi bên trong tiến trình MSIX. Bản mới lấy LocalCacheFolder của gói qua WinRT, mở tệp sau khi kiểm tra lại cỡ và SHA-256, giữ quyền chia sẻ chỉ đọc đến khi tạo tiến trình. Không đổi đường dẫn Portable. Không thêm crate, luồng nền hoặc bộ hẹn giờ.
+- Windows GNU x64, 24/24 bài Settings và dịch vụ cập nhật, 5/5 bài chọn gói, 6/6 ca cập nhật Portable. Bài mở Setup 0.2.36 chạy từ tệp trong LocalCache, chỉ gửi lệnh đóng cho cửa sổ chào của đúng tiến trình vừa tạo. Kiểm tra Show file bằng thao tác mô phỏng ở 96/120/144/192 DPI. Notices, design tokens và kiểm tra khoảng trắng đạt.
+- Đóng gói NSIS với SDK cục bộ và chứng chỉ tự ký tạm như bản trước. Setup 3.822.958 byte, Portable 3.566.823 byte. Đã mở và hủy ở trang chào Setup 0.2.37, giải nén, kiểm tra chữ ký MSIX 0.2.37.0, quyền thông báo, giấy phép và cùng SHA-256 của `poni.exe` là `863c130fb2c410e0ebdd80e423c75e07575d19596ef074f7892c3f564d708b66`.
+- [x] Bản Portable đã giải nén đạt 73/73 cảnh Honey trên GPU ở chế độ ngoại tuyến, mã thoát 0. Báo cáo ở `target/qa-037-portable-honey/report.json`.
+- [ ] Cài thủ công 0.2.37 rồi thử Install now từ chính tiến trình MSIX khi có bản mới hơn, gồm cấp quyền chứng chỉ, mở lại, bảo toàn dữ liệu và trường hợp hủy. Không tự động cài hoặc phát hành.
 
 ## Nhật ký 30/12/2026 · Export, Import và màu Taskbar, Start · 0.2.36
 
