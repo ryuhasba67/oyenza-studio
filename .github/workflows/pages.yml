@@ -10,7 +10,7 @@
 # Every deploy also carries latest.json, the signed file every copy of the app
 # reads to learn about a new version (docs/updates.md). It describes GitHub's
 # latest release, so releases update it: ci starts this workflow once a release
-# is published, and the mac workflow again once its DMG is on it.
+# is published.
 name: Website
 
 on:

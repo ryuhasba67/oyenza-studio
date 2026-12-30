@@ -24,8 +24,6 @@ pub mod notifications;
 pub mod home;
 pub mod oyenza;
 pub mod prayer;
-#[cfg(target_os = "macos")]
-pub mod script;
 pub mod settings;
 pub mod shelf;
 pub mod stocks;

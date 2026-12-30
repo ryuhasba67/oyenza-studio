@@ -6,7 +6,7 @@ Codex, Claude Code, Kimi or any other agent working in this repo: read this befo
 
 Read the current handoff and R31–R36 checklist at the top of [FORK-PROGRESS.md](FORK-PROGRESS.md) before switching branches. Compare the recorded work branch with `git status --short --branch`, `git log -1` and `builds/`. Resume pending work on its branch. Keep unpublished commits. Older round notes are history. The current checklist records the agreed scope, including exclusions.
 
-At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. Apply the website and cross-platform release instructions below only to explicit upstream releases.
+At every handoff, update that same checklist and the dated progress entry. Record the branch, implemented changes, checks actually run, unresolved items, next step and last packaged Windows build. Distinguish cross-compilation checks, simulated interaction tests, Windows desktop tests and packaged builds. Keep pending checks open until verified. The personal fork builds Windows only. Preserve shared data formats, including the signed upstream update feed. Website deployment and upstream release instructions apply only when explicitly requested.
 
 ## Personal fork workflow
 
@@ -81,9 +81,7 @@ Put the website change in the release PR, or merge it to main just before you pu
 
 The personal fork follows the integration workflow above. Upstream merges, tags and published releases happen only when the maintainer requests them.
 
-The version lives in several files: copy the last "Release x.y.z" commit (`git log --grep '^Release '`). `Cargo.lock` holds it once for each of the workspace's crates (poni, poni-core, studio-usage and studio-diorama), and CI's `cargo fetch --locked` fails if one is left behind. Add `docs/release-notes/vX.md`, which becomes the release text, and the website change above. Then push an annotated tag `vX`. The `ci` workflow builds, tests and publishes the release from the tag. The `mac` workflow builds the Mac app from the same tag and, once the release is up, adds `Oyenza-Studio-X-mac.dmg` and `Oyenza-Studio-Mac.dmg` (the name the Mac download buttons use) to it.
-
-On a tag, the `mac` workflow's `sign` job signs the DMG with the Developer ID, has Apple notarize it and staples it, when the `release` environment holds the signing secrets ([docs/mac-signing.md](docs/mac-signing.md)); the release then ships that DMG. Without the secrets, or when signing fails, it ships the ad-hoc DMG (a failure shows as a warning in the run). Never move those secrets out of the `release` environment or print them. The first release that ships a signed DMG also updates the README's Mac install note and the website's Mac section: no more "Open Anyway".
+The version lives in several files: copy the last "Release x.y.z" commit (`git log --grep '^Release '`). `Cargo.lock` holds it once for each of the workspace's crates (poni, poni-core, studio-usage and studio-diorama), and CI's `cargo fetch --locked` fails if one is left behind. Add `docs/release-notes/vX.md`, which becomes the release text, and the website change above. Then push an annotated tag `vX`. The `ci` workflow builds, tests and publishes the release from the tag.
 
 Every deploy of the website also carries `studio.oyenza.com/latest.json`, the signed file every copy of the app reads to learn that a new version is out ([docs/updates.md](docs/updates.md)). It describes GitHub's latest release, so a release updates it without a step of yours. The `UPDATE_FEED_KEY` secret that signs it stays in the `release` environment, like the Mac signing secrets: never print it or move it.
 

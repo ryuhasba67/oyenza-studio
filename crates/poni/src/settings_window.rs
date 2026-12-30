@@ -252,11 +252,11 @@ impl Section {
     /// on, AI usage only with Studio Pro.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
-            Section::Taskbar => cfg!(windows),
+            Section::Taskbar => true,
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
-            Section::Notifications => cfg!(windows),
+            Section::Notifications => true,
             _ => true,
         }
     }
@@ -462,12 +462,7 @@ pub(crate) const THEMES: [(Theme, &str, &str); 10] = [
     (Theme::Kuromi, "Kuromi", "Pink hearts on a violet night"),
     (Theme::Honey, "Honey", "Oyen the bee on black and gold"),
 ];
-/// Start with Windows, or at login on a Mac (its menu bar says so).
-const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
-    ("Start at login", "Opens Oyenza Studio when you log in")
-} else {
-    ("Start with Windows", "Opens Oyenza Studio when you sign in")
-};
+const AUTOSTART: (&str, &str) = ("Start with Windows", "Opens Oyenza Studio when you sign in");
 const WIDTH_STEP: f32 = 20.0;
 const OFFSET_STEP: i32 = 100;
 /// Caffeine's Left at bedtime and Day limit rows: the least, the most and
@@ -587,38 +582,33 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             ]
         }
         Section::Island => {
-            // The Mac's island goes where the notch is; the game readout is Windows'.
             let mut shows = Vec::new();
-            if cfg!(windows) {
-                shows.push(item(Key::Display, "Display", Some("The screen the island hangs on"), Ctl::Choice(names(&DISPLAYS), chosen(&DISPLAYS, s.monitor))));
-            }
+            shows.push(item(Key::Display, "Display", Some("The screen the island hangs on"), Ctl::Choice(names(&DISPLAYS), chosen(&DISPLAYS, s.monitor))));
             shows.push(item(Key::Fullscreen, "In full-screen apps", Some("Games and videos that fill the screen"), Ctl::Choice(names(&FULLSCREEN), chosen(&FULLSCREEN, s.hide_in_fullscreen))));
-            if cfg!(windows) {
-                shows.push(switch(Key::GameStats, "Game overlay", Some("Choose the readings shown over games"), s.game_stats));
-                if s.game_stats {
-                    shows.extend([
-                        switch(Key::GameFps, "Frame rate", None, s.game_fps),
-                        switch(Key::GameGpu, "GPU usage", None, s.game_gpu),
-                        switch(Key::GameTemp, "GPU temperature", None, s.game_temp),
-                        switch(Key::GameCpu, "CPU usage", None, s.game_cpu),
-                        switch(Key::GameCpuTemp, "CPU temperature", Some("ACPI thermal zone estimate, when available"), s.game_cpu_temp),
-                        switch(Key::GameRam, "Memory usage", None, s.game_ram),
-                    ]);
-                }
-                shows.push(item(
-                    Key::GameDetect,
-                    "Game detection",
-                    Some("Normal detects game engines, libraries and games known to Windows; Any also accepts unknown fullscreen apps"),
-                    Ctl::Choice(
-                        vec!["Strict", "Normal", "Any full-screen app"],
-                        Some(match s.game_detect {
-                            poni_core::settings::GameDetect::Strict => 0,
-                            poni_core::settings::GameDetect::Normal => 1,
-                            poni_core::settings::GameDetect::Any => 2,
-                        }),
-                    ),
-                ));
+            shows.push(switch(Key::GameStats, "Game overlay", Some("Choose the readings shown over games"), s.game_stats));
+            if s.game_stats {
+                shows.extend([
+                    switch(Key::GameFps, "Frame rate", None, s.game_fps),
+                    switch(Key::GameGpu, "GPU usage", None, s.game_gpu),
+                    switch(Key::GameTemp, "GPU temperature", None, s.game_temp),
+                    switch(Key::GameCpu, "CPU usage", None, s.game_cpu),
+                    switch(Key::GameCpuTemp, "CPU temperature", Some("ACPI thermal zone estimate, when available"), s.game_cpu_temp),
+                    switch(Key::GameRam, "Memory usage", None, s.game_ram),
+                ]);
             }
+            shows.push(item(
+                Key::GameDetect,
+                "Game detection",
+                Some("Normal detects game engines, libraries and games known to Windows; Any also accepts unknown fullscreen apps"),
+                Ctl::Choice(
+                    vec!["Strict", "Normal", "Any full-screen app"],
+                    Some(match s.game_detect {
+                        poni_core::settings::GameDetect::Strict => 0,
+                        poni_core::settings::GameDetect::Normal => 1,
+                        poni_core::settings::GameDetect::Any => 2,
+                    }),
+                ),
+            ));
             vec![
                 Block::Group(
                     Some("Opening and closing"),

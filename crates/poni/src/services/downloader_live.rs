@@ -1,8 +1,7 @@
-//! The Downloader add-on for real, on a real Windows or Mac (CI's Unit tests
-//! job and mac.yml's Mac job run it with `--ignored`): the tools come from
+//! Windows CI checks the Downloader with `--ignored`. The tools come from
 //! where the add-on gets them, exactly as `poni_core::addons::DOWNLOADER`
-//! pins them for this app, checked by size and SHA-256 and made runnable as
-//! the add-on does both. yt-dlp then saves a short Blender Studio film from
+//! pins them for this app, checked by size and SHA-256.
+//! yt-dlp then saves a short Blender Studio film from
 //! Blender's own PeerTube, as video and as sound, with the arguments the
 //! island gives it (`poni_core::ytdlp::args`), and every line it prints goes
 //! through `poni_core::ytdlp::parse`, as the Downloads page reads them:
@@ -70,7 +69,6 @@ fn fetch(bin: &Path) -> bool {
         assert_eq!(status, 200, "{}: {url}", file.name);
         assert!(file.matches(&bytes), "{} from {url} isn't the pinned file: {} bytes, SHA-256 {}", file.name, bytes.len(), sha256::hex(&sha256::sha256(&bytes)));
         fs::write(bin.join(file.name), &bytes).expect("the tool saves");
-        crate::services::addons::make_runnable(&bin.join(file.name)).expect("the tool can run");
         println!("{}: {} bytes from {url} in {:.1} s, as pinned", file.name, bytes.len(), started.elapsed().as_secs_f32());
         ffmpeg |= file.name == addons::FFMPEG_EXE;
     }
@@ -222,8 +220,6 @@ fn the_pinned_tools_download_a_real_link_through_the_runner() {
     // No window to wake: the events are read here.
     #[cfg(windows)]
     let sink = EventSink::new(tx, crate::events::SendHwnd(0));
-    #[cfg(target_os = "macos")]
-    let sink = EventSink::new(tx);
     let runner = super::downloader::DownloaderService::start(sink).expect("the runner starts");
     let request = |id| Request { id, url: LINK.to_string(), mode: Mode::Video, max_height: Some(480), folder: folder.to_str().expect("a Unicode temp folder").to_string() };
 

@@ -55,9 +55,9 @@ const METER_ROW_LIVE: f32 = 20.0;
 const ACCENT: Color = oyen::ORANGE;
 const REC: Color = palette::RED;
 const MIC_SETTINGS: &str =
-    if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" } else { "ms-settings:privacy-microphone" };
+    "ms-settings:privacy-microphone";
 /// What the computer's own sound is called on this one.
-const OWN_SOUND: &str = if cfg!(target_os = "macos") { "the Mac's sound" } else { "the PC's sound" };
+const OWN_SOUND: &str = "the PC's sound";
 
 pub fn height(st: &AppState) -> f32 {
     if signed_in(st) || st.notes.live() {
@@ -214,11 +214,8 @@ fn buttons(ui: &mut Ui, x: f32, y: f32, list: &[(&str, &str, Option<Icon>, PillS
 fn draw_idle(ui: &mut Ui, st: &mut AppState, r: Rect) {
     let r = Rect::new(r.x, r.y + 4.0, r.w.min(420.0), r.h);
     let y = headline(ui, r, "Oyen takes your meeting notes");
-    let body = if cfg!(target_os = "macos") {
-        "He listens to your microphone and your Mac's sound, so a call in Meet, Zoom or Teams is heard with no bot joining. Stop when it's over: the notes and the transcript are saved to Documents \u{203a} Oyenza Studio \u{203a} Notes."
-    } else {
-        "He listens to your microphone and your PC's sound, so a call in Meet, Zoom or Teams is heard with no bot joining. Stop when it's over: the notes and the transcript are saved to Documents \u{203a} Oyenza Studio \u{203a} Notes."
-    };
+    let body =
+        "He listens to your microphone and your PC's sound, so a call in Meet, Zoom or Teams is heard with no bot joining. Stop when it's over: the notes and the transcript are saved to Documents \u{203a} Oyenza Studio \u{203a} Notes.";
     let y = para(ui, Rect::new(r.x, y + 6.0, r.w, 80.0), body, palette::TEXT_DIM);
     // Live words: the person's own switch, and where the sound goes with it on.
     let on = st.settings.notes_live;

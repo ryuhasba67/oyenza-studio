@@ -67,11 +67,7 @@ pub const VOUCHER: &str = "Have a voucher?";
 /// Between the intro and the account's Pro beside it.
 const PRO_GAP: f32 = 16.0;
 
-/// The add-ons this app has, in the page's order: all of them, on Windows
-/// and on the Mac (whose Prayer times use macOS's location and sounds).
 pub const OFFERED: &[&Addon] = &addons::ALL;
-/// The lines name the Mac ("on this Mac") and leave out Windows' reasons.
-const MAC: bool = cfg!(target_os = "macos");
 
 pub fn height(st: &AppState) -> f32 {
     let n = rows(st).len();
@@ -292,7 +288,7 @@ fn addon_row(ui: &mut Ui, st: &AppState, r: Rect, i: usize, a: &Addon, card: Opt
     let line = if a.id == addons::SCREEN_RECORDER.id && status == Status::Ready {
         "On, since Oyenza Studio Recorder is installed".to_string()
     } else {
-        status.line(a, MAC)
+        status.line(a)
     };
     let bar_y = if one_line {
         // The name, then the line after it while there is room.

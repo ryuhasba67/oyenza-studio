@@ -11,13 +11,6 @@
 //! updates… in the menu reads it at once ([`Updater::ask`]) and says on the
 //! island what it found.
 //!
-//! A new version downloads once per release, before the island tells about
-//! it, as Screen Studio does: the Setup on Windows (about 2.5 MB), the DMG
-//! on a Mac (about 4.3 MB), whose app is then taken out of it and checked.
-//! The Update sheet then offers Install now and Install on next start. It
-//! waits in `update` in the cache folder and goes once that version runs. A
-//! Mac copy that can't replace itself where it is (`services::update::
-//! can_install`) downloads nothing ahead: its sheet offers the DMG.
 //!
 //! The island's "Update available" stays until it is clicked (the sheet) or
 //! put away with Hide; one that gives way to another notice, or is still up
@@ -33,8 +26,6 @@ use poni_core::update::{self, Memory, Release};
 use poni_core::update::Download;
 use std::path::PathBuf;
 
-/// Which download is this system's.
-const MAC: bool = cfg!(target_os = "macos");
 /// How long the island shows "Updated to" ("Update available" stays until
 /// Update or Hide).
 const UPDATED_S: f64 = 10.0;
@@ -61,20 +52,15 @@ pub struct Updater {
     /// The offered version's download, and the folder it downloads to.
     setup: Setup,
     setups: PathBuf,
-    /// This copy can install a new version itself, so it downloads one
-    /// before telling (Windows always; a Mac where it can replace itself).
-    installs: bool,
 }
 
-/// Where the offered version's download stands: its Setup on Windows, its
-/// app out of the DMG on a Mac.
+/// Download state of the offered Setup.
 #[derive(Clone, Debug, PartialEq)]
 enum Setup {
     /// Not asked for yet.
     None,
     Fetching,
-    /// Ready to install at this path, checked (the Setup's size and
-    /// SHA-256; the DMG's, then the app's version and signature).
+    /// Verified against the expected size and SHA-256.
     Ready(PathBuf),
     /// The download failed: the sheet offers the release page, and the
     /// next look at the file tries again.
@@ -105,7 +91,6 @@ impl Updater {
             told: None,
             setup: Setup::None,
             setups,
-            installs: crate::services::update::can_install(),
         };
         st.update.looks = true;
         u.show(st);
@@ -181,11 +166,8 @@ impl Updater {
         };
         // Settings now has the new version's row, with Update.
         st.update.said = None;
-        // A copy that installs: the sheet waits for the download (the Setup
-        // on Windows, the app out of the DMG on a Mac), downloading now (or
-        // tried again after a failed download). From Settings, its new row
-        // shows meanwhile; from the menu, a notice.
-        if self.installs && !st.update.ready {
+        // Wait for Setup before offering to install it.
+        if !st.update.ready {
             if in_settings {
                 return false;
             }
@@ -242,10 +224,7 @@ impl Updater {
     /// and this copy can install it. The app runs it on the add-on thread
     /// and passes the answer to [`Updater::fetched`].
     pub fn want_setup(&mut self, st: &mut AppState) -> Option<(Download, PathBuf)> {
-        if !self.installs {
-            return None;
-        }
-        let d = st.update.offer.as_ref()?.download(MAC)?.clone();
+        let d = st.update.offer.as_ref()?.download(false)?.clone();
         let path = self.setups.join(d.file_name());
         match &self.setup {
             Setup::Fetching => return None,
@@ -257,10 +236,8 @@ impl Updater {
         Some((d, path))
     }
 
-    /// The download ended (on a Mac, with its app taken out). True when the
-    /// app should open the island: Check for updates… was waiting for it
-    /// (the sheet then offers Install now, or the release page or the DMG
-    /// if the download failed).
+    /// True when Check for updates was waiting for this download and the
+    /// app should open the island.
     pub fn fetched(&mut self, st: &mut AppState, r: Result<PathBuf, String>) -> bool {
         self.setup = r.map_or(Setup::Failed, Setup::Ready);
         self.show(st);
@@ -275,33 +252,17 @@ impl Updater {
         self.open_sheet(st, &version)
     }
 
-    /// What Install puts in place, checked, and the download it came from:
-    /// the Setup (Windows) or the app out of the DMG (Mac).
+    /// The verified Setup and its signed metadata.
     pub fn ready_setup(&self, st: &AppState) -> Option<(PathBuf, Download)> {
-        let d = st.update.offer.as_ref()?.download(MAC)?;
+        let d = st.update.offer.as_ref()?.download(false)?;
         match &self.setup {
             Setup::Ready(p) if *p == self.ready_path(d) => Some((p.clone(), d.clone())),
             _ => None,
         }
     }
 
-    /// Where the download `d` is ready to install: the Setup itself, or on
-    /// a Mac the app taken out of the DMG, next to it.
     fn ready_path(&self, d: &Download) -> PathBuf {
-        let file = self.setups.join(d.file_name());
-        #[cfg(target_os = "macos")]
-        let file = crate::services::update::staged(&file);
-        file
-    }
-
-    /// The offered version's download, if it is on disk and checks out: a
-    /// Mac opens the DMG for a drag by hand when Install can't put the app
-    /// in place.
-    #[cfg(target_os = "macos")]
-    pub fn downloaded(&self, st: &AppState) -> Option<PathBuf> {
-        let d = st.update.offer.as_ref()?.download(MAC)?;
-        let path = self.setups.join(d.file_name());
-        std::fs::read(&path).is_ok_and(|b| d.matches(&b)).then_some(path)
+        self.setups.join(d.file_name())
     }
 
     /// Install on next start: the next start installs it first
@@ -314,25 +275,22 @@ impl Updater {
         self.show(st);
     }
 
-    /// Downloads in the cache folder but the offered one's (and a Mac's app
-    /// out of it): an older version's, or all once nothing is offered (this
-    /// version is the latest).
+    /// Keep only the currently offered Setup.
     fn clear_old_setups(&self, st: &AppState) {
-        let keep: Vec<PathBuf> = st.update.offer.as_ref().and_then(|r| r.download(MAC)).map(|d| vec![self.setups.join(d.file_name()), self.ready_path(d)]).unwrap_or_default();
+        let keep = st.update.offer.as_ref().and_then(|r| r.download(false)).map(|d| self.ready_path(d));
         let Ok(entries) = std::fs::read_dir(&self.setups) else { return };
         for e in entries.flatten() {
             let path = e.path();
-            if !keep.contains(&path) {
+            if keep.as_ref() != Some(&path) {
                 let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             }
         }
     }
 
-    /// The page to open for Update while the app can't install it itself:
-    /// the DMG on a Mac, the release page on Windows.
+    /// Fallback release page if the download failed.
     pub fn download_page(&self, st: &AppState) -> Option<String> {
         let rel = st.update.offer.as_ref()?;
-        Some(if MAC { rel.download(true)?.url.clone() } else { rel.notes.clone() })
+        Some(rel.notes.clone())
     }
 
     /// Put a waiting notice on the island if it is `free` (shown, nobody
@@ -351,12 +309,12 @@ impl Updater {
             st.notice = Some(updated_notice(headline, st.now + UPDATED_S));
             return true;
         }
-        if !self.memory.should_announce(VERSION, MAC) {
+        if !self.memory.should_announce(VERSION, false) {
             return false;
         }
         // A copy that installs downloads first, then tells (a failed
-        // download tells too, with the release page or the DMG).
-        if self.installs && matches!(self.setup, Setup::None | Setup::Fetching) {
+        // download tells too, with the release page).
+        if matches!(self.setup, Setup::None | Setup::Fetching) {
             return false;
         }
         let Some(rel) = st.update.offer.clone() else { return false };
@@ -370,7 +328,7 @@ impl Updater {
     /// The offer Settings and the menu show, from what is remembered (no
     /// sheet without one).
     fn show(&self, st: &mut AppState) {
-        st.update.offer = self.memory.offer(VERSION, MAC).cloned();
+        st.update.offer = self.memory.offer(VERSION, false).cloned();
         st.update.sheet &= st.update.offer.is_some();
         st.update.next_start = st.update.offer.as_ref().is_some_and(|r| r.version == self.memory.install_on_start);
         st.update.ready = self.ready_setup(st).is_some();
@@ -408,21 +366,15 @@ fn setup_dir() -> PathBuf {
 /// At the very start, before any window: install the version Install on
 /// next start asked for, if it is still the latest and still checks out.
 /// True when it started (the app then exits): Windows runs its Setup, which
-/// opens the new version; a Mac puts the new app in this copy's place and
-/// opens it once this copy has quit (its app is taken out of the DMG now if
-/// it isn't yet). Asked once: an install that fails doesn't keep the app
-/// from opening.
+/// opens the new version. A failed attempt does not block startup.
 pub fn pending_install() -> bool {
     let path = crate::paths::data_dir().join("update.json");
     let (mut memory, _) = load_json::<Memory>(&path);
-    let Some(d) = memory.pending_install(VERSION).and_then(|r| r.download(MAC)).cloned() else { return false };
+    let Some(d) = memory.pending_install(VERSION).and_then(|r| r.download(false)).cloned() else { return false };
     memory.install_on_start.clear();
     save(&path, &memory);
     let file = setup_dir().join(d.file_name());
-    #[cfg(windows)]
     let installed = crate::services::update::install(&file, &d);
-    #[cfg(target_os = "macos")]
-    let installed = crate::services::update::stage(&file, &d).and_then(|app| crate::services::update::install(&app, d.version().unwrap_or_default()));
     match installed {
         Ok(()) => {
             crate::pinfo!("updates: installing {} before opening", d.file_name());

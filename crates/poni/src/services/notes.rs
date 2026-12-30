@@ -24,8 +24,6 @@
 //! only, never the UI's or the log.
 
 use crate::events::{AppEvent, EventSink};
-#[cfg(target_os = "macos")]
-use crate::services::capture::Source;
 use crate::services::http::{Client, Method, MtaGuard};
 use crate::services::mic::MicError;
 #[cfg(windows)]

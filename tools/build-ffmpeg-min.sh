@@ -3,20 +3,18 @@
 # just what yt-dlp needs to join and fix downloads by copying streams (never
 # re-encoding). addons/downloader/FFMPEG.md says what's in it, why, and the
 # licence. Builds the Windows exe (mingw-w64, static) and the same build for
-# Linux, which runs here so yt-dlp can be tried with --ffmpeg-location. On a
-# Mac it builds the Mac's ffmpeg instead: Apple silicon and Intel, joined
-# into one file (the `darwin` target, mac.yml's downloader-tools job).
+# Linux, which runs here so yt-dlp can be tried with --ffmpeg-location.
 #
 #   tools/build-ffmpeg-min.sh [out-dir]          (default dist/ffmpeg)
 #
-# Makes <out>/windows/ffmpeg.exe, <out>/linux/ffmpeg (or <out>/darwin/ffmpeg)
+# Makes <out>/windows/ffmpeg.exe, <out>/linux/ffmpeg
 # and <out>/SHA256SUMS, and keeps the source tarball next to them (it ships
 # with the exe). Needs gcc, make, curl and x86_64-w64-mingw32-gcc (apt install
-# gcc-mingw-w64-x86-64-win32), or Xcode's command line tools on a Mac; no
+# gcc-mingw-w64-x86-64-win32); no
 # nasm, pkg-config or libraries. Same compilers, same bytes: the build is
 # in-tree (no paths in the exe) and the exe's header holds a fixed time.
 #   FFMPEG_TARBALL=<file>    use this ffmpeg-9.0.2.tar.xz instead of downloading it
-#   TARGETS="windows"        build only these ("linux windows"; "darwin" on a Mac)
+#   TARGETS="windows"        build only these ("linux windows")
 #   JOBS=6                   make -j (all cores)
 set -euo pipefail
 
@@ -30,17 +28,12 @@ sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 export SOURCE_DATE_EPOCH=1789699562
 
 out="$(mkdir -p "${1:-dist/ffmpeg}" && cd "${1:-dist/ffmpeg}" && pwd)"
-case "$(uname -s)" in
-  Darwin) targets="${TARGETS:-darwin}" ;;
-  *) targets="${TARGETS:-linux windows}" ;;
-esac
+targets="${TARGETS:-linux windows}"
 jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 tarball="$out/ffmpeg-$version.tar.xz"
 
-# GNU's sha256sum, or on a Mac shasum, which reads and writes the same lines
-# (macOS's own sha256sum has no --status).
 sha256() {
-  if [ "$(uname -s)" = Darwin ]; then shasum -a 256 "$@"; else sha256sum "$@"; fi
+  sha256sum "$@"
 }
 
 flags=(
@@ -119,33 +112,13 @@ for target in $targets; do
     windows)
       build windows ffmpeg.exe --enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- \
         --extra-ldflags="-Wl,--gc-sections -static" ;;
-    darwin)
-      # On a Mac, with Xcode's clang: each half for macOS 14 and later, like
-      # the app (the half that isn't this Mac's is cross-compiled). ld64 takes
-      # -dead_strip for --gc-sections, and macOS has no static libSystem, so
-      # no -static. configure always finds CoreFoundation, CoreMedia and
-      # CoreVideo and hands them to libavutil, which uses them only for
-      # VideoToolbox (off here): -dead_strip_dylibs drops what nothing calls,
-      # so it links /usr/lib/libSystem alone. The two halves become one file,
-      # signed ad-hoc: Apple silicon runs only signed code, and joining them
-      # can leave a half without a valid signature.
-      for arch in arm64 x86_64; do
-        mac=(--target-os=darwin --arch="$arch" --cc="clang -arch $arch"
-             --extra-cflags=-mmacosx-version-min=14.0 --extra-ldflags="-mmacosx-version-min=14.0 -Wl,-dead_strip -Wl,-dead_strip_dylibs")
-        [ "$arch" = "$(uname -m)" ] || mac+=(--enable-cross-compile)
-        build "darwin-$arch" ffmpeg "${mac[@]}"
-      done
-      mkdir -p "$out/darwin"
-      lipo -create -output "$out/darwin/ffmpeg" "$out/darwin-arm64/ffmpeg" "$out/darwin-x86_64/ffmpeg"
-      codesign --force --sign - "$out/darwin/ffmpeg"
-      rm -rf "$out/darwin-arm64" "$out/darwin-x86_64" ;;
-    *) echo "unknown target $target (linux, windows or darwin)" >&2; exit 1 ;;
+    *) echo "unknown target $target (linux or windows)" >&2; exit 1 ;;
   esac
 done
 
 # The build for this computer runs here: make sure configure kept every part
 # yt-dlp uses.
-for here in linux darwin; do
+for here in linux; do
   [[ " $targets " == *" $here "* ]] || continue
   for want in "-bsfs aac_adtstoasc" "-bsfs setts" "-demuxers mov,mp4" "-demuxers matroska,webm" "-demuxers mpegts" \
               "-muxers mp4" "-muxers ipod" "-muxers matroska" "-muxers webm" "-decoders aac_fixed" "-decoders vp9"; do

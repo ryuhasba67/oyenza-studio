@@ -403,15 +403,8 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{self, Sender};
 
-    // The Mac app builds this file too; its `EventSink` takes no window handle.
-    #[cfg(windows)]
     fn sink(tx: Sender<AppEvent>) -> EventSink {
         EventSink::new(tx, crate::events::SendHwnd(0))
-    }
-
-    #[cfg(not(windows))]
-    fn sink(tx: Sender<AppEvent>) -> EventSink {
-        EventSink::new(tx)
     }
 
     fn worker(now: Instant) -> Worker {

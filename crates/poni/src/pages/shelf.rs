@@ -57,13 +57,11 @@ const QR_BOX: f32 = 128.0;
 const QR_MARGIN: f32 = 6.0;
 /// The Phone tile beside the drop zone on an empty shelf.
 const PHONE_TILE_W: f32 = 196.0;
-/// Pairing (`services::pairdrop`) is built only in the Windows app so far;
-/// elsewhere the phone panel has Done alone.
 const PAIRING: bool = cfg!(windows);
 /// What the phone panel calls this computer.
-const THIS_COMPUTER: &str = if cfg!(windows) { "this PC" } else { "this Mac" };
+const THIS_COMPUTER: &str = "this PC";
 /// What to allow if the system asks about Phone drop's incoming connections.
-const ALLOW_HINT: &str = if cfg!(windows) { "If Windows asks, allow Oyenza Studio on private networks." } else { "If macOS asks, allow incoming connections for Oyenza Studio." };
+const ALLOW_HINT: &str = "If Windows asks, allow Oyenza Studio on private networks.";
 /// How long a phone result ("3 files from iPhone…") stays in the panel.
 pub const PHONE_OUTCOME_S: f64 = 8.0;
 

@@ -463,8 +463,6 @@ fn hand_over(s: &Stand, live: Option<LiveWords>, dir: &std::path::Path) -> Reply
     let (tx, rx) = std::sync::mpsc::channel();
     #[cfg(windows)]
     let sink = crate::events::EventSink::new(tx, crate::events::SendHwnd(0));
-    #[cfg(target_os = "macos")]
-    let sink = crate::events::EventSink::new(tx);
     let job = crate::services::notes::Job { take: take(&dir.join("audio")), started: Default::default(), lang: Lang::Auto, api: Some((s.base(), KEY.into())), out: dir.join("notes"), live };
     crate::services::notes::send(job, &sink);
     loop {

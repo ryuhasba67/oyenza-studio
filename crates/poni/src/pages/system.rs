@@ -6,17 +6,14 @@
 //! columns: a dashboard of rings and gauges with the details under it
 //! (coloured dots name each part), the usage history with a second chart
 //! under it, and the processes using the most. Readings arrive once a second
-//! from `services::sysmon` (Windows' or the Mac's), which keeps the minute
+//! from `services::sysmon`, which keeps the minute
 //! while the page is closed (on Windows, tray › Keep System page history);
-//! the page itself never asks for frames. Where macOS names a thing
-//! differently (swap, Low Power Mode, the GPU's renderer and tiler), the
-//! Mac's page says it its way.
+//! the page itself never asks for frames.
 //!
 //! On a desktop, Power is the whole PC's draw: its power supply's own
 //! reading when it reports over USB, else an estimate (`poni_core::power`),
 //! split into the CPU, the graphics card and the rest, with the source on
-//! the right. On a Mac without a battery it's the whole Mac's draw from its
-//! own sensor, which macOS doesn't split by part.
+//! the right.
 //!
 //! The last module, Games (Windows only), holds Show over games: its switch,
 //! whether Windows lets Poni read frames
@@ -68,10 +65,8 @@ const BOX_R: f32 = 6.0;
 const ICON_FILL: f32 = 0.72;
 const APP_ICON: f32 = 16.0;
 const PLACEHOLDER: &str = "–";
-/// Built for a Mac: macOS's words where they differ from Windows'.
-const MAC: bool = cfg!(target_os = "macos");
 /// What the page says of a module the system gives no reading for.
-const UNREPORTED: &str = if MAC { "macOS doesn't report this on this Mac" } else { "Windows doesn't report this on this PC" };
+const UNREPORTED: &str = "Windows doesn't report this on this PC";
 
 // Stats' colours: Windows' own time red, apps blue; performance cores indigo,
 // efficiency cores teal; reads and downloads blue, writes and uploads red.
@@ -98,7 +93,6 @@ const ENCODE_C: Color = palette::PURPLE;
 const CPU_W_C: Color = palette::ORANGE;
 const GPU_W_C: Color = palette::BLUE;
 const REST_W_C: Color = Color::white(0.42);
-const TILER_C: Color = palette::ORANGE;
 const BOX_C: Color = Color::white(0.06);
 const GRID_C: Color = Color::white(0.07);
 const RULE_C: Color = Color::white(0.12);
@@ -386,28 +380,19 @@ fn draw_gpu(ui: &mut Ui, st: &mut AppState, g: &GpuReading, h: &History, cols: &
     let (dash, rest) = cols.dash.split_top(DASH_H);
     dashboard(ui, dash, &left, &ring, &right);
     let memory = Row::plain(if g.integrated { "Shared memory" } else { "Memory" }, format!("{} / {}", fmt_bytes(g.mem_used), fmt_bytes(g.mem_total)));
-    // Apple's GPUs report their renderer (pixels) and tiler (geometry), as Stats shows them.
-    let rows = if MAC {
-        vec![Row::dot(ENGINE_3D_C, "Renderer", fmt_pct(g.engine_3d)), Row::dot(TILER_C, "Tiler", fmt_pct(g.tiler)), memory]
-    } else {
-        vec![
-            Row::dot(ENGINE_3D_C, "3D", fmt_pct(g.engine_3d)),
-            Row::dot(COPY_C, "Copy", fmt_pct(g.copy)),
-            Row::dot(DECODE_C, "Video decode", fmt_pct(g.video_decode)),
-            Row::dot(ENCODE_C, "Video encode", fmt_pct(g.video_encode)),
-            memory,
-        ]
-    };
+    let rows = vec![
+        Row::dot(ENGINE_3D_C, "3D", fmt_pct(g.engine_3d)),
+        Row::dot(COPY_C, "Copy", fmt_pct(g.copy)),
+        Row::dot(DECODE_C, "Video decode", fmt_pct(g.video_decode)),
+        Row::dot(ENCODE_C, "Video encode", fmt_pct(g.video_encode)),
+        memory,
+    ];
     details(ui, rest, "ENGINES", &rows);
 
     let (chart, sub) = history_column(ui, cols.mid, "USAGE HISTORY", "ENGINES");
     chart_box(ui, chart);
     plot(ui, &h.gpu, 1.0, accent, chart.inset(1.0, 1.0), Fill::Gradient);
-    if MAC {
-        labelled_bars(ui, sub, &[(g.engine_3d, ENGINE_3D_C, "Renderer"), (g.tiler, TILER_C, "Tiler")]);
-    } else {
-        labelled_bars(ui, sub, &[(g.engine_3d, ENGINE_3D_C, "3D"), (g.copy, COPY_C, "Copy"), (g.video_decode, DECODE_C, "Decode"), (g.video_encode, ENCODE_C, "Encode")]);
-    }
+    labelled_bars(ui, sub, &[(g.engine_3d, ENGINE_3D_C, "3D"), (g.copy, COPY_C, "Copy"), (g.video_decode, DECODE_C, "Decode"), (g.video_encode, ENCODE_C, "Encode")]);
 
     // The card itself.
     let (head, rest) = cols.top.split_top(SEP_H);
@@ -415,7 +400,7 @@ fn draw_gpu(ui: &mut Ui, st: &mut AppState, g: &GpuReading, h: &History, cols: &
     let name_st = TextStyle::footnote().weight(Weight::Semibold).wrap().top().line_spacing(1.25);
     let (name_r, rest) = rest.split_top(36.0);
     ui.c.text(&g.name, name_r.inset(0.0, 2.0), &name_st);
-    let built_in = if MAC { "Built into the chip" } else { "Built into the CPU" };
+    let built_in = "Built into the CPU";
     let mut rows = vec![Row::plain("Type", if g.integrated { built_in.into() } else { "Dedicated".into() })];
     if let Some(w) = g.power_w {
         rows.push(Row::plain("Power", fmt_w(w)));
@@ -445,12 +430,9 @@ fn draw_memory(ui: &mut Ui, st: &mut AppState, m: &MemoryReading, r: &Reading, h
     let share = |p: MemPart| parts.iter().find(|(k, _)| *k == p).map_or(0, |(_, v)| *v);
     let frac = |b: u64| if m.total == 0 { 0.0 } else { b as f32 / m.total as f32 };
     let pressure = m.pressure();
-    // macOS swaps to files it adds as it needs them: none yet is 0 MB, never off.
-    let page_label = if MAC { "Swap" } else { "Page file" };
+    let page_label = "Page file";
     let right = if m.page_total > 0 {
         Gauge { frac: Some(m.page_used as f32 / m.page_total as f32), value: compact_bytes(m.page_used), label: page_label, color: palette::YELLOW }
-    } else if MAC {
-        Gauge { frac: Some(0.0), value: compact_bytes(0), label: page_label, color: palette::YELLOW }
     } else {
         Gauge { frac: None, value: "Off".into(), label: page_label, color: palette::YELLOW }
     };
@@ -484,8 +466,7 @@ fn draw_memory(ui: &mut Ui, st: &mut AppState, m: &MemoryReading, r: &Reading, h
         .iter()
         .map(|(p, c)| (frac(share(*p)), *c))
         .collect();
-    // macOS has no commit charge to show (its gauge reads the kernel's own pressure level).
-    let committed = if m.commit_limit > 0 && !MAC { format!("Committed {} of {}", fmt_bytes(m.committed), fmt_bytes(m.commit_limit)) } else { String::new() };
+    let committed = if m.commit_limit > 0 { format!("Committed {} of {}", fmt_bytes(m.committed), fmt_bytes(m.commit_limit)) } else { String::new() };
     stacked_meter(ui, sub, &segments, &fmt_bytes(m.used), &format!("of {}", fmt_bytes(m.total)), &committed);
 
     processes(ui, st, cols.top, &r.top_memory, |a| fmt_bytes(a.memory), "");
@@ -646,7 +627,7 @@ fn draw_battery(ui: &mut Ui, b: &BatteryReading, cols: &Cols) {
         Row::plain("Source", if b.on_ac { "Power adapter".into() } else { "Battery".into() }),
         Row::plain("State", state.into()),
         Row::plain("Time left", time),
-        Row::plain(if MAC { "Low Power Mode" } else { "Battery saver" }, if b.saver { "On".into() } else { "Off".into() }),
+        Row::plain("Battery saver", if b.saver { "On".into() } else { "Off".into() }),
     ];
     details(ui, rest, "DETAILS", &rows);
 
@@ -702,10 +683,6 @@ fn battery_glyph(ui: &mut Ui, center: Point, percent: u8, color: Color, plugged:
 /// and the rows on the left, the minute in the middle, where the number
 /// comes from on the right.
 fn draw_power(ui: &mut Ui, st: &mut AppState, p: &PowerReading, r: &Reading, h: &History, cols: &Cols) {
-    if MAC {
-        draw_power_mac(ui, st, p, r, h, cols);
-        return;
-    }
     let accent = st.accent;
     let total = p.total_w.max(0.1);
     let share = |w: f32| (w / total).clamp(0.0, 1.0);
@@ -792,46 +769,6 @@ fn draw_power(ui: &mut Ui, st: &mut AppState, p: &PowerReading, r: &Reading, h: 
             ui.c.text(&note, rest.inset(0.0, 1.0), &TextStyle::caption().color(palette::TEXT_DIM).wrap().top().line_spacing(1.25));
         }
     }
-}
-
-/// The Mac's Power: the whole Mac's draw as its own sensor (the SMC) reads
-/// it, with its minute. macOS doesn't split the watts by part, so the CPU's
-/// and the graphics' load stand beside them instead.
-fn draw_power_mac(ui: &mut Ui, st: &mut AppState, p: &PowerReading, r: &Reading, h: &History, cols: &Cols) {
-    let accent = st.accent;
-    let load = |v: Option<f32>, label: &'static str, color: Color| match v {
-        Some(v) => Gauge { frac: Some(v.clamp(0.0, 1.0)), value: fmt_pct(v), label, color },
-        None => Gauge::unknown(label),
-    };
-    let (cpu, gpu) = (r.cpu.as_ref().map(|c| c.load), r.gpu.as_ref().map(|g| g.util));
-    let ring = Ring { parts: vec![(1.0, CPU_W_C)], value: fmt_w(p.total_w) };
-    let (dash, rest) = cols.dash.split_top(DASH_H);
-    dashboard(ui, dash, &load(cpu, "CPU", CPU_W_C), &ring, &load(gpu, "GPU", GPU_W_C));
-    let rows = [
-        Row::dot(CPU_W_C, "Whole Mac", fmt_w(p.total_w)),
-        Row::plain("CPU load", cpu.map_or_else(|| PLACEHOLDER.into(), fmt_pct)),
-        Row::plain("Graphics load", gpu.map_or_else(|| PLACEHOLDER.into(), fmt_pct)),
-    ];
-    details(ui, rest, "THIS MAC", &rows);
-
-    // The minute, and its highest and lowest under it.
-    let (chart, sub) = history_column(ui, cols.mid, "POWER HISTORY", "THIS MINUTE");
-    chart_box(ui, chart);
-    let top = watts_ceiling(h.power.max());
-    plot(ui, &h.power, top, accent, chart.inset(1.0, 1.0), Fill::Gradient);
-    ui.c.text(&fmt_w(top), Rect::new(chart.x + 7.0, chart.y + 3.0, 60.0, 14.0), &TextStyle::caption().tabular().color(palette::TEXT_FAINT));
-    let low = h.power.values().filter(|v| v.is_finite()).fold(f32::INFINITY, f32::min);
-    let line = if low.is_finite() { format!("Highest {} \u{b7} lowest {}", fmt_w(h.power.max()), fmt_w(low)) } else { PLACEHOLDER.into() };
-    ui.c.text(&line, sub.inset(0.0, 3.0), &TextStyle::caption().tabular().color(palette::TEXT_DIM).top());
-
-    // Where the number comes from.
-    let (head, rest) = cols.top.split_top(SEP_H);
-    separator(ui, head, "SOURCE");
-    let name_st = TextStyle::footnote().weight(Weight::Semibold).wrap().top().line_spacing(1.25);
-    let (name_r, rest) = rest.split_top(36.0);
-    ui.c.text("The Mac's own sensor", name_r.inset(0.0, 2.0), &name_st);
-    let note = "What its System Management Controller measures, the number Stats shows as System total. macOS doesn't split it by part.";
-    ui.c.text(note, rest.inset(0.0, 1.0), &TextStyle::caption().color(palette::TEXT_DIM).wrap().top().line_spacing(1.25));
 }
 
 /// "12", "5", "3.3".
@@ -1019,14 +956,7 @@ fn draw_gauge(ui: &mut Ui, c: Point, d: f32, g: &Gauge) {
         ui.c.arc(c, radius, 0.0, f.clamp(0.0, 1.0), g.color, GAUGE_W);
     }
     let inner = d - 2.0 * GAUGE_W - 2.0;
-    let mut size = if g.value.chars().count() > 4 { 10.0 } else { 11.0 };
-    // The Mac's font runs wider than Windows': a value too wide for the ring ("307 MB") shrinks to fit it.
-    if MAC {
-        let w = ui.c.measure(&g.value, &TextStyle::new(size).weight(Weight::Semibold).tabular(), 400.0).0;
-        if w > inner - 2.0 {
-            size = (size * (inner - 2.0) / w).max(7.0);
-        }
-    }
+    let size = if g.value.chars().count() > 4 { 10.0 } else { 11.0 };
     ui.c.text(&g.value, Rect::from_center(c, inner, 16.0), &TextStyle::new(size).weight(Weight::Semibold).tabular().center());
     gauge_label(ui, c, d, g.label, palette::TEXT_DIM);
 }
@@ -1150,7 +1080,7 @@ fn processes(ui: &mut Ui, st: &mut AppState, r: Rect, apps: &[AppUse], value: im
 
 fn draw_app_icon(ui: &mut Ui, st: &mut AppState, a: &AppUse, r: Rect) {
     // The kernel's own entry has no file: Windows' mark stands for it.
-    if !MAC && a.image == "system" {
+    if a.image == "system" {
         ui.c.icon(Icon::Windows, r.inset(1.0, 1.0), palette::BLUE);
         return;
     }

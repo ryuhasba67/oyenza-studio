@@ -52,7 +52,7 @@ const FADE: f32 = 14.0;
 /// Press-and-move distance (DIPs) that drags a finished file out (the Shelf's).
 const DRAG_START: f32 = 6.0;
 /// Where Show in folder shows the file.
-const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" };
+const REVEAL: &str = "Show in folder";
 
 /// What the page keeps between frames.
 #[derive(Clone, Debug, Default)]

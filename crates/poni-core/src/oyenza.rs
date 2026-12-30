@@ -177,7 +177,7 @@ pub fn start_body(pc_name: &str, version: &str, platform: &str) -> String {
 }
 
 /// The system this app runs on, as the sign-in names it.
-pub const PLATFORM: &str = if cfg!(target_os = "macos") { "macos" } else { "windows" };
+pub const PLATFORM: &str = "windows";
 
 pub fn token_body(device_code: &str) -> String {
     serde_json::json!({ "deviceCode": device_code }).to_string()
@@ -188,7 +188,7 @@ pub fn note_body(text: &str, tz: &str) -> String {
 }
 
 /// What oyenza.app lists a computer as when the system gives no name.
-const UNNAMED: &str = if cfg!(target_os = "macos") { "Mac" } else { "Windows PC" };
+const UNNAMED: &str = "Windows PC";
 
 /// The PC's name as oyenza.app will list it: one printable line, 40 characters
 /// at most ([`UNNAMED`] when the system gives none).
@@ -1004,7 +1004,7 @@ mod tests {
         assert_eq!(undo_url("abc 1/2"), "https://api.oyenza.app/island/note/abc%201%2F2");
         let b: serde_json::Value = serde_json::from_str(&start_body("DESKTOP-7Q2K", "0.1.5", "windows")).unwrap();
         assert_eq!(b, serde_json::json!({ "app": "poni", "name": "DESKTOP-7Q2K", "version": "0.1.5", "platform": "windows" }));
-        assert_eq!(PLATFORM, if cfg!(target_os = "macos") { "macos" } else { "windows" });
+        assert_eq!(PLATFORM, "windows");
         let n: serde_json::Value = serde_json::from_str(&note_body("kopi \"25rb\"", "+07:00")).unwrap();
         assert_eq!(n["text"], "kopi \"25rb\"");
         assert_eq!(pc_name("  DESKTOP-7Q2K\u{0}\n "), "DESKTOP-7Q2K");

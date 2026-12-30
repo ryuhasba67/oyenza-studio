@@ -763,16 +763,6 @@ impl Worker {
 }
 
 /// The services a look goes through, with their places in `ProviderId::ALL`.
-/// On a Mac, a service that starts a program (Antigravity's `agy`, seconds
-/// long) comes after all the others, so their cards don't wait for it.
-#[cfg(target_os = "macos")]
-fn look_order() -> impl Iterator<Item = (usize, &'static dyn Provider)> {
-    let all = usage::all().into_iter().enumerate();
-    all.clone().filter(|(_, p)| !p.runs_programs()).chain(all.filter(|(_, p)| p.runs_programs()))
-}
-
-/// Windows starts no program for the tab: the services in their own order.
-#[cfg(not(target_os = "macos"))]
 fn look_order() -> impl Iterator<Item = (usize, &'static dyn Provider)> {
     usage::all().into_iter().enumerate()
 }
@@ -840,18 +830,9 @@ fn trouble_words(t: &Trouble) -> String {
 }
 
 /// Where things live on this computer, and the variables the services read
-/// (some are keys: `Dirs` never prints them). A Mac app started from the
-/// Finder or the Dock doesn't see variables set in a shell profile, so there
-/// a key typed into the tab is the way in.
+/// (some are keys: `Dirs` never prints them).
 fn dirs() -> Dirs {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
-    #[cfg(target_os = "macos")]
-    let (os, home, config, local) = {
-        let home = var("HOME").unwrap_or_default();
-        let lib = home.join("Library");
-        (Os::Mac, home, lib.join("Application Support"), lib.join("Caches"))
-    };
-    #[cfg(not(target_os = "macos"))]
     let (os, home, config, local) = {
         let home = var("USERPROFILE").unwrap_or_default();
         let config = var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
@@ -862,92 +843,28 @@ fn dirs() -> Dirs {
     Dirs { os, home, config, local, env }
 }
 
-/// What the inference dashboard lists this computer as: the PC's name, or
-/// the Mac's as System Settings › General › About shows it.
-#[cfg(not(target_os = "macos"))]
+/// The PC name shown on the inference dashboard.
 fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
-#[cfg(target_os = "macos")]
-fn computer_name() -> String {
-    crate::services::phonedrop::computer_name().unwrap_or_default()
-}
-
 /// The Claude app, through its own link.
-#[cfg(not(target_os = "macos"))]
 fn open_claude_app() {
     crate::shell::open_claude_app();
 }
 
-#[cfg(target_os = "macos")]
-fn open_claude_app() {
-    crate::services::open("claude://");
-}
-
 /// `claude auth login` in a console window: `program`, or `claude` as PATH
 /// finds it.
-#[cfg(not(target_os = "macos"))]
 fn run_login(program: Option<PathBuf>) {
     crate::shell::run_in_console(program.as_deref().unwrap_or("claude".as_ref()), "auth login");
 }
 
-/// `claude auth login` in Terminal, which runs a `.command` file it's handed:
-/// one in Studio's cache folder that only the person can read or run.
-/// Without a known `program`, their login shell finds `claude` (a Mac app
-/// started from the Dock has no PATH of theirs).
-#[cfg(target_os = "macos")]
-fn run_login(program: Option<PathBuf>) {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let login = match program {
-        Some(p) => format!("{} auth login", quote(&p.to_string_lossy())),
-        None => format!("\"${{SHELL:-/bin/zsh}}\" -lic {}", quote("claude auth login")),
-    };
-    let script = format!("#!/bin/sh\n# Oyenza Studio's AI tab: Claude Code's own sign-in.\n{login} && echo && echo 'Signed in. Oyenza Studio reads it when you open the AI tab.'\n");
-    let dir = crate::paths::cache_dir();
-    let path = dir.join("Claude Code sign-in.command");
-    let _ = std::fs::remove_file(&path);
-    let wrote = std::fs::create_dir_all(&dir).and_then(|()| std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path)).and_then(|mut f| f.write_all(script.as_bytes()));
-    match wrote {
-        Ok(()) => crate::services::open(&path.to_string_lossy()),
-        Err(e) => crate::pwarn!("usage: claude: sign-in script not written ({e})"),
-    }
-}
-
-/// One keychain item, through the Mac's reader (`services::keychain`), which
-/// keeps macOS's prompt in hand itself: at most once per opening of the tab,
-/// never from the background, a Deny kept until Refresh.
-#[cfg(target_os = "macos")]
-fn keychain_item(service: &str, account: Option<&str>) -> Got {
-    crate::services::keychain::read(service, account)
-}
-
 /// Windows has no keychain.
-#[cfg(not(target_os = "macos"))]
 fn keychain_item(_service: &str, _account: Option<&str>) -> Got {
     Got::Missing
 }
 
-/// One of the programs a reader may run (`studio_usage::Cli`; the Mac's
-/// `services::agy` does it). A program that asked for a browser sign-in
-/// answers 401 and is not run again until Refresh (`held`): the reader hears
-/// 401 meanwhile, as if it had run.
-#[cfg(target_os = "macos")]
-fn run_program(cli: Cli, dirs: &Dirs, held: &mut bool) -> Result<Reply, NetFail> {
-    if *held {
-        return Ok(Reply { status: 401, body: String::new(), retry_after_s: None });
-    }
-    let answer = crate::services::agy::run(cli, &dirs.home);
-    if matches!(&answer, Ok(r) if r.status == 401) {
-        *held = true;
-    }
-    answer
-}
-
 /// Windows runs no program for the AI tab yet.
-#[cfg(not(target_os = "macos"))]
 fn run_program(_cli: Cli, _dirs: &Dirs, _held: &mut bool) -> Result<Reply, NetFail> {
     Err(NetFail::Other("no program to run".into()))
 }
@@ -956,12 +873,6 @@ fn run_program(_cli: Cli, _dirs: &Dirs, _held: &mut bool) -> Result<Reply, NetFa
 #[cfg(windows)]
 fn unseal(sealed: &[u8], key: Option<&[u8]>) -> Got {
     crate::services::secret::open_electron(sealed, key).and_then(|b| String::from_utf8(b).ok()).map_or(Got::Missing, Got::Text)
-}
-
-/// A Mac opens them itself, with the keychain's password.
-#[cfg(not(windows))]
-fn unseal(_sealed: &[u8], _key: Option<&[u8]>) -> Got {
-    Got::Missing
 }
 
 #[cfg(all(test, windows))]

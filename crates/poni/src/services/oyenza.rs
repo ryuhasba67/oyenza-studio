@@ -49,16 +49,8 @@ const REFRESH_GAP: Duration = Duration::from_secs(30);
 /// A disconnect that couldn't reach the server is retried this often.
 const REVOKE_EVERY: Duration = Duration::from_secs(3600);
 
-/// What oyenza.app lists this computer as: the PC's name, or the Mac's as
-/// System Settings › General › About shows it.
-#[cfg(windows)]
 fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
-}
-
-#[cfg(not(windows))]
-fn computer_name() -> String {
-    crate::services::phonedrop::computer_name().unwrap_or_default()
 }
 
 pub struct OyenzaService {

@@ -688,11 +688,6 @@ fn decode(png: &[u8]) -> Option<Image> {
     crate::services::imaging::decode_bytes(png, 64).ok()
 }
 
-#[cfg(target_os = "macos")]
-fn decode(png: &[u8]) -> Option<Image> {
-    crate::services::thumbs::decode(png, 64)
-}
-
 // ------------------------------------------------------------------ tiles
 
 struct Tile {

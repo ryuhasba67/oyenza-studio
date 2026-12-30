@@ -2,10 +2,9 @@
 """Pin the latest yt-dlp in the Downloader add-on, or with --quickjs the
 latest QuickJS-ng.
 
-The Downloader takes yt-dlp.exe and qjs.exe on Windows, and yt-dlp_macos on
-the Mac, from their own GitHub releases, unchanged, and keeps each only if
+The Downloader takes yt-dlp.exe and qjs.exe from their own releases unchanged and keeps each only if
 its size and SHA-256 are the ones built into the app (`DOWNLOADER_WINDOWS`
-and `DOWNLOADER_MAC` in crates/poni-core/src/addons.rs). yt-dlp ships
+in crates/poni-core/src/addons.rs). yt-dlp ships
 fixes most weeks, as sites (YouTube most of all) keep changing, so the
 Downloader pins workflow (.github/workflows/ytdlp-pin.yml) runs this every
 week and opens a pull request when the pin moves (docs/downloader-pins.md).
@@ -13,12 +12,10 @@ week and opens a pull request when the pin moves (docs/downloader-pins.md).
 It reads the tool's latest release from the GitHub API and takes the file's
 size from there, and its SHA-256 from two places that must agree:
 
-    yt-dlp       yt-dlp.exe and yt-dlp_macos, together: the API's digest and
+    yt-dlp       yt-dlp.exe: the API's digest and
                  the release's SHA2-256SUMS
     QuickJS-ng   qjs-windows-x86_64.exe: the API's digest and the file itself,
                  downloaded and hashed (its releases carry no checksum file).
-                 The Mac's qjs is our own build (mac.yml's downloader-tools
-                 job), pinned by hand with the add-on's pre-release.
 
 Then it rewrites that file's size, sha256 and url in addons.rs, and nothing
 else (its name is the name it's saved under and stays). A pin newer than
@@ -50,13 +47,12 @@ ADDONS = os.path.join(ROOT, "crates", "poni-core", "src", "addons.rs")
 API = "https://api.github.com/repos/"
 
 # Each pin: whose releases it follows, the file it takes from them, the add-on
-# (`DOWNLOADER_WINDOWS` or `DOWNLOADER_MAC`) and the name it saves that file
+# (`DOWNLOADER_WINDOWS`) and the name it saves that file
 # under, and the checksum file the releases carry (None: hash the download
-# instead). yt-dlp's two pins move together, to the same release.
+# instead).
 TOOLS = {
     "yt-dlp": [
         {"title": "yt-dlp", "repo": "yt-dlp/yt-dlp", "asset": "yt-dlp.exe", "addon": "DOWNLOADER_WINDOWS", "name": "yt-dlp.exe", "sums": "SHA2-256SUMS"},
-        {"title": "yt-dlp", "repo": "yt-dlp/yt-dlp", "asset": "yt-dlp_macos", "addon": "DOWNLOADER_MAC", "name": "yt-dlp", "sums": "SHA2-256SUMS"},
     ],
     "quickjs": [
         {"title": "QuickJS-ng", "repo": "quickjs-ng/quickjs", "asset": "qjs-windows-x86_64.exe", "addon": "DOWNLOADER_WINDOWS", "name": "qjs.exe", "sums": None},

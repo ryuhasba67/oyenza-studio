@@ -1,6 +1,4 @@
-//! Readings for the System page (`pages::system`), taken the way Stats takes
-//! them on macOS: straight from the kernel's own counters, never from another
-//! app, with no driver and no admin rights.
+//! Read the Windows counters directly without a driver or administrator access.
 //!
 //! * CPU: every logical processor's idle, kernel, user, deferred-call and
 //!   interrupt time (`NtQuerySystemInformation(SystemProcessorPerformance-

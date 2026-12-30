@@ -49,7 +49,7 @@ const DISCLAIMER: &str = "IELTS\u{ae} is a trademark of the IELTS partners. Not 
 /// Where the microphone switch is: Windows Settings › Privacy & security ›
 /// Microphone, or System Settings › Privacy & Security › Microphone.
 const MIC_SETTINGS: &str =
-    if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" } else { "ms-settings:privacy-microphone" };
+    "ms-settings:privacy-microphone";
 /// The button that opens the account's page, where a voucher is used, in
 /// this page's Indonesian (the words that page puts over its voucher box).
 const VOUCHER: &str = "Punya voucher?";
@@ -500,7 +500,7 @@ fn draw_stuck(ui: &mut Ui, st: &mut AppState, left: Rect, right: Rect) {
 fn problem_text(ui: &mut Ui, r: Rect, p: Problem) -> f32 {
     let title = TextStyle::headline().wrap().top();
     let body = TextStyle::footnote().color(palette::TEXT_DIM).wrap().top();
-    let line = p.line(cfg!(target_os = "macos"));
+    let line = p.line(false);
     let (_, th) = ui.c.measure(p.title(), &title, r.w);
     let (_, bh) = ui.c.measure(&line, &body, r.w);
     ui.c.text(p.title(), Rect::new(r.x, r.y, r.w, th + 1.0), &title);
