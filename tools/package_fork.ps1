@@ -40,8 +40,13 @@ try {
     & $iscc "/DPackageDir=$work" "/DAppVersion=$version" "/DPackageHash=$hash" "/O$dir" "/F$base-Setup" installer\notification-setup.iss
     if ($LASTEXITCODE) { throw 'Inno Setup failed' }
     $setup = Get-Item "$dir\$base-Setup.exe"
-    if ($setup.VersionInfo.FileVersion -ne $version -or $setup.VersionInfo.ProductVersion -ne $version) {
-        throw 'Setup version mismatch'
+    # Compare numeric Windows resource fields. Text fields may include padding.
+    foreach ($file in $exe, $setup) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file.FullName)
+        $fv = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+        $pv = [version]::new($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart)
+        Write-Host "$($file.Name) file $fv '$($info.FileVersion)' product $pv '$($info.ProductVersion)'"
+        if ($fv -ne $packageVersion -or $pv -ne $packageVersion) { throw "Expected Windows version $packageVersion" }
     }
 
     # R30 portable layout. Do not patch the binary after packing the MSIX.
