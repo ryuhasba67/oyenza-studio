@@ -63,13 +63,24 @@ impl Season {
                 let k = (rail.h / 32.0).clamp(0.45, 1.0);
                 let inset = rail.y < 7.0 * k;
                 let r = if inset { 2.8 * k } else { 4.0 * k };
-                let hives = if self == Self::Honeycomb { hive_positions(rail, radius) } else { [None; 2] };
-                for (x, tilt) in hives.into_iter().flatten() {
+                let ornaments = rim_positions(rail, radius);
+                for (x, tilt) in ornaments.into_iter().flatten() {
                     let y = edge(x);
                     // Only the thin inner rim is available against the top of the screen.
-                    let scale = k.min((y + 9.0 * k) / 20.0);
-                    hive(c, Point::new(x, (y - 4.0 * scale).max(10.5 * scale)), scale, tilt);
+                    if self == Self::Hearts {
+                        let scale = k.min((y + 7.0 * k) / 21.0);
+                        let p = Point::new(x, (y - 5.5 * scale).max(10.5 * scale));
+                        winged_skull(c, p, scale, tilt * 0.55, rail.w >= 46.0 * scale);
+                    } else {
+                        let scale = k.min((y + 9.0 * k) / 20.0);
+                        hive(c, Point::new(x, (y - 4.0 * scale).max(10.5 * scale)), scale, tilt);
+                    }
                 }
+                let clearance = match self {
+                    Self::Hearts if inset => 16.0 * k,
+                    Self::Hearts => 25.0 * k,
+                    _ => 3.6 * r,
+                };
                 let mut x = rail.x + radius + r;
                 let mut i = 0;
                 while x + r < rail.right() - radius {
@@ -77,12 +88,20 @@ impl Season {
                     let center = x;
                     x += [12.0, 13.0, 9.0, 10.0, 19.0, 16.0][slot] * k;
                     i += 1;
-                    if hives.iter().flatten().any(|(cx, _)| (center - cx).abs() < 3.6 * r) {
+                    if ornaments.iter().flatten().any(|(cx, _)| (center - cx).abs() < clearance) {
                         continue;
                     }
                     let p = Point::new(center, edge(center) + if inset { r * 1.2 } else { 0.0 });
                     match (self, slot) {
-                        (Self::Hearts, 0) => skull(c, p, r * 1.15),
+                        (Self::Hearts, 0) => {
+                            let (x, y) = (p.x, p.y + if inset { r * 0.15 } else { -r * 0.45 });
+                            c.path(&[
+                                MoveTo(x, y - 1.3 * r), CubicTo(x, y - 0.4*r, x + 0.3*r, y, x + r, y),
+                                CubicTo(x + 0.3*r, y, x, y + 0.4*r, x, y + 1.3*r),
+                                CubicTo(x, y + 0.4*r, x - 0.3*r, y, x - r, y),
+                                CubicTo(x - 0.3*r, y, x, y - 0.4*r, x, y - 1.3*r), Close,
+                            ], Some(LILAC), None);
+                        }
                         (Self::Hearts, 1 | 4) => c.fill_circle(p, r * 0.38, LILAC),
                         (Self::Hearts, 2) => heart(c, p, r, -0.3, PINK),
                         (Self::Hearts, _) => heart(c, p, r, 0.3, KUROMI_ACCENT),
@@ -191,7 +210,7 @@ fn skull(c: &mut Canvas, p: Point, r: f32) {
     }
 }
 
-fn hive_positions(rail: Rect, radius: f32) -> [Option<(f32, f32)>; 2] {
+fn rim_positions(rail: Rect, radius: f32) -> [Option<(f32, f32)>; 2] {
     let span = rail.w - 2.0 * radius;
     let mid = rail.center().x;
     if span >= 200.0 {
@@ -200,6 +219,43 @@ fn hive_positions(rail: Rect, radius: f32) -> [Option<(f32, f32)>; 2] {
         [Some((mid, -0.32)), None]
     } else {
         [None; 2]
+    }
+}
+
+fn winged_skull(c: &mut Canvas, p: Point, k: f32, tilt: f32, wings: bool) {
+    let (s, co) = tilt.sin_cos();
+    let at = |x: f32, y: f32| Point::new(p.x + k * (x * co - y * s), p.y + k * (x * s + y * co));
+    let start = |a: Point| MoveTo(a.x, a.y);
+    let curve = |a: Point, b: Point, d: Point| CubicTo(a.x, a.y, b.x, b.y, d.x, d.y);
+    if wings {
+        // Keep the wing tips level while the skull tilts with its neighbour.
+        for side in [-1.0, 1.0] {
+            let w = |x: f32, y: f32| Point::new(p.x + side * k * x, p.y + k * y);
+            c.path(&[
+                start(w(6.0, 0.0)),
+                curve(w(10.0, -5.0), w(14.0, -5.5), w(20.0, -6.0)),
+                curve(w(17.5, -3.0), w(17.5, -1.0), w(18.0, 1.0)),
+                curve(w(15.5, 0.0), w(13.7, 1.2), w(13.0, 4.2)),
+                curve(w(11.5, 2.7), w(9.0, 3.5), w(7.0, 6.5)), Close,
+            ], Some(VELVET), Some((KUROMI_ACCENT, 1.2 * k)));
+        }
+    }
+    // Three scalloped teeth share one outline so the small version stays legible.
+    c.path(&[
+        start(at(0.0, -9.0)),
+        curve(at(12.8, -9.0), at(13.1, 3.5), at(5.7, 5.0)),
+        curve(at(5.9, 9.4), at(2.7, 9.6), at(1.9, 7.1)),
+        curve(at(1.7, 10.5), at(-1.7, 10.5), at(-1.9, 7.1)),
+        curve(at(-2.7, 9.6), at(-5.9, 9.4), at(-5.7, 5.0)),
+        curve(at(-13.1, 3.5), at(-12.8, -9.0), at(0.0, -9.0)), Close,
+    ], Some(PINK), Some((VELVET, 1.25 * k)));
+    for x in [-3.85, 3.85] {
+        c.fill_circle(at(x, -0.9), 2.55 * k, VELVET);
+    }
+    if k > 0.55 {
+        c.path(&[start(at(-6.2, -5.0)), curve(at(-5.1, -6.4), at(-3.8, -6.9), at(-2.0, -7.1))],
+            None, Some((Color::hex(0xFFDEE9), 1.15 * k)));
+        heart(c, at(0.0, 3.1), 1.45 * k, tilt, VELVET);
     }
 }
 
@@ -389,6 +445,19 @@ fn snow_cap(c: &mut Canvas, rail: Rect, radius: f32, edge: impl Fn(f32) -> f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rim_ornaments_fit_short_and_wide_docks() {
+        for (width, count) in [(26.0, 0), (32.0, 1), (160.0, 1), (240.0, 2), (1400.0, 2)] {
+            let rail = Rect::new(31.0, 0.0, width, 40.0);
+            let slots = rim_positions(rail, 20.0);
+            assert_eq!(slots.iter().flatten().count(), count);
+            let half = if width < 46.0 { 11.0 } else { 21.0 };
+            for (x, _) in slots.into_iter().flatten() {
+                assert!(x - half >= rail.x && x + half <= rail.right());
+            }
+        }
+    }
 
     #[test]
     fn new_themes_have_decorations_and_distinct_warning_colours() {

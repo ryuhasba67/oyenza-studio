@@ -116,17 +116,17 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
         assert_eq!(tile, d.tile(d.start_index().unwrap()));
         assert_ne!(normal[..top], themed[..top], "{name}");
         assert!(cat_pixels(&themed, theme) > cat_pixels(&normal, theme) + 8, "{name}");
-        if theme == Theme::Honey {
-            // Only the hives rise this far above the row of small wax cells.
+        if matches!(theme, Theme::Honey | Theme::Kuromi) {
+            // Count the large ornaments above the small hearts, stars and wax cells.
             let row = (card.y - 8.0) as usize * full.right as usize * 4;
             let mut painted = false;
-            let mut hives = 0;
+            let mut ornaments = 0;
             for px in themed[row..row + full.right as usize * 4].chunks_exact(4) {
                 let opaque = px[3] > 128;
-                if opaque && !painted { hives += 1; }
+                if opaque && !painted { ornaments += 1; }
                 painted = opaque;
             }
-            assert_eq!(hives, 2);
+            assert_eq!(ornaments, 2, "{name}");
         }
         save(&format!("{name}-taskbar.png"), themed, full.right, full.bottom);
         for (game, playing, night, state) in [(false, true, false, "music"), (true, false, false, "game"), (false, false, true, "night")] {
@@ -143,15 +143,17 @@ fn noel_snow_tracks_the_dock_without_moving_its_buttons() {
     assert!(d.season == Season::None);
 
     monitor.dpi = 192;
-    for (edge, name) in [(DockEdge::Bottom, "honey-short.png"), (DockEdge::Top, "honey-top.png")] {
+    for (edge, layout) in [(DockEdge::Bottom, "short"), (DockEdge::Top, "top")] {
         let options = DockOptions { edge, size: 32, gap: 0, ..opts.clone() };
         let mut short = DockWindow::new(monitor, false, &options).unwrap();
         short.apply_visibility(false, true, false, false);
         short.animate_hover(false);
         let start = short.tile(short.start_index().unwrap());
-        short.update_theme(poni_core::look::HONEY_ACCENT, Theme::Honey, false);
-        shot(&mut short, name);
-        assert_eq!(short.tile(short.start_index().unwrap()), start);
+        for (theme, name) in [(Theme::Honey, "honey"), (Theme::Kuromi, "kuromi")] {
+            short.update_theme(poni_core::look::of(theme).accent.unwrap(), theme, false);
+            shot(&mut short, &format!("{name}-{layout}.png"));
+            assert_eq!(short.tile(short.start_index().unwrap()), start);
+        }
     }
 }
 
