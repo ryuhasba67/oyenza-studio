@@ -493,8 +493,7 @@ const OYEN_TAB_W: f32 = 18.0;
 /// The active tab's label starts this far in and ends `TAB_LABEL_END` before its edge.
 const TAB_LABEL_X: f32 = 28.0;
 const TAB_LABEL_END: f32 = 12.0;
-/// Clock to date, and date (or clock) to the Settings button, which sits
-/// right of the pin.
+/// Clock to date, and clock to the header buttons.
 const DATE_GAP: f32 = 12.0;
 const PIN_GAP: f32 = 10.0;
 const PIN: f32 = 28.0;
@@ -512,9 +511,11 @@ pub(crate) const TIP_PAD: f32 = 8.0;
 const TIP_RADIUS: f32 = 8.0;
 /// White 0.16 over the black island, made opaque so page text can't show through.
 pub(crate) const TIP_FILL: Color = Color::rgba(0.16, 0.16, 0.16, 1.0);
-/// `tab_hover` slots of the pin and Settings buttons (tabs use their place in the row).
+/// Header actions follow the tab slots.
 const PIN_SLOT: usize = PageKind::ALL.len();
 const GEAR_SLOT: usize = PIN_SLOT + 1;
+const HIDE_SLOT: usize = GEAR_SLOT + 1;
+pub const HIDE_ID: &str = "header.hide";
 /// The Settings button's widget id (the self-test clicks it).
 pub const GEAR_ID: &str = "header.gear";
 
@@ -526,11 +527,15 @@ pub(crate) struct Tip {
 }
 
 /// Tab slots (x, width) of `tabs`, with `active` showing its label.
-fn tab_layout(ui: &mut Ui, x0: f32, tabs: &[PageKind], active: PageKind, label_st: &TextStyle, scale: f32) -> Vec<(f32, f32)> {
-    let mut x = x0;
+fn tab_layout(ui: &mut Ui, area: Rect, tabs: &[PageKind], active: PageKind, label_st: &TextStyle, scale: f32) -> Vec<(f32, f32)> {
+    let mut x = area.x;
+    let available = area.w - (tabs.len() - 1) as f32 * (TAB_W + TAB_GAP);
     tabs.iter()
         .map(|&p| {
-            let w = if p == active { snap(TAB_LABEL_X + ui.c.measure(p.title(), label_st, 200.0).0 + TAB_LABEL_END, scale) } else { TAB_W };
+            let w = if p == active {
+                let label = TAB_LABEL_X + ui.c.measure(p.title(), label_st, 200.0).0 + TAB_LABEL_END;
+                if label <= available { snap(label, scale) } else { TAB_W }
+            } else { TAB_W };
             let slot = (snap(x, scale), w);
             x += w + TAB_GAP;
             slot
@@ -565,8 +570,14 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let from = tr.map_or(page, |t| t.from);
     let e = tr.map_or(1.0, |t| ease_out_cubic(t.t / TABS_END));
     let row = self::tabs(st);
-    let lay_from = tab_layout(ui, r.x, &row, from, &label_st, scale);
-    let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, r.x, &row, page, &label_st, scale) };
+    // Keep all three targets stationary, even during page switches. At the
+    // minimum width the active tab can use its icon alone.
+    let gear_r = Rect::new(snap(r.right() - 4.0 - GEAR, scale), cy - GEAR / 2.0, GEAR, GEAR);
+    let pin_r = Rect::new(snap(gear_r.x - GEAR_GAP - PIN, scale), cy - PIN / 2.0, PIN, PIN);
+    let hide_r = Rect::new(snap(pin_r.x - GEAR_GAP - PIN, scale), cy - PIN / 2.0, PIN, PIN);
+    let area = Rect { w: hide_r.x - r.x - 8.0, ..r };
+    let lay_from = tab_layout(ui, area, &row, from, &label_st, scale);
+    let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, area, &row, page, &label_st, scale) };
     let mut tabs: Vec<Rect> =
         (0..row.len()).map(|i| Rect::new(lerp(lay_from[i].0, lay_to[i].0, e), cy - TAB_H / 2.0, lerp(lay_from[i].1, lay_to[i].1, e), TAB_H)).collect();
     // A page that isn't in the row (Oyenza right after signing out) counts as the first tab.
@@ -650,14 +661,14 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         if p == page { draw_tab_label(ui, p, tab, &label_st, 1.0); }
     }
 
-    // Right side: the clock ends on the content column's right edge (where
-    // every page's trailing control ends). Today already shows the date
-    // large, so the header leaves it out there.
-    let right = r.right() - 6.0;
+    // Give optional details only the space left between tabs and actions.
+    let right = hide_r.x - PIN_GAP;
     let time = fmt_clock(&st.local, st.settings.use_24h);
     let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
     let tw = ui.c.measure(&time, &time_st, 200.0).0;
-    ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
+    if right - tw > tabs_end + 8.0 {
+        ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
+    }
     let mut left = right - tw;
 
     let shows_date = |p: PageKind| if p == PageKind::Today { 0.0 } else { 1.0 };
@@ -666,15 +677,13 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
     let dw = ui.c.measure(&date, &date_st, 200.0).0;
     let date_left = left - DATE_GAP - dw;
-    if date_k > 0.0 && date_left > tabs_end + 40.0 {
+    if date_k > 0.0 && date_left > tabs_end + 8.0 {
         let date_r = Rect::new(date_left - 2.0, r.y, dw + 2.0, r.h);
         ui.c.with_alpha(date_k, |c| c.text(&date, date_r, &date_st));
         left = lerp(left, date_left, date_k);
     }
 
-    let gear_r = Rect::new(snap(left - PIN_GAP - GEAR, scale), cy - GEAR / 2.0, GEAR, GEAR);
-    let pin_r = Rect::new(snap(gear_r.x - GEAR_GAP - PIN, scale), cy - PIN / 2.0, PIN, PIN);
-    let oyen_cx = pin_r.x - OYEN_GAP - OYEN_W / 2.0;
+    let oyen_cx = left - OYEN_GAP - OYEN_W / 2.0;
     if crate::oyen::on(st.settings.theme) && oyen_cx - OYEN_W / 2.0 > tabs_end + 12.0 {
         // Eyes on the cursor while it is over the island; asleep at night.
         let look = ui.input.mouse.map(|p| ((p.x - r.center().x) / (r.w / 2.0)).clamp(-1.0, 1.0));
@@ -683,6 +692,14 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
             ui.request_live();
         }
         crate::oyen::peek(ui.c, &frame, oyen_cx, cy + 9.0, OYEN_W, r.y, crate::seasonal::Season::of(st.settings.theme));
+    }
+    let hide = ui.icon_button(wid(HIDE_ID), hide_r, Icon::ChevronUp, palette::TEXT_DIM, 17.0);
+    if hide.hovered {
+        hover = Some((HIDE_SLOT, hide_r));
+    }
+    if hide.clicked {
+        st.cmd(Command::HideIsland);
+        ui.request_repaint();
     }
     if pin_r.x > tabs_end + 8.0 {
         let pinned = st.pinned;
@@ -719,7 +736,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         }
     }
 
-    // Hover labels: after a short dwell over an inactive tab, the pin or the gear.
+    // Hover labels for tabs and header actions.
     let now = ui.now;
     st.ui.tab_hover = match (hover, st.ui.tab_hover) {
         (Some((i, _)), Some((j, t0))) if i == j => Some((j, t0)),
@@ -737,6 +754,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     }
     let text = match row.get(slot) {
         Some(p) => p.title(),
+        None if slot == HIDE_SLOT => "Hide island until you hover at the top",
         None if slot == GEAR_SLOT && page == PageKind::Settings => "Close settings",
         None if slot == GEAR_SLOT => "Settings",
         None if st.pinned => "Unpin",
@@ -845,6 +863,42 @@ mod tests {
         assert!(tabs(&st).contains(&System));
         move_tab(&mut st, Search, Control);
         assert_eq!(&tabs(&st)[..3], &[Oyenza, Control, Search]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the Windows software renderer"]
+    fn header_hide_stays_clear_of_tabs_pin_and_settings() {
+        use windows::Win32::Foundation::{HWND, RECT};
+        for dpi in [96, 120, 144, 192] {
+            let mut gfx = crate::gfx::Gfx::new(dpi as f32, HWND::default()).unwrap().software_only();
+            let area = RECT { left: 0, top: 0, right: 900 * dpi / 96, bottom: 52 * dpi / 96 };
+            gfx.set_surface(area.right, area.bottom).unwrap();
+            let mut st = state();
+            st.settings.hidden_tabs.clear();
+            for width in [480.0, 620.0, 900.0] {
+                let body = Rect::new(0.0, 0.0, width, 52.0);
+                for header in [header_rect(body), crate::pill::expanded::header_rect(body)] {
+                    let mut last = None;
+                    for page in PageKind::ALL {
+                        st.page = page;
+                        let mut hits = Vec::new();
+                        let mut input = Input::default();
+                        let mut canvas = gfx.begin(area).unwrap();
+                        let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, 0.0);
+                        draw_header(&mut ui, &mut st, header, page, None);
+                        gfx.end().unwrap();
+                        let rect = |id| hits.iter().find(|h| h.id == id).unwrap().rect;
+                        let hide = rect(wid(HIDE_ID));
+                        let pin = rect(wid("pin"));
+                        let gear = rect(wid(GEAR_ID));
+                        assert!(hide.right() <= pin.x && pin.right() <= gear.x && gear.right() <= header.right());
+                        assert!(rect(wid_n("tab", tabs(&st).len() as u64 - 1)).right() < hide.x);
+                        assert_eq!(last.get_or_insert(hide), &hide);
+                    }
+                }
+            }
+        }
     }
 
     #[cfg(windows)]

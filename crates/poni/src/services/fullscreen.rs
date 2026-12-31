@@ -119,6 +119,9 @@ struct Watch {
 struct Tracked {
     hwnd: HWND,
     maximized: bool,
+    /// The foreground window can toggle fullscreen on a different monitor
+    /// without moving focus or changing the island's fullscreen verdict.
+    dock_monitor: Option<HMONITOR>,
     /// A visible foreign app window whose rect contains the island's monitor.
     spans: bool,
     /// `spans`, and frameless and not maximized: full screen on its own.
@@ -128,7 +131,7 @@ struct Tracked {
 
 impl Tracked {
     const NONE: Tracked =
-        Tracked { hwnd: HWND(std::ptr::null_mut()), maximized: false, spans: false, covers: false, on_island_monitor: false };
+        Tracked { hwnd: HWND(std::ptr::null_mut()), maximized: false, dock_monitor: None, spans: false, covers: false, on_island_monitor: false };
 }
 
 pub struct FullscreenWatcher {
@@ -352,7 +355,9 @@ unsafe extern "system" fn on_win_event(
         None if event == EVENT_SYSTEM_FOREGROUND => w.sink.send(AppEvent::Foreground),
         // A maximize/restore need not change the foreground or fullscreen verdict.
         // Filter out ordinary location changes, which arrive on every drag step.
-        None if before.maximized != w.fg.get().maximized => w.sink.send(AppEvent::Foreground),
+        None if before.maximized != w.fg.get().maximized || before.dock_monitor != w.fg.get().dock_monitor => {
+            w.sink.send(AppEvent::Foreground);
+        }
         None => {}
     }
 }
@@ -537,25 +542,22 @@ fn track(w: &Watch, hwnd: HWND, mon: HMONITOR, rect: Option<&RECT>) -> Tracked {
         // No foreground window (mid-switch): it is on no other monitor.
         return Tracked { on_island_monitor: true, ..Tracked::NONE };
     }
-    let on_island_monitor = unsafe {
-        let m = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
-        m.is_invalid() || mon.is_invalid() || m == mon
-    };
-    let spans = rect.is_some_and(|r| spans(w, hwnd, r));
+    let m = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+    let on_island_monitor = m.is_invalid() || mon.is_invalid() || m == mon;
+    let maximized = unsafe { IsZoomed(hwnd).as_bool() };
+    let mut bounds = RECT::default();
+    let valid = unsafe { GetWindowRect(hwnd, &mut bounds) }.is_ok();
+    let fills = valid && if m == mon { rect == Some(&bounds) } else { monitor_rect(m) == Some(bounds) };
+    let dock_monitor = (maximized || fills).then_some(m);
+    let spans = valid && rect.is_some_and(|r| contains(&bounds, r)) && visible_app(w, hwnd);
     let covers = spans && !is_ordinary_window(hwnd);
-    Tracked { hwnd, maximized: unsafe { IsZoomed(hwnd).as_bool() }, spans, covers, on_island_monitor }
+    Tracked { hwnd, maximized, dock_monitor, spans, covers, on_island_monitor }
 }
 
-/// True when `hwnd` is a visible, foreign, non-shell window whose rect
-/// contains the monitor rect `mon` (physical pixels: the process is
-/// per-monitor-v2 DPI aware, so both come back unscaled).
-fn spans(w: &Watch, hwnd: HWND, mon: &RECT) -> bool {
+/// True when `hwnd` is a visible, foreign, non-shell window.
+fn visible_app(w: &Watch, hwnd: HWND) -> bool {
     unsafe {
         if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-            return false;
-        }
-        let mut r = RECT::default();
-        if GetWindowRect(hwnd, &mut r).is_err() || !contains(&r, mon) {
             return false;
         }
         if hwnd == GetDesktopWindow() || hwnd == GetShellWindow() {

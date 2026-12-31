@@ -191,7 +191,9 @@ impl Slide {
         if self.is_settled() { return; }
         self.elapsed += dt;
         let hide = self.target > 0.0;
-        let t = self.elapsed / if hide { 0.26 } else { 0.46 };
+        // The edge is a pointer target. Bring the buttons back promptly,
+        // including when a leave is reversed partway through the slide.
+        let t = self.elapsed / if hide { 0.26 } else { 0.24 };
         if t >= 1.0 { self.snap(self.target); return; }
         let k = if hide { ease(t,0.4,0.0,1.0,1.0) } else { ease(t,0.22,1.18,0.36,1.0) };
         self.value = self.from + (self.target-self.from)*k;
@@ -203,7 +205,7 @@ mod tests {
     use super::*;
     #[test]
     fn reversible_slide_at_high_refresh() {
-        for hz in [60, 144, 240, 360] {
+        for hz in [60, 120, 144, 240, 360] {
             let mut slide = Slide::default();
             slide.set_target(100.0);
             for _ in 0..hz/12 { slide.step(1.0 / hz as f32); }
@@ -211,7 +213,7 @@ mod tests {
             assert!(mid > 9.0 && mid < 22.0);
             slide.set_target(0.0);
             assert_eq!(slide.value, mid);
-            for _ in 0..hz { slide.step(1.0 / hz as f32); }
+            for _ in 0..hz/4 { slide.step(1.0 / hz as f32); }
             assert_eq!(slide.value, 0.0);
         }
     }

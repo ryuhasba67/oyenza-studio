@@ -714,6 +714,82 @@ fn hidden_items_rapid_toggle_during_close() {
 }
 
 #[test]
+#[ignore = "uses hidden Windows layered windows"]
+fn alt_enter_keeps_the_reveal_strip_on_the_monitor_edge() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+    register_test_dock();
+    let opts = DockOptions {
+        hide: DockHide::Maximized, hide_fullscreen: true, glass_blur: false,
+        start: true, pins: Some(Vec::new()), ..DockOptions::default()
+    };
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    monitor.rect = RECT { left: -1920, top: -100, right: 0, bottom: 980 };
+    monitor.work = RECT { bottom: 932, ..monitor.rect };
+    for (dpi, hz) in [(96, 60), (120, 120), (144, 144), (192, 240)] {
+        monitor.dpi = dpi;
+        let mut d = DockWindow::new(monitor, false, &opts).unwrap();
+        for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right, DockEdge::Top] {
+            d.edge = edge;
+            d.layout();
+            d.apply_visibility(false, false, true, false);
+            d.animate_hover(false);
+            assert!(d.tucked && !d.hidden);
+            assert_eq!(d.work, monitor.work);
+            // Alt+Enter can clear IsZoomed before or after the shell signal.
+            d.apply_visibility(false, false, true, true);
+            d.apply_visibility(false, false, false, true);
+            d.animate_hover(false);
+            assert!(d.auto_hide && d.tucked && !d.hidden);
+            // Simulate losing topmost during the mode switch. Restoring it
+            // must not activate the bar or change its edge geometry.
+            unsafe {
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                SetWindowPos(d.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags).unwrap();
+                let topmost = || GetWindowLongPtrW(d.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+                assert!(!topmost());
+                d.raise_edge_if_covered();
+                assert!(topmost() && GetForegroundWindow() != d.hwnd);
+            }
+            let mut strip = RECT::default();
+            unsafe { GetWindowRect(d.hwnd, &mut strip).unwrap() };
+            let m = monitor.rect;
+            let mut p = POINT { x: (strip.left + strip.right) / 2, y: (strip.top + strip.bottom) / 2 };
+            match edge {
+                DockEdge::Top => p.y = m.top,
+                DockEdge::Bottom => p.y = m.bottom - 1,
+                DockEdge::Left => p.x = m.left,
+                _ => p.x = m.right - 1,
+            }
+            assert!(strip.left <= p.x && p.x < strip.right && strip.top <= p.y && p.y < strip.bottom, "{dpi} {edge:?} {strip:?}");
+            assert!(d.reveal());
+            let dt = 1.0 / hz as f64;
+            d.animate_at(true, dt, dt);
+            d.pointer_left();
+            assert!(d.reveal());
+            d.apply_visibility(false, false, false, true);
+            d.animate_hover(false);
+            d.check_pointer(p, true);
+            assert!(!d.tucked && !d.hidden && d.slide.value == 0.0);
+            d.check_pointer(POINT { x: -960, y: 440 }, true);
+            d.animate_hover(false);
+            assert!(d.tucked && !d.moving());
+            d.apply_visibility(true, false, false, true);
+            assert!(d.hidden && !d.reveal());
+            d.apply_visibility(false, false, false, true);
+            assert!(d.reveal());
+            d.apply_visibility(false, false, false, false);
+            d.animate_hover(false);
+            assert_eq!(d.work, monitor.work);
+            assert!(!d.auto_hide && !d.hidden && !d.tucked);
+        }
+        d.options.hide_fullscreen = false;
+        d.apply_visibility(false, false, false, true);
+        assert!(!d.auto_hide && !d.hidden && !d.tucked);
+    }
+}
+
+#[test]
 #[ignore = "requires a Windows desktop, renders into hidden layered windows"]
 fn dock_interaction_and_rendering() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -747,7 +823,8 @@ fn dock_interaction_and_rendering() {
     d.apply_visibility(false, true, true, true);
     d.animate_hover(false);
     assert!(!d.tucked && !d.hidden && !d.auto_hide);
-    // A fullscreen game hides the bar without handing Win back to Explorer.
+    // With auto-hide off, fullscreen hides the whole bar but Win still works.
+    d.options.hide = DockHide::Never;
     d.apply_visibility(false, false, false, true);
     assert!(d.hidden && d.can_start());
     assert!(matches!(d.toggle_start(), Action::LoadStart));
@@ -763,6 +840,7 @@ fn dock_interaction_and_rendering() {
     assert!(matches!(d.toggle_start(), Action::LoadStart));
     d.apply_visibility(true, false, false, true);
     assert!(d.hidden && d.menu.is_none(), "locking still dismisses Start");
+    d.options.hide = DockHide::Maximized;
     d.apply_visibility(false, false, false, false);
     assert!(!d.tucked && !d.hidden);
     let tray: Vec<_> = (1..=9)

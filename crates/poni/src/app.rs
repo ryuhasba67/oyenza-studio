@@ -490,6 +490,8 @@ pub struct App {
     hits: Vec<Hit>,
     hovering: bool,
     expanded: bool,
+    /// Temporary user choice, cleared on the next opening.
+    quick_hidden: bool,
     drag_hover: bool,
     text_focus: bool,
     search_open: bool,
@@ -760,6 +762,7 @@ impl App {
             hits: Vec::new(),
             hovering: false,
             expanded: false,
+            quick_hidden: false,
             drag_hover: false,
             text_focus: false,
             search_open: false,
@@ -1256,6 +1259,16 @@ impl App {
     fn handle_island(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
         if let Some(reply) = game_mouse_reply(self.mode, msg) {
             return Some(reply);
+        }
+        // A move or second click on the retreating header should not undo Hide.
+        if self.quick_hidden && self.grab.is_none() && matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+            let p = self.mouse_dip(lp);
+            let strip = activities::geom(&Mode::Aside, &self.st);
+            if (p.x - self.cx).abs() > strip.w * 0.5 || p.y > strip.h.max(8.0) {
+                self.cancel_hover();
+                self.hovering = false;
+                return Some(LRESULT(0));
+            }
         }
         match msg {
             WM_APP_FRAME => {
@@ -2673,9 +2686,14 @@ impl App {
             }
             TIMER_RAISE => {
                 self.raises_left = self.raises_left.saturating_sub(1);
+                if !self.locked && !self.display_off && !self.st.power.saver {
+                    for dock in &self.dock_windows {
+                        dock.raise_edge_if_covered();
+                    }
+                }
                 if self.shown && !self.fullscreen_hidden {
                     self.raise_if_covered();
-                } else {
+                } else if !self.watch_dock_edge() {
                     self.raises_left = 0;
                 }
                 if self.raises_left == 0 {
@@ -3537,6 +3555,7 @@ impl App {
     // ------------------------------------------------------------ island state
 
     fn expand(&mut self) {
+        self.quick_hidden = false;
         if !self.expanded {
             self.expanded = true;
             self.cancel_hover();
@@ -3753,7 +3772,7 @@ impl App {
                 self.show_held_notice(now);
             }
         }
-        if !hide {
+        if !hide || self.watch_dock_edge() {
             // A borderless game or a browser in F11 may have taken the
             // top of the topmost band, and an island shown again after
             // a full-screen app is not raised by showing it.
@@ -3861,15 +3880,21 @@ impl App {
         services::frames::check_async(self.sink.clone());
     }
 
+    fn watch_dock_edge(&self) -> bool {
+        !self.locked && !self.display_off && !self.st.power.saver && self.st.settings.dock
+            && self.st.settings.dock_options.hide == poni_core::settings::DockHide::Maximized
+    }
+
     /// Puts the island back on top after another window came forward. Apps
     /// often make themselves topmost just after they take the focus, with no
     /// event of their own, so a few more checks follow over the next two
     /// seconds. (Exclusive full-screen still covers every window.)
     fn start_raises(&mut self) {
-        if !self.shown || self.fullscreen_hidden {
+        if self.shown && !self.fullscreen_hidden {
+            self.raise_if_covered();
+        } else if !self.watch_dock_edge() {
             return;
         }
-        self.raise_if_covered();
         self.raises_left = RAISE_REPEATS;
         unsafe {
             SetTimer(self.hwnd, TIMER_RAISE, RAISE_INTERVAL_MS, None);
@@ -3942,6 +3967,7 @@ impl App {
     }
 
     fn refresh_monitor(&mut self) {
+        self.dock_policy_dirty = true;
         let m = match self.st.settings.monitor {
             MonitorChoice::Cursor => {
                 window::monitor_info(windows::Win32::Graphics::Gdi::HMONITOR(self.monitor.handle as *mut core::ffi::c_void))
@@ -4066,6 +4092,9 @@ impl App {
     fn target_mode(&self) -> Mode {
         if self.expanded {
             return Mode::Expanded(self.st.page);
+        }
+        if self.quick_hidden && !self.st.game.active {
+            return Mode::Aside;
         }
         activities::collapsed_mode(&self.st)
     }
@@ -4924,6 +4953,15 @@ impl App {
                     }
                     self.request_frame();
                 }
+                Command::HideIsland => {
+                    self.cancel_hover();
+                    self.hovering = false;
+                    self.input.mouse = None;
+                    self.collapse_due = false;
+                    self.left_at = f64::NEG_INFINITY;
+                    self.quick_hidden = true;
+                    self.collapse();
+                }
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
@@ -5575,6 +5613,17 @@ impl App {
     pub fn selftest_hover(&mut self, p: Option<Point>) {
         self.input.mouse = p;
         self.hovering = p.is_some();
+    }
+
+    /// Deliver the edge hover and its dwell synchronously, independent of
+    /// where the desktop's physical pointer happens to be during a test.
+    pub fn selftest_edge_hover(&mut self) -> bool {
+        let p = Point::new(self.cx, 1.0);
+        if !self.hit_mask().contains(p) { return false; }
+        self.handle_island(WM_MOUSEMOVE, WPARAM(0), self.selftest_lparam(p), &mut Vec::new());
+        if self.hover_arm.is_none() { return false; }
+        self.on_timer(TIMER_HOVER);
+        self.expanded && !self.quick_hidden
     }
 
     /// The middle of a widget drawn in the last frame, found by its id.

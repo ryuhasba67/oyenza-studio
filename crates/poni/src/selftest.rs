@@ -1955,6 +1955,7 @@ enum Phase {
     Settle { i: usize, since: f64, steps: u32, stable: u32 },
     Click { i: usize },
     ClickWait { i: usize, since: f64, from: PageKind, want: PageKind },
+    QuickHide { i: usize, since: f64, pinned: bool },
     /// After the scenes: a real click on the Settings page's last row,
     /// Advanced settings (`clicked` once pressed): the window opens and the
     /// island closes.
@@ -2301,9 +2302,28 @@ impl SelfTest {
                 let ready = steps >= MIN_STEPS && stable >= STABLE_STEPS && !blinking;
                 if ready || timed_out {
                     self.capture(app, Shot::Scene(i), !timed_out || settled, waited);
-                    self.phase = self.next_phase(i + 1, now);
+                    if scene == Scene::IslandOpenAtEdge {
+                        let pinned = app.st.pinned;
+                        app.st.pinned = true;
+                        if let Some(p) = app.selftest_hit_center(wid(pages::HIDE_ID)) {
+                            app.selftest_press(p);
+                        }
+                        self.phase = Phase::QuickHide { i, since: now, pinned };
+                    } else {
+                        self.phase = self.next_phase(i + 1, now);
+                    }
                 } else {
                     self.phase = Phase::Settle { i, since, steps, stable };
+                }
+            }
+            Phase::QuickHide { i, since, pinned } => {
+                let hidden = !app.selftest_expanded() && app.selftest_mode().0 == Mode::Aside && app.selftest_settled();
+                if hidden || now - since > self.settle_limit(app) {
+                    let reopened = hidden && app.selftest_edge_hover();
+                    self.checks.push(check("quick-hide", reopened && app.st.pinned,
+                        format!("hidden={hidden}, edge hover opened={reopened}, pin retained={}", app.st.pinned)));
+                    app.st.pinned = pinned;
+                    self.phase = self.next_phase(i + 1, now);
                 }
             }
             Phase::Click { i } => {

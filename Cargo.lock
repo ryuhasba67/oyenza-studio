@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "poni"
-version = "0.2.37"
+version = "0.2.38"
 dependencies = [
  "embed-resource",
  "poni-core",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "poni-core"
-version = "0.2.37"
+version = "0.2.38"
 dependencies = [
  "hmac",
  "qrcodegen",
@@ -1250,11 +1250,11 @@ dependencies = [
 
 [[package]]
 name = "studio-diorama"
-version = "0.2.37"
+version = "0.2.38"
 
 [[package]]
 name = "studio-usage"
-version = "0.2.37"
+version = "0.2.38"
 dependencies = [
  "aes",
  "hmac",

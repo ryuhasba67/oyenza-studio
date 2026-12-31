@@ -215,6 +215,7 @@ pub enum Command {
     SetPage(PageKind),
     /// Keep the island open even when the cursor leaves.
     SetPinned(bool),
+    HideIsland,
     Collapse,
     Play(Sound),
     /// Open a URL in the default browser.

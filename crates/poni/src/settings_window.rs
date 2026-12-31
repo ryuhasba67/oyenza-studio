@@ -693,7 +693,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::DockEdge, "Position", None, Ctl::Choice(vec!["Auto", "Bottom", "Top", "Left", "Right"], Some(match d.edge { DockEdge::Auto => 0, DockEdge::Bottom => 1, DockEdge::Top => 2, DockEdge::Left => 3, DockEdge::Right => 4 }))),
                     item(Key::DockAlign, "Vertical alignment", None, Ctl::Choice(vec!["Start", "Centre"], Some(match d.vertical_align { DockAlign::Start => 0, DockAlign::Centre => 1 }))),
                     item(Key::DockAutoHide, "Auto-hide", Some("Always visible on the desktop"), Ctl::Choice(vec!["Never", "Maximized"], Some(match d.hide { DockHide::Never => 0, DockHide::Maximized => 1 }))),
-                    switch(Key::DockHideFullscreen, "Hide in fullscreen", None, d.hide_fullscreen),
+                    switch(Key::DockHideFullscreen, "Hide in fullscreen", Some("With auto-hide, move to the edge to show the bar"), d.hide_fullscreen),
                     switch(Key::DockReserve, "Reserve screen space", Some("When replacing Windows taskbar and auto-hide is off"), d.reserve_space),
                 ]),
                 Block::Group(Some("Layout & size"), vec![

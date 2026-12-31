@@ -245,6 +245,7 @@ pub struct DockWindow {
     compact: f32,
     initialized: bool,
     work: RECT,
+    normal_work: RECT,
     monitor: crate::window::MonitorInfo,
     auto_hide: bool,
     tucked: bool,
@@ -778,6 +779,7 @@ impl DockWindow {
             compact: 0.0,
             initialized: false,
             work,
+            normal_work: work,
             monitor,
             auto_hide: false,
             tucked: false,
@@ -835,6 +837,21 @@ impl DockWindow {
         let mut bounds = RECT::default();
         let fullscreen = !desktop && here && unsafe { GetWindowRect(fg, &mut bounds) }.is_ok() && bounds == self.monitor.rect;
         self.apply_visibility(away, desktop, maximized, fullscreen || island_fullscreen);
+        self.raise_edge_if_covered();
+    }
+
+    // Borderless games can enter the topmost band after Alt+Enter without
+    // changing focus. A covered layered strip receives no WM_MOUSEMOVE.
+    pub fn raise_edge_if_covered(&self) {
+        if self.hidden || !self.auto_hide || self.menu.is_some() || self.preview.is_some() {
+            return;
+        }
+        let topmost = unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0;
+        if !topmost || crate::services::fullscreen::window_above(self.hwnd).is_some() {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
     }
 
     fn apply_visibility(&mut self, away: bool, desktop: bool, maximized: bool, fullscreen: bool) {
@@ -843,12 +860,23 @@ impl DockWindow {
         if !away && self.menu.as_ref().is_some_and(|menu| menu.is_start()) {
             return;
         }
-        self.set_hidden(away || (!desktop && self.options.hide_fullscreen && !maximized && fullscreen));
+        // Auto-hide must keep its edge even when Alt+Enter clears IsZoomed.
+        // With auto-hide disabled, retain the separate full-screen opt-out.
+        let hide_full = !desktop && self.options.hide_fullscreen && fullscreen;
+        let auto = self.options.hide == DockHide::Maximized && !desktop && (maximized || hide_full);
+        self.set_hidden(away || (hide_full && !maximized && !auto));
         if self.menu.is_some() { return; }
-        let auto = !desktop && self.options.hide == DockHide::Maximized && maximized;
         if auto != self.auto_hide || (!auto && self.tucked) {
             self.auto_hide = auto;
             self.slide_to(auto && !self.tracking && self.preview.is_none());
+        }
+        // Explorer's work area can still exclude its taskbar in fullscreen.
+        // Move both the hit strip and the revealed bar to the physical edge.
+        let work = if auto && hide_full { self.monitor.rect } else { self.normal_work };
+        if work != self.work {
+            self.work = work;
+            self.layout();
+            self.paint();
         }
     }
 
@@ -863,7 +891,7 @@ impl DockWindow {
     }
 
     pub fn reveal(&mut self) -> bool {
-        if !self.tucked {
+        if self.hidden || !self.tucked {
             return false;
         }
         self.slide_to(false);
@@ -2257,7 +2285,8 @@ impl DockWindow {
             if self.auto_hide {
                 // Keep the screen edge reachable throughout the reveal and its floating gap.
                 let hit = if self.tucked {
-                    let px = 1.0 / s;
+                    // Match the settled three-pixel strip during a reversal.
+                    let px = 3.0 / s;
                     match self.edge {
                         DockEdge::Left => Rect::new(reach.x, reach.y, px, reach.h),
                         DockEdge::Right => Rect::new(reach.right()-px, reach.y, px, reach.h),
