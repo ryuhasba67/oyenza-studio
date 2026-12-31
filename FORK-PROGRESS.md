@@ -1,10 +1,10 @@
 # Tiến độ fork Oyenza Studio
 
-## Bàn giao hiện tại · 30/12/2026
+## Bàn giao hiện tại · 31/12/2026
 
-**Windows x64 0.2.37 đã đóng gói cục bộ.** Nhánh `fix/msix-setup-launch` từ `latest` tại `a3f7806`, mã sửa `b7656f8`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.37/) · [Ghi chú](docs/release-notes/v0.2.37.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
+**Windows x64 0.2.38 đã đóng gói cục bộ.** Nhánh `fix/taskbar-reveal-notch-hide` từ `latest` tại `3ad187c`, mã sửa `881cb70`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.38/) · [Ghi chú](docs/release-notes/v0.2.38.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
 
-**Chưa đẩy hoặc phát hành 0.2.37.** Đã fetch bằng OpenSSL. GitHub xác nhận bản ổn định [0.2.36](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.36) và đủ ba tệp khớp SHA-256. Nhật ký MSIX trên máy ghi nhận 0.2.36 khởi động lúc 22:00:45.
+**Chưa đẩy, tạo tag hoặc phát hành 0.2.38.** Đã fetch bằng OpenSSL, xác nhận `origin/latest` ở `3ad187c` và tag từ xa `v0.2.37` trùng tag cục bộ. Lệnh publish kiểm tra lại bản ổn định trên GitHub. Chủ kho sẽ chạy `D:\Suihm\Publish-Oyenza-0.2.38.cmd`.
 
 **Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -66,6 +66,9 @@
 
 ### 0.2.39 · Kiểm thử bản ổn định
 
+- [x] 0.2.38 mô phỏng Alt+Enter, mất topmost, khóa và mở lại, đổi hướng trượt và kiểm tra vùng nhận chuột taskbar. Đã thử nút ẩn notch, rê mở lại và giữ ghim trong bản Portable.
+- [ ] Thử bằng chuột thật với game cửa sổ không viền, fullscreen độc quyền, Alt+Enter liên tục và hai màn hình thật. Kiểm tra cả khi giữ và khi thay taskbar Explorer.
+
 - [x] Gom năm commit từ 0.2.35 đến 0.2.38 trên nhánh thử riêng `feature/settings-backup` để kiểm tra trên Windows thật.
 - [x] Bài thử Settings bằng bộ dựng phần mềm ở 100/125/150/200% DPI đã chạy đạt trên Windows với thao tác mô phỏng.
 - [x] 0.2.36 đã kiểm tra đổi màu Taskbar và Start đang mở theo 10 theme ở 12 chế độ màu và tắt Follow theme bằng cửa sổ thử ẩn.
@@ -75,6 +78,14 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 31/12/2026 · Auto-hide và ẩn nhanh notch · 0.2.38
+
+- `fix/taskbar-reveal-notch-hide` · `881cb70`. Khi bật Auto-hide Maximized và Hide in fullscreen, giữ dải nhận chuột 3 px tại mép màn hình kể cả khi Alt+Enter làm mất trạng thái maximized. Xử lý thay đổi trên màn hình phụ và khôi phục topmost không lấy focus. Dùng lại bốn lần kiểm tra trong hai giây sau thay đổi cửa sổ, kể cả khi notch ẩn. Không thêm luồng, bộ hẹn giờ hoặc vòng dò lúc nghỉ. Thời lượng trượt ra mặc định giảm từ 460 còn 240 ms.
+- Nút ⌃ cạnh ghim trên thanh tiêu đề dùng lại chế độ Aside. Rê vào mép trên tại vị trí cũ hoặc mở bằng phím tắt để trở lại. Không ghi thay đổi vào thiết lập. Giữ thao tác kéo ngang và trạng thái ghim. Ưu tiên chỗ cho các nút khi chiều rộng nhỏ.
+- Windows x64 GNU, 66/66 bài tập trung đạt, gồm cửa sổ Windows ẩn, bốn cạnh, 96/120/144/192 DPI, đảo chiều ở 60/120/144/240/360 Hz và mô phỏng tiêu đề 480/620/900 DIP. Bộ chung 1.184 đạt, 18 lỗi giống danh sách 0.2.35 (14 kết nối truyền tệp, 2 HTTP, 2 DPAPI). Bốn lỗi trong poni tái hiện cả trên tệp kiểm thử 0.2.37. Notices, design tokens và kiểm tra khoảng trắng đạt.
+- Thiếu SDK ở đường dẫn chuẩn và Inno Setup nên đóng gói bằng SDK cục bộ, chứng chỉ tự ký tạm và NSIS như 0.2.37. Setup 3.827.632 byte, Portable 3.571.575 byte. Đã mở rồi hủy ở trang chào, giải nén cả hai, kiểm tra chữ ký MSIX 0.2.38.0, quyền thông báo, giấy phép và SHA-256 chung của `poni.exe` là `b0929c9eccb213a179c84d477fe82824ce262614dcb7795263f85bf3f5ff7aed`.
+- Bản Portable đã giải nén đạt 73/73 cảnh Honey 96 DPI trên GPU và 73/73 cảnh Pill 120 DPI bằng phần mềm. Cả hai báo cáo `target/qa-038-*/report.json` đạt mục `quick-hide` khi mô phỏng bấm ẩn và rê chuột mở lại. Chưa đo RAM/CPU khi nghỉ, cài đè hay thử game thật.
 
 ## Nhật ký 30/12/2026 · Khởi chạy Setup từ MSIX · 0.2.37
 
