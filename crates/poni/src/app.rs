@@ -1935,6 +1935,10 @@ impl App {
                     self.request_frame();
                 }
                 WM_CLOSE | WM_CANCELMODE => self.finish_switch(false),
+                WM_TIMER if wp.0 == 1 => {
+                    unsafe { let _ = KillTimer(hwnd, 1); }
+                    p.prune_closed();
+                }
                 WM_KEYDOWN | WM_SYSKEYDOWN => match wp.0 {
                     0x1b => self.finish_switch(false),
                     0x0d => self.finish_switch(true),
@@ -1970,6 +1974,7 @@ impl App {
                     let (x,y) = xy(lp);
                     preview.point(x,y);
                     if !preview.tracking {
+                        preview.cancel_dwell();
                         unsafe { let _ = KillTimer(d.hwnd, 3); }
                         preview.tracking = true;
                         unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 }); }
@@ -2231,6 +2236,7 @@ impl App {
             }
             WM_TIMER if wp.0 == 3 => {
                 unsafe { let _ = KillTimer(hwnd, 3); }
+                if let Some(p) = &mut d.preview { p.cancel_dwell(); }
                 d.close_preview_if_outside(!self.locked && !self.display_off && !self.st.power.saver);
                 self.request_frame();
                 return Some(LRESULT(0));
@@ -2238,6 +2244,7 @@ impl App {
             WM_TIMER if wp.0 == 1 => {
                 unsafe { let _ = KillTimer(hwnd, 1); }
                 d.shell_refresh_pending = false;
+                if let Some(p) = &mut self.switcher { p.prune_closed(); }
                 if !self.locked && !self.display_off && !self.st.power.saver { d.refresh(); }
                 if let Some(tray) = &self.dock_tray { if tray.remove_dead() { self.dock_tray_dirty = true; } }
                 self.dock_policy_dirty = true;
@@ -2247,7 +2254,6 @@ impl App {
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_MOUSEMOVE => {
                 let (x, y) = xy(lp);
-                unsafe { let _ = KillTimer(hwnd, 3); }
                 if !d.tracking {
                     d.tracking = true;
                     unsafe {
@@ -2261,15 +2267,21 @@ impl App {
                     self.request_frame();
                     return Some(LRESULT(0));
                 }
+                let at = d.item_at(x, y);
+                if let Some(p) = &mut d.preview {
+                    if at != d.hover && d.menu.is_none() && d.pressed.is_none() {
+                        // Preserve the diagonal grace period without extending
+                        // it on every mouse move within the same neighbour.
+                        if p.start_dwell(at) {
+                            unsafe { SetTimer(hwnd, 3, if at.is_some() { 350 } else { 600 }, None); }
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    p.cancel_dwell();
+                }
+                unsafe { let _ = KillTimer(hwnd, 3); }
                 if d.menu.is_some() { return Some(LRESULT(0)); }
                 if d.pressed.is_some() { d.drag(x, y); return Some(LRESULT(0)); }
-                let at = d.item_at(x, y);
-                if at != d.hover && d.preview.is_some() {
-                    // A diagonal path to a thumbnail crosses neighbouring icons.
-                    // Recheck after dwell, or cancel as soon as the picker is entered.
-                    unsafe { SetTimer(hwnd, 3, if at.is_some() { 350 } else { 600 }, None); }
-                    return Some(LRESULT(0));
-                }
                 let changed = at != d.hover;
                 if changed {
                     d.preview = None;
@@ -2289,6 +2301,7 @@ impl App {
                 d.tracking = false;
                 unsafe { let _ = KillTimer(hwnd, 2); }
                 // Give the pointer time to cross the gap to a preview or the tray grid.
+                if let Some(p) = &mut d.preview { p.cancel_dwell(); }
                 unsafe { SetTimer(hwnd, 3, if d.preview.is_some() { 600 } else { 105 }, None); }
                 self.request_frame();
                 return Some(LRESULT(0));

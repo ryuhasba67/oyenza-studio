@@ -156,6 +156,11 @@ mod tests {
         let bounds = RECT {left:0,top:0,right:1280,bottom:720};
         let anchor = RECT { top:bounds.bottom-60, ..bounds };
         let mut p = Preview::new(&[hwnd; 30],anchor,bounds,poni_core::settings::DockEdge::Bottom,96,None).unwrap().unwrap();
+        assert!(p.start_dwell(Some(1)));
+        for _ in 0..100 { assert!(!p.start_dwell(Some(1))); }
+        assert!(p.start_dwell(Some(2)));
+        p.cancel_dwell();
+        assert!(p.start_dwell(Some(2)));
         assert_eq!(p.sources.len(),30);
         assert!(p.capacity < 30);
         let first = p.thumbs[0].bounds;
@@ -241,10 +246,27 @@ mod tests {
         grid.type_filter(8);
         assert_eq!(grid.sources, order);
         grid.move_by(1);
+        grid.close_selected();
+        // Discard WM_CLOSE like an editor cancelling a save prompt.
+        let mut msg = MSG::default();
+        assert!(unsafe { PeekMessageW(&mut msg, editor, WM_CLOSE, WM_CLOSE, PM_REMOVE) }.as_bool());
+        assert_eq!(grid.sources, order);
+        assert_eq!(grid.unfiltered, order);
+        assert_eq!(grid.selected(), Some(editor));
+        grid.close_selected();
         unsafe { DestroyWindow(editor).unwrap(); }
         assert_eq!(grid.selected(), None);
-        drop(grid);
+        grid.prune_closed();
+        assert_eq!(grid.selected(), Some(hwnd));
+        assert_eq!(grid.unfiltered, [game, hwnd]);
+        grid.type_filter('g' as u32);
         unsafe { DestroyWindow(game).unwrap(); }
+        grid.prune_closed();
+        assert!(grid.sources.is_empty());
+        grid.type_filter(8);
+        assert_eq!(grid.sources, [hwnd]);
+        assert_eq!(grid.selected(), Some(hwnd));
+        drop(grid);
         unsafe { let _ = DestroyWindow(hwnd); }
     }
 }
@@ -334,6 +356,7 @@ pub struct Preview {
     hot: Option<(usize, bool)>,
     pressed: Option<(usize, bool, bool)>,
     pub tracking: bool,
+    dwell_target: Option<usize>,
     switch: bool,
     chrome: Option<Box<Gfx>>,
     dpi: u32,
@@ -498,7 +521,7 @@ impl Preview {
             bounds,
             thumbs: Vec::new(),
             sources: valid, unfiltered: Vec::new(), page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None, pressed: None,
-            tracking: false, switch, filter: String::new(), pointer: Default::default(),
+            tracking: false, dwell_target: None, switch, filter: String::new(), pointer: Default::default(),
             chrome: None, dpi, accent: Color::hex(0x87CEFA), tool: None, searching: false,
             surface: Surface::default(), app_icon: None, show_pending: !switch,
             mark: [poni_core::spring::Spring::new(0.0, 1400.0, 75.0); 2],
@@ -568,6 +591,7 @@ impl Preview {
     }
 
     pub fn move_by(&mut self, delta: i32) {
+        self.prune_closed();
         let Some((i,_)) = self.hot else { return };
         unsafe { let _ = GetCursorPos(&mut self.pointer); }
         self.focus(cycle(self.page * self.capacity + i, delta, self.sources.len()), false);
@@ -648,14 +672,41 @@ impl Preview {
 
     fn over_close(&self) -> bool { self.hot.is_some_and(|(_,close)| close) }
 
+    pub fn start_dwell(&mut self, at: Option<usize>) -> bool {
+        let changed = at.is_none() || self.dwell_target != at;
+        self.dwell_target = at;
+        changed
+    }
+
+    pub fn cancel_dwell(&mut self) { self.dwell_target = None; }
+
+    pub fn prune_closed(&mut self) {
+        let alive = |h: &HWND| unsafe { IsWindow(*h).as_bool() };
+        let count = self.unfiltered.len();
+        self.unfiltered.retain(alive);
+        if count == self.unfiltered.len() { return; }
+
+        // Keep the focused window, or its nearest neighbour if it just closed.
+        let index = self.page * self.capacity + self.hot.map_or(0, |(i, _)| i);
+        let next = self.sources.iter().take(index).filter(|h| alive(h)).count();
+        let visible = self.sources.len();
+        self.sources.retain(alive);
+        if visible == self.sources.len() { return; }
+        let next = next.min(self.sources.len().saturating_sub(1));
+        self.page = next / self.capacity;
+        self.populate();
+        self.focus(next, true);
+    }
+
     pub fn close_selected(&mut self) {
         if let Some(hwnd) = self.selected() {
-            unsafe { let _ = PostMessageW(hwnd, WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); }
-            self.sources.retain(|&h| h != hwnd);
-            self.unfiltered.retain(|&h| h != hwnd);
-            self.page = self.page.min(self.sources.len().saturating_sub(1)/self.capacity);
-            self.populate();
-            self.focus(self.page*self.capacity, true);
+            // WM_CLOSE can be cancelled. Check once after dispatch even if
+            // the dock (and therefore its shell event receiver) is disabled.
+            unsafe {
+                if PostMessageW(hwnd, WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)).is_ok() {
+                    SetTimer(self.hwnd, 1, 120, None);
+                }
+            }
         }
     }
 

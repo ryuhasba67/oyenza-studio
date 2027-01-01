@@ -36,8 +36,19 @@ pub(super) struct Tile {
 impl Tile {
     pub(super) fn same_pins(a: &[Tile], b: &[Tile]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-            a.path == b.path && a.label == b.label && Self::same_pins(&a.children, &b.children)
+            a.path == b.path && a.label == b.label && a.folder_icon == b.folder_icon
+                && Self::same_icon(&a.icon, &b.icon) && Self::same_pins(&a.children, &b.children)
         })
+    }
+
+    fn same_icon(a: &Option<Image>, b: &Option<Image>) -> bool {
+        match (a, b) {
+            // Newly decoded copies get distinct image IDs even for identical pixels.
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b)
+                || (a.width == b.width && a.height == b.height && a.pixels == b.pixels),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     fn find<'a>(tiles: &'a [Tile], path: &str, id: &str) -> Option<&'a str> {
@@ -437,6 +448,23 @@ pub(crate) fn refresh(sink: crate::events::EventSink, options: &DockOptions) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_pins_checks_icon_pixels_and_nested_folders() {
+        let icon = |value| Some(crate::gfx::ImageData::new(1, 1, vec![value, 0, 0, 255]));
+        let app = Tile { label: "App".into(), path: "app.lnk".into(), icon: icon(1), children: vec![], folder_icon: Default::default() };
+        let old = [Tile { label: "Group".into(), path: String::new(), icon: None, children: vec![app], folder_icon: Default::default() }];
+        let mut new = old.clone();
+        new[0].children[0].icon = icon(1);
+        assert!(Tile::same_pins(&old, &new));
+        new[0].children[0].icon = icon(2);
+        assert!(!Tile::same_pins(&old, &new));
+        new[0].children[0].icon = None;
+        assert!(!Tile::same_pins(&old, &new));
+        new[0].children[0].icon = icon(1);
+        new[0].folder_icon = poni_core::settings::StartIcon::Music;
+        assert!(!Tile::same_pins(&old, &new));
+    }
+
     #[test]
     fn saved_folders_only_reorder_live_pins_and_keep_new_apps() {
         let tile = |name: &str| Tile { folder_icon: Default::default(), label: name.into(), path: name.into(), icon: None, children: vec![] };
