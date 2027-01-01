@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.42 · cục bộ.** Nhánh `fix/notch-only-notifications` từ `latest` tại `e04831a`, mã `4372b1c`. [Setup, Portable và SHA-256](builds/0.2.42/) · [Ghi chú](docs/release-notes/v0.2.42.md).
+**Windows x64 0.2.42 · đã phát hành.** Nhánh `fix/notch-only-notifications` từ `latest` tại `e04831a`, mã `4372b1c`. [Setup, Portable và SHA-256](builds/0.2.42/) · [Ghi chú](docs/release-notes/v0.2.42.md).
 
-Đã phát hành [v0.2.41](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.41) trên GitHub cá nhân. Tag trỏ tới `fd9f7e3`. Hai gói và SHA-256 nằm trong `latest` tại `ecf43e9`.
+Đã phát hành [v0.2.42](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.42) trên GitHub cá nhân. Tag trỏ tới `4372b1c`. Hai gói và SHA-256 nằm trong `latest` tại `ce6ad15`.
 
 **Còn cần thử** mở thẻ thông báo thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -102,9 +102,12 @@
 - [x] Thêm Only on notch mặc định bật. Áp dụng ShowBanner theo nguồn Windows có thiết lập sẵn khi listener hoạt động. Khôi phục giá trị cũ hoặc trạng thái mặc định khi ngừng hiển thị trên notch. Giữ nguyên âm thanh, lịch sử và các nguồn đã tắt.
 - [x] Lấy listener mới trong luồng WinRT đọc lịch sử để tránh lỗi 0x8001010E. Giới hạn phần registry dùng chung trong MSIX ở thiết lập thông báo của người dùng.
 - [x] Đã nâng cấp 0.2.41 lên 0.2.42, kiểm tra thông báo mẫu, thoát và mở lại trên Windows 11.
-- [ ] Thử thông báo thật từ Telegram, NVIDIA và SuDM, app mới đăng ký lần đầu, game, khóa máy, đổi quyền và bật tắt nguồn khi đang dùng. Chưa phát hành 0.2.42.
+- [x] Phát hành 0.2.42 trên GitHub cá nhân và đối chiếu cả ba tệp tải công khai.
+- [ ] Thử thông báo thật từ Telegram, NVIDIA và SuDM, app mới đăng ký lần đầu, game, khóa máy, đổi quyền và bật tắt nguồn khi đang dùng.
 
 ## Nhật ký 01/01/2027 · Chỉ hiện trên notch · 0.2.42
+
+- Đã đẩy `latest` và tag `v0.2.42` lên `origin`. API GitHub xác nhận đây là bản ổn định mới nhất. Đã kiểm tra SHA-256 của Setup, Portable và SHA256SUMS.txt trên bản nháp rồi tải lại từ đường dẫn công khai. Tất cả đều khớp. Tệp `poni.exe` đang chạy khớp cả hai gói.
 
 - Windows x64 đạt 1.214 bài kiểm thử, 32 bỏ qua. Kiểm tra khóa registry tạm bao gồm giá trị mặc định, bật, tắt, người dùng thay đổi và ứng dụng không lưu lịch sử. Kiểm tra notices, tokens và khoảng trắng đạt. Mô phỏng giao diện đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Không thêm bộ hẹn giờ hoặc luồng nền khi nghỉ. Chưa đo RAM khi nghỉ.
 - Đóng gói bằng SDK cục bộ và NSIS như 0.2.41. Chữ ký MSIX, định danh, quyền và hai bản `poni.exe` khớp SHA-256 `627f9c5e8c096840405eca3fe210e20e6cc24b8cbdc206cc550331e047673324`. Setup 3.879.864 byte, Portable 3.622.833 byte.
