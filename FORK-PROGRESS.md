@@ -4,7 +4,7 @@
 
 **Windows x64 0.2.40.** Nhánh `fix/live-panels-noti` từ `latest` tại `7e57fb7`, mã `7b97e99`. [Setup, Portable và SHA-256](builds/0.2.40/) · [Ghi chú](docs/release-notes/v0.2.40.md).
 
-Bản 0.2.40 đã đóng gói để tích hợp vào `latest` cục bộ. Chưa đẩy lên GitHub. Bản đã phát hành gần nhất là `v0.2.39` tại `6850f40`.
+Đã phát hành [v0.2.40](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.40) trên GitHub cá nhân. Tag trỏ tới `7b97e99`. Hai gói và SHA-256 nằm trong `latest` tại `d2f4963`.
 
 **Còn cần thử** nâng cấp qua Setup, quyền thông báo và mở thẻ thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, Arke, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -85,10 +85,13 @@ Bản 0.2.40 đã đóng gói để tích hợp vào `latest` cục bộ. Chưa 
 ### 0.2.40 · Noti và cập nhật khi đang mở
 
 - [x] Giữ ong Honey cạnh lịch, rút ngắn Noti, cuộn lịch sử, Clear riêng Oyenza, chọn thẻ Windows theo nội dung và ứng dụng gửi.
+- [x] Công bố 0.2.40 là bản ổn định mới nhất và tải lại cả ba tệp công khai để đối chiếu SHA-256.
 - [x] Cập nhật Clipboard, Recommended, Search và Control theo sự kiện. Tôn trọng trình mở thư mục mặc định, giữ chọn tệp cho Explorer.
 - [ ] Nâng cấp bản đang dùng rồi kiểm tra ứng dụng gửi thật, quyền truy cập, Clear sau khi khởi động lại, dán từ cửa sổ khác, thiết bị thật và mở vị trí tệp bằng Arke.
 
 ## Nhật ký 01/01/2027 · Noti và cập nhật khi đang mở · 0.2.40
+
+- Theo yêu cầu của chủ kho, đã đẩy `latest` và tag lên `origin`, kiểm tra SHA-256 của bản nháp, công bố và xác nhận API GitHub trả về 0.2.40 là bản mới nhất. Các tệp tải lại khớp bản đóng gói. Cần thử thông báo tải xong của SuDM bằng Setup. Nếu không ghép được thẻ gốc, mã ứng dụng gửi `SuDM.SuDownloadManager` không có trong AppsFolder trên máy thử và Explorer có thể mở Documents.
 
 - Mã `7b97e99` giữ danh sách thông báo theo ID. Clear lưu mã và thời điểm tạo để không ẩn nhầm thẻ mới. Không gọi thao tác xóa của Windows. Bấm thẻ mở Win+N nếu cần, tìm duy nhất một thẻ phù hợp rồi gọi hành động chính. Nếu không xác định được thì thử mở ứng dụng gửi.
 - Khi người dùng cho phép đã mở và đóng Win+N, kiểm tra cây UI Automation trong ShellExperienceHost và khả năng gọi ListViewItem. Không kích hoạt hay xóa thẻ thật. Đã xác nhận đăng ký mở thư mục của Arke và đăng ký rồi gỡ bộ nhận thay đổi clipboard. Không thay nội dung clipboard thật.
