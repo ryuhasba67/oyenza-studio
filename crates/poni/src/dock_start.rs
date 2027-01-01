@@ -367,8 +367,7 @@ pub(super) fn windows_pins(data: Option<&serde_json::Value>) -> Vec<Tile> {
 
 pub(super) fn load(removed: &[String], added: &[String]) -> Layout {
     let pinned = windows_pins(export().as_ref());
-    let shortcuts = crate::services::search::shortcuts();
-    crate::services::search::refresh_shortcuts(&shortcuts);
+    let shortcuts = crate::services::search::refresh_shortcuts();
     let mut links: Vec<_> = shortcuts
         .into_iter()
         .filter_map(|e| {
@@ -402,28 +401,32 @@ pub(crate) fn invalidate() {
     }
 }
 pub(crate) fn refresh(sink: crate::events::EventSink, options: &DockOptions) {
+    // Always acquire CACHE before NEXT. Repeated shell events during a
+    // scan require only one follow-up with the latest user preferences.
+    static NEXT: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
     let Ok(mut cache) = CACHE.lock() else { return };
+    let mut request = (options.removed_recommendations.clone(), options.added_start_pins.clone());
     if cache.1 {
+        if let Ok(mut pending) = NEXT.lock() { *pending = Some(request); }
         return;
     }
     cache.1 = true;
-    let removed = options.removed_recommendations.clone();
-    let added = options.added_start_pins.clone();
     if std::thread::Builder::new()
         .name("poni-start".into())
         .spawn(move || {
             let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let layout = load(&removed, &added);
-            if com.is_ok() {
-                unsafe {
-                    CoUninitialize();
-                }
-            }
-            if let Ok(mut state) = CACHE.lock() {
+            loop {
+                let layout = load(&request.0, &request.1);
+                let Ok(mut state) = CACHE.lock() else { break };
                 state.0 = Some(Arc::new(layout));
-                state.1 = false;
+                let next = NEXT.lock().ok().and_then(|mut p| p.take());
+                state.1 = next.is_some();
+                drop(state);
+                sink.send(crate::events::AppEvent::DockStartReady);
+                let Some(next) = next else { break };
+                request = next;
             }
-            sink.send(crate::events::AppEvent::DockStartReady);
+            if com.is_ok() { unsafe { CoUninitialize(); } }
         })
         .is_err()
     {

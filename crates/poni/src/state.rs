@@ -135,7 +135,7 @@ pub enum NoticeAction {
     OpenUpdate,
     /// Open the app another app's notification came from (its
     /// AppUserModelID; Notifications). The island stays closed.
-    OpenApp(String),
+    OpenNotification(u32),
 }
 
 /// A one-click action shown as a small pill inside a notice (doesn't expand).
@@ -320,6 +320,8 @@ pub struct PageUiState {
     pub task_input: String,
     #[cfg(windows)]
     pub clips: crate::pages::clips::History,
+    pub notification_scroll: f32,
+    pub notification_motion: crate::pages::ScrollMotion,
     pub font_status: crate::fonts::Status,
     pub search_input: String,
     pub search_focus: bool,

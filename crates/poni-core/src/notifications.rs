@@ -31,6 +31,8 @@ pub const PHONE_LINK: Color = Color::hex(0x0078D4);
 /// One notification, as Windows describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
+    /// Windows creation time distinguishes a reused notification id.
+    pub created: i64,
     /// The app's AppUserModelID ("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App").
     pub app_id: String,
     /// The app's name as Windows shows it ("WhatsApp").
@@ -51,6 +53,9 @@ pub struct AppChoice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {
+    /// Local dismissals. Never persist a sender or message body here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cleared: Vec<(u32, i64)>,
     /// Show who a message is from. Off: the app's name, and Show for the rest.
     pub who: bool,
     /// Show the message itself. Off: it waits for Show.
@@ -62,7 +67,7 @@ pub struct NotificationSettings {
 
 impl Default for NotificationSettings {
     fn default() -> Self {
-        Self { who: true, text: true, apps: Vec::new() }
+        Self { who: true, text: true, apps: Vec::new(), cleared: Vec::new() }
     }
 }
 
@@ -219,7 +224,7 @@ mod tests {
     const OUTLOOK: &str = "Microsoft.Office.OUTLOOK.EXE.15";
 
     fn seen(app_id: &str, app: &str, lines: &[&str]) -> Seen {
-        Seen { app_id: app_id.into(), app: app.into(), lines: lines.iter().map(|l| l.to_string()).collect() }
+        Seen { created: 0, app_id: app_id.into(), app: app.into(), lines: lines.iter().map(|l| l.to_string()).collect() }
     }
 
     #[test]
@@ -317,10 +322,14 @@ mod tests {
         let mut s = NotificationSettings::default();
         s.remember(WA, "WhatsApp");
         s.text = false;
+        s.cleared.push((42, 1234567));
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<NotificationSettings>(&json).unwrap(), s);
         let old: NotificationSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old, NotificationSettings::default());
-        assert!(old.who && old.text && old.apps.is_empty());
+        assert!(old.who && old.text && old.apps.is_empty() && old.cleared.is_empty());
+        let loaded: NotificationSettings = serde_json::from_str(&json).unwrap();
+        assert!(loaded.cleared.contains(&(42, 1234567)));
+        assert!(!loaded.cleared.contains(&(42, 1234568)));
     }
 }

@@ -5,6 +5,7 @@ use std::sync::{RwLock, Mutex, OnceLock};
 use crate::events::{AppEvent, EventSink};
 
 mod index;
+pub mod watch;
 pub use index::{selection, Entry, Kind};
 use index::{FileSearch, Index};
 
@@ -77,21 +78,32 @@ pub fn connect(sink: EventSink) {
 
 /// Search and Start refresh on open, never on a timer.
 pub fn start(sink: EventSink) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static BUSY: AtomicBool = AtomicBool::new(false);
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // Zero is idle, one running, two running with a newer request.
+    static WORK: AtomicU8 = AtomicU8::new(0);
     connect(sink);
-    if BUSY.swap(true, Ordering::AcqRel) { return; }
+    if WORK.swap(2, Ordering::AcqRel) != 0 { return; }
     if std::thread::Builder::new().name("poni-search-index".into()).spawn(|| {
         let _com = crate::services::http::MtaGuard::new();
-        refresh_shortcuts(&shortcuts());
-        BUSY.store(false, Ordering::Release);
-    }).is_err() { BUSY.store(false, Ordering::Release); }
+        loop {
+            WORK.store(1, Ordering::Release);
+            refresh_shortcuts();
+            if WORK.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() { break; }
+        }
+    }).is_err() { WORK.store(0, Ordering::Release); }
 }
 
-pub(crate) fn refresh_shortcuts(links: &[Entry]) {
-    // A simultaneous Start/Search open needs only one Shell enumeration.
+pub(crate) fn refresh_shortcuts() -> Vec<Entry> {
+    // Both callers run on workers. Serialize reading and publishing so an
+    // older shortcut scan can never overwrite a newer one.
     static REFRESH: Mutex<()> = Mutex::new(());
-    let Ok(_guard) = REFRESH.try_lock() else { return };
+    let _guard = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    let links = shortcuts();
+    publish_shortcuts(&links);
+    links
+}
+
+fn publish_shortcuts(links: &[Entry]) {
     let installed = crate::dock_pins::installed_apps();
     if installed.is_none() && INDEX.read().is_ok_and(|index| !index.is_empty()) {
         return; // Explorer can be unavailable while restarting.
@@ -110,13 +122,14 @@ pub(crate) fn refresh_shortcuts(links: &[Entry]) {
     if let Some(sink) = SINK.get() { sink.send(AppEvent::AppsReady); }
 }
 
+fn program_dirs() -> impl Iterator<Item = std::path::PathBuf> {
+    ["ProgramData", "APPDATA"].into_iter().filter_map(std::env::var_os)
+        .map(|base| Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs"))
+}
+
 pub(crate) fn shortcuts() -> Vec<Entry> {
     let mut found = Vec::new();
-    for var in ["ProgramData", "APPDATA"] {
-        if let Some(base) = std::env::var_os(var) {
-            scan(&Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs"), 0, &mut found);
-        }
-    }
+    for dir in program_dirs() { scan(&dir, 0, &mut found); }
     found
 }
 
@@ -177,7 +190,7 @@ pub(crate) fn seed_test_apps() {
 
 #[cfg(test)]
 pub(crate) fn index_for_test() {
-    refresh_shortcuts(&shortcuts());
+    refresh_shortcuts();
 }
 
 pub fn apps(text: &str) -> Vec<Entry> {

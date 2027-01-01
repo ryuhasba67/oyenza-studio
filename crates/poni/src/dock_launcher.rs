@@ -223,7 +223,8 @@ impl Menu {
         }
         let Some(latest) = dock_start::snapshot() else { return };
         if s.layout.as_ref().is_some_and(|old| Arc::ptr_eq(old, &latest)
-            || (Tile::same_pins(&old.pinned, &latest.pinned) && Tile::same_pins(&old.recent, &latest.recent))) {
+            || (Tile::same_pins(&old.pinned, &latest.pinned) && Tile::same_pins(&old.recent, &latest.recent)
+                && Tile::same_pins(&old.local, &latest.local))) {
             return;
         }
         // The cache may predate an Explorer pin. Update this open menu as soon

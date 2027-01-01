@@ -69,6 +69,7 @@ impl Drop for AudioService {
 enum Msg {
     /// The default render endpoint (console or multimedia role) changed.
     DefaultChanged,
+    DevicesChanged,
     Shutdown,
 }
 
@@ -144,14 +145,17 @@ struct DeviceClient {
 
 impl IMMNotificationClient_Impl for DeviceClient_Impl {
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
     fn OnDeviceRemoved(&self, _id: &PCWSTR) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
@@ -246,10 +250,12 @@ fn worker(sink: EventSink, rx: Receiver<Msg>, client_tx: Sender<Msg>) {
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Shutdown => break,
-            Msg::DefaultChanged => {
+            Msg::DevicesChanged | Msg::DefaultChanged => {
+                let mut rebind_default = matches!(msg, Msg::DefaultChanged);
                 // One switch fires once per role; handle the burst once.
                 let mut shutdown = false;
                 while let Ok(m) = rx.try_recv() {
+                    rebind_default |= matches!(m, Msg::DefaultChanged);
                     if matches!(m, Msg::Shutdown) {
                         shutdown = true;
                         break;
@@ -258,7 +264,8 @@ fn worker(sink: EventSink, rx: Receiver<Msg>, client_tx: Sender<Msg>) {
                 if shutdown {
                     break;
                 }
-                binding = rebind(&enumerator, &gate, binding);
+                if rebind_default { binding = rebind(&enumerator, &gate, binding); }
+                gate.sink.send(AppEvent::AudioDevicesChanged);
             }
         }
     }

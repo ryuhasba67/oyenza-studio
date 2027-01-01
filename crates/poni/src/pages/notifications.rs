@@ -1,4 +1,4 @@
-//! The bell shows the five most recent Windows notifications in memory.
+//! The bell shows Windows notifications in a bounded scrolling viewport.
 //! Advanced settings owns listener permissions and pop-up filters.
 use crate::commands::{Command, NotifyCmd};
 use crate::gfx::{TextStyle, Weight};
@@ -27,7 +27,7 @@ const MIN_ROWS: usize = 2;
 /// The island's notice for one notification (None: it has no words): who
 /// it's from and the message, or Show for what the person keeps hidden, as
 /// in a Money in notice; Open, or a click on it, opens the app.
-pub fn message_notice(seen: &Seen, choices: &NotificationSettings, accent: Color, now: f64) -> Option<Notice> {
+pub fn message_notice(id: u32, seen: &Seen, choices: &NotificationSettings, accent: Color, now: f64) -> Option<Notice> {
     let said = notifications::compose(seen, choices.who, choices.text)?;
     Some(Notice {
         icon: Icon::Message,
@@ -36,7 +36,7 @@ pub fn message_notice(seen: &Seen, choices: &NotificationSettings, accent: Color
         title_dim: said.title_dim,
         subtitle: said.subtitle,
         until: now + notifications::NOTICE_S,
-        action: Some(NoticeAction::OpenApp(seen.app_id.clone())),
+        action: Some(NoticeAction::OpenNotification(id)),
         inline: Some(if said.reveal.is_some() { InlineAction::ShowAmount } else { InlineAction::Open }),
         reveal: said.reveal,
     })
@@ -67,8 +67,9 @@ fn access_look(access: NotifyAccess) -> (&'static str, Vec<Button>) {
 }
 
 pub fn notice_icon(st: &AppState, notice: &Notice) -> Option<crate::gfx::Image> {
-    let Some(NoticeAction::OpenApp(id)) = &notice.action else { return None };
-    app_icon(st, id)
+    let Some(NoticeAction::OpenNotification(id)) = &notice.action else { return None };
+    let (_, seen, image) = st.recent_notifications.iter().find(|entry| entry.0 == *id)?;
+    image.clone().or_else(|| app_icon(st, &seen.app_id))
 }
 
 fn app_icon(st: &AppState, id: &str) -> Option<crate::gfx::Image> {
@@ -78,7 +79,7 @@ fn app_icon(st: &AppState, id: &str) -> Option<crate::gfx::Image> {
 }
 
 pub fn height(st: &AppState) -> f32 {
-    48.0 * st.recent_notifications.len().clamp(2, 5) as f32
+    (36.0 + 48.0 * st.recent_notifications.len() as f32).clamp(96.0, 228.0)
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -88,14 +89,37 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             else { "No recent notifications" };
         ui.c.icon(Icon::Bell, Rect::new(area.center().x - 11.0, area.y + 18.0, 22.0, 22.0), st.accent);
         ui.c.text(hint, Rect::new(area.x, area.y + 46.0, area.w, 30.0), &TextStyle::footnote().center().color(palette::TEXT_DIM));
+        st.ui.notification_scroll = 0.0;
+        st.ui.notification_motion = Default::default();
+        return;
     }
+    let count = st.recent_notifications.len();
+    let clear = Rect::new(area.right() - 74.0, area.y, 74.0, PILL_SMALL);
+    ui.c.text(&format!("Notifications  ·  {count}"), Rect::new(area.x + 4.0, area.y, area.w - 84.0, clear.h),
+        &TextStyle::body().weight(Weight::Semibold));
+    let resp = ui.pill(wid("noti.clear"), clear, "Clear", Some(Icon::Trash), PillStyle::Utility);
+    if resp.hovered { super::action_tip(ui, clear, "Clear only in Oyenza"); }
+    if resp.clicked {
+        st.cmd(Command::Notify(NotifyCmd::Clear));
+    }
+    let list = Rect::new(area.x, area.y + 36.0, area.w, (area.h - 36.0).max(0.0));
+    let max = (count as f32 * 48.0 - list.h).max(0.0);
+    let target = (st.ui.notification_scroll - ui.wheel_in(list) * 48.0).clamp(0.0, max);
+    st.ui.notification_scroll = target;
+    let offset = st.ui.notification_motion.offset(ui, target, max, ui.input.still);
+    let mut open = None;
+    ui.c.clip(list);
     let choices = &st.settings.notifications;
-    for (i, (id, seen, _)) in st.recent_notifications.iter().take(5).enumerate() {
-        let r = Rect::new(area.x, area.y + i as f32 * 48.0, area.w, 44.0);
-        let (resp, fx) = ui.action(wid_n("recent", *id as u64), r);
+    for (i, (id, seen, image)) in st.recent_notifications.iter().enumerate().skip((offset / 48.0) as usize) {
+        let r = Rect::new(list.x, list.y + i as f32 * 48.0 - offset, list.w - if max > 0.0 { 7.0 } else { 0.0 }, 44.0);
+        if r.y >= list.bottom() { break; }
+        if r.bottom() <= list.y { continue; }
+        let y = r.y.max(list.y);
+        let hit = Rect::new(r.x, y, r.w, r.bottom().min(list.bottom()) - y);
+        let (resp, fx) = ui.action(wid_n("recent", *id as u64), hit);
         ui.c.fill_rrect(fx.surface(r), 11.0, fx.tint(palette::SURFACE_HOVER, st.accent.with_alpha(0.15), st.accent.with_alpha(0.24)));
         let icon = fx.icon(Rect::new(r.x + 10.0, r.y + 8.0, 28.0, 28.0));
-        if let Some(image) = app_icon(st, &seen.app_id) { ui.c.image(&image, icon, 6.0); }
+        if let Some(image) = image.clone().or_else(|| app_icon(st, &seen.app_id)) { ui.c.image(&image, icon, 6.0); }
         else { ui.c.icon(Icon::Message, icon.inset(4.0, 4.0), st.accent); }
         let said = notifications::compose(seen, choices.who, choices.text);
         let title = match &said {
@@ -106,8 +130,15 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         let body = said.as_ref().map_or("", |s| s.subtitle.as_str());
         ui.c.text(&title, Rect::new(r.x + 50.0, r.y + 3.0, r.w - 64.0, 20.0), &TextStyle::body().weight(Weight::Semibold));
         ui.c.text(body, Rect::new(r.x + 50.0, r.y + 23.0, r.w - 64.0, 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
-        if resp.clicked { crate::shell::open_app(&seen.app_id); }
+        if resp.clicked { open = Some(*id); }
     }
+    if max > 0.0 {
+        let k = list.h / (list.h + max);
+        let h = (list.h * k).max(14.0).min(list.h);
+        ui.c.fill_rrect(Rect::new(list.right() - 3.0, list.y + offset / max * (list.h - h), 2.0, h), 1.0, palette::TEXT_FAINT);
+    }
+    ui.c.unclip();
+    if let Some(id) = open { st.cmd(Command::Notify(NotifyCmd::Open(id))); }
 }
 
 pub fn draw_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -199,10 +230,52 @@ mod tests {
         assert_eq!(settings_height(&st), ROWS_Y + MIN_ROWS as f32 * ROW_H);
         for i in 0..10 {
             st.settings.notifications.remember(&format!("App.{i}"), &format!("App {i}"));
-            st.recent_notifications.push((i, Seen { app_id: i.to_string(), app: "Test".into(), lines: vec![] }, None));
+            st.recent_notifications.push((i, Seen { created: 0, app_id: i.to_string(), app: "Test".into(), lines: vec![] }, None));
         }
         assert_eq!(settings_height(&st), ROWS_Y + 10.0 * ROW_H);
-        assert_eq!(height(&st), 240.0);
+        assert_eq!(height(&st), 228.0);
+    }
+
+    #[test]
+    #[ignore = "uses the Windows software renderer"]
+    fn scrolling_and_clear_keep_separate_hit_targets() {
+        use crate::ui::{Hit, Input, MouseButton};
+        use windows::Win32::Foundation::{HWND, RECT};
+        for dpi in [96, 120, 144, 192] {
+            let mut gfx = crate::gfx::Gfx::new(dpi as f32, HWND::default()).unwrap().software_only();
+            let (w, h) = (480 * dpi / 96, 256 * dpi / 96);
+            gfx.set_surface(w, h).unwrap();
+            let bounds = RECT { left: 0, top: 0, right: w, bottom: h };
+            let mut st = AppState::new(Default::default(), Default::default());
+            for i in 1..=20 {
+                st.recent_notifications.push((i, Seen { created: i.into(), app_id: "Test".into(),
+                    app: "Test".into(), lines: vec![format!("Notice {i}")] }, None));
+            }
+            let mut input = Input::default();
+            let mut hits = Vec::<Hit>::new();
+            for frame in 0..3 {
+                input.still = true;
+                if frame == 0 {
+                    input.mouse = Some(Point::new(100.0, 110.0));
+                    input.wheel = -100.0;
+                } else {
+                    let target = if frame == 1 { wid_n("recent", 20) } else { wid("noti.clear") };
+                    input.mouse = Some(hits.iter().find(|h| h.id == target).unwrap().rect.center());
+                    input.clicked = Some((target, MouseButton::Left));
+                }
+                hits.clear();
+                let mut canvas = gfx.begin(bounds).unwrap();
+                let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, frame as f64);
+                draw(&mut ui, &mut st, Rect::new(8.0, 8.0, 464.0, 228.0));
+                gfx.end().unwrap();
+                assert_eq!(st.ui.notification_scroll, 768.0);
+                assert!(hits.iter().filter(|h| h.id != wid("noti.clear")).all(|h| h.rect.y >= 44.0 && h.rect.bottom() <= 236.0));
+                if frame == 1 { assert_eq!(st.cmds, [Command::Notify(NotifyCmd::Open(20))]); }
+                if frame == 2 { assert_eq!(st.cmds, [Command::Notify(NotifyCmd::Clear)]); }
+                st.cmds.clear();
+                input.end_frame();
+            }
+        }
     }
 
     #[test]

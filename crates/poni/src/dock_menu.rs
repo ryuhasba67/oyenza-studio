@@ -1076,7 +1076,7 @@ impl DockWindow {
         match choice {
             Choice::Account => launcher::Tool::Settings("yourinfo").run(),
             Choice::Downloads => {
-                let _ = std::process::Command::new("explorer.exe").arg("shell:Downloads").spawn();
+                crate::shell::open(&crate::paths::media_downloads_dir().to_string_lossy());
             }
             Choice::Tool(tool) => tool.run(),
             Choice::Recycle => dock_bin::open(),

@@ -1,4 +1,4 @@
-//! Windows history is read on demand. Only explicit pins survive closing the page.
+//! Listen only while the tab is open. Only explicit pins survive closing it.
 mod pins;
 
 use crate::commands::Command;
@@ -11,6 +11,7 @@ use crate::ui::{wid, wid_n, Ui};
 use pins::Content;
 use poni_core::geom::{palette, Rect};
 use std::path::PathBuf;
+use windows::Foundation::{EventHandler, EventRegistrationToken};
 use windows::ApplicationModel::DataTransfer::{
     Clipboard, ClipboardContentOptions, ClipboardHistoryItem, ClipboardHistoryItemsResultStatus,
     DataPackage, SetHistoryItemAsContentStatus,
@@ -18,6 +19,40 @@ use windows::ApplicationModel::DataTransfer::{
 
 const HISTORY_OFF: &str = "Open Windows Settings to enable clipboard history";
 const UNAVAILABLE: &str = "Clipboard unavailable. Open Windows clipboard settings";
+
+pub struct Watch {
+    hwnd: windows::Win32::Foundation::HWND,
+    history: Option<EventRegistrationToken>,
+    enabled: Option<EventRegistrationToken>,
+    content: Option<EventRegistrationToken>,
+}
+
+impl Watch {
+    pub fn new(hwnd: windows::Win32::Foundation::HWND, sink: EventSink) -> Self {
+        // WM_CLIPBOARDUPDATE also works while another window owns focus.
+        let _ = unsafe { windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd) };
+        let notify = |sink: EventSink| move || sink.send(AppEvent::ClipboardChanged);
+        let change = notify(sink.clone());
+        let history = Clipboard::HistoryChanged(&EventHandler::new(move |_, _| { change(); Ok(()) })).ok();
+        let change = notify(sink.clone());
+        let enabled = Clipboard::HistoryEnabledChanged(&EventHandler::new(move |_, _| { change(); Ok(()) })).ok();
+        // ContentChanged may precede the history commit. Prefer HistoryChanged
+        // so a copy never replaces the list with a pre-commit snapshot.
+        let content = if history.is_none() {
+            Clipboard::ContentChanged(&EventHandler::new(move |_, _| { sink.send(AppEvent::ClipboardChanged); Ok(()) })).ok()
+        } else { None };
+        Self { hwnd, history, enabled, content }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::System::DataExchange::RemoveClipboardFormatListener(self.hwnd) };
+        if let Some(token) = self.history.take() { let _ = Clipboard::RemoveHistoryChanged(token); }
+        if let Some(token) = self.enabled.take() { let _ = Clipboard::RemoveHistoryEnabledChanged(token); }
+        if let Some(token) = self.content.take() { let _ = Clipboard::RemoveContentChanged(token); }
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Source {
@@ -64,6 +99,8 @@ pub struct History {
     error: &'static str,
     saving: bool,
     pasting: bool,
+    reading: bool,
+    dirty: bool,
     query: String,
     scroll: f32,
     motion: super::ScrollMotion,
@@ -97,32 +134,49 @@ impl History {
             return;
         }
         self.status = "Reading clipboard…";
-        self.items.clear();
+        self.reading = true;
+        self.dirty = false;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
+        let previous = self.items.clone();
         if !worker("poni-win-v", move || {
-            // Pins are usable even before Windows replies, or when history is off.
-            let (pins, failed) = read_pins(&pins::dir());
-            if !pins.is_empty() || failed {
-                sink.send(AppEvent::Clips(generation, pins, "Reading clipboard…", failed));
-            }
-            let mut clips = Vec::new();
-            let status = read_windows(&mut clips).unwrap_or(UNAVAILABLE);
-            sink.send(AppEvent::Clips(generation, clips, status, false));
+            let (mut clips, failed) = read_pins(&pins::dir());
+            let status = read_windows(&mut clips, previous).unwrap_or(UNAVAILABLE);
+            sink.send(AppEvent::Clips(generation, clips, status, failed));
         }) {
+            self.reading = false;
             self.status = "Unable to read the clipboard";
+        }
+    }
+
+    pub fn changed(&mut self) {
+        self.dirty = self.loaded;
+    }
+
+    pub fn refresh_if_needed(&mut self, sink: &EventSink) {
+        if self.loaded && self.dirty && !self.reading && !self.saving && !self.pasting {
+            self.load(sink.clone());
         }
     }
 
     pub fn append(&mut self, generation: u64, items: Vec<Clip>, status: &'static str, failed: bool) -> bool {
         if !self.loaded || generation != self.generation { return false; }
+        self.reading = false;
+        if self.saving || self.pasting { self.dirty = true; }
+        if self.dirty { return false; }
         self.status = status;
         if failed { self.error = "Some saved pins could not be read"; }
+        let mut fresh = Vec::<Clip>::with_capacity(items.len());
         for clip in items {
-            if clip.pinned() || !self.items.iter().any(|c| c.key == clip.key) {
-                self.items.push(clip);
+            if !fresh.iter().any(|c| c.key == clip.key) {
+                fresh.push(clip);
             }
         }
+        if self.items.iter().map(|c| c.key).ne(fresh.iter().map(|c| c.key)) {
+            self.scroll = 0.0;
+            self.motion = Default::default();
+        }
+        self.items = fresh;
         true
     }
 
@@ -138,7 +192,7 @@ impl History {
         self.saving = false;
         if !self.loaded { return; }
         if !ok { self.error = "Could not update pin. Try again."; }
-        if ok || self.items.is_empty() {
+        if ok || self.items.is_empty() || self.dirty {
             self.scroll = 0.0;
             self.motion = Default::default();
             self.load(sink);
@@ -199,13 +253,23 @@ fn read_pins(root: &std::path::Path) -> (Vec<Clip>, bool) {
     (clips, failed)
 }
 
-fn read_windows(clips: &mut Vec<Clip>) -> windows::core::Result<&'static str> {
+fn read_windows(clips: &mut Vec<Clip>, previous: Vec<Clip>) -> windows::core::Result<&'static str> {
     let result = crate::services::media::clipboard_result(&Clipboard::GetHistoryItemsAsync()?)?;
     if result.Status()? != ClipboardHistoryItemsResultStatus::Success {
         return Ok(HISTORY_OFF);
     }
+    // Reuse decoded previews by immutable Windows history id. Copying a
+    // short text should not decode every screenshot in the list again.
+    let mut known: std::collections::HashMap<_, _> = previous.into_iter().filter_map(|clip| {
+        let Source::Windows(old) = &clip.source else { return None };
+        let id = old.Id().ok()?;
+        (!id.is_empty()).then_some((id, clip))
+    }).collect();
     for item in result.Items()?.into_iter().take(25) {
-        if let Some(data) = Content::read(&item) {
+        if let Some(mut clip) = item.Id().ok().and_then(|id| known.remove(&id)) {
+            clip.source = Source::Windows(item);
+            clips.push(clip);
+        } else if let Some(data) = Content::read(&item) {
             clips.push(Clip::new(Source::Windows(item), data));
         }
     }
@@ -219,8 +283,7 @@ fn saved_rows_survive_disabled_history_and_ignore_late_replies() {
         text: "a".repeat(4097), bitmap: vec![],
     });
     let generation = h.generation;
-    assert!(h.append(generation, vec![pin.clone()], "", false));
-    assert!(h.append(generation, vec![], HISTORY_OFF, false));
+    assert!(h.append(generation, vec![pin.clone()], HISTORY_OFF, false));
     assert_eq!(h.items[0].text.len(), 4096);
     assert_ne!(h.items[0].key, Content { text: h.items[0].text.clone(), bitmap: vec![] }.key());
     h.saving = true;
@@ -229,6 +292,26 @@ fn saved_rows_survive_disabled_history_and_ignore_late_replies() {
     h.loaded = true;
     assert!(!h.append(generation, vec![pin], "stale", true));
     assert!(h.items.is_empty() && h.error.is_empty());
+}
+
+#[test]
+fn live_copy_keeps_search_replaces_rows_and_coalesces_stale_reads() {
+    let mut h = History { loaded: true, query: "note".into(), ..Default::default() };
+    let clip = |s: &str| Clip::new(Source::Pin("saved.pin".into()), Content { text: s.into(), bitmap: vec![] });
+    assert!(h.append(0, vec![clip("old")], "", false));
+    h.reading = true;
+    h.changed();
+    h.changed();
+    assert!(!h.append(0, vec![clip("stale")], "", false));
+    assert!(h.dirty && !h.reading);
+    assert_eq!(h.items[0].text, "old");
+    h.dirty = false;
+    assert!(h.append(0, vec![clip("note"), clip("note")], "", false));
+    assert_eq!(h.items.len(), 1);
+    assert_eq!(h.items[0].text, "note");
+    assert_eq!(h.query, "note");
+    assert!(h.append(0, vec![], HISTORY_OFF, false));
+    assert!(h.items.is_empty());
 }
 
 #[test]

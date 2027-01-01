@@ -205,7 +205,20 @@ pub(crate) fn app_id_ok(id: &str) -> bool {
         && id.chars().all(allowed)
 }
 
-/// Show a file selected in Explorer (asynchronously).
+fn external_folder_handler() -> bool {
+    use windows::Win32::System::Registry::*;
+    let mut buf = [0u16; 2048];
+    let mut size = size_of_val(&buf) as u32;
+    let status = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("Folder\\shell\\open\\command"), None,
+        RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    if status.is_err() { return false; }
+    let command = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+    let command = command.trim().to_ascii_lowercase();
+    !command.is_empty() && !command.contains("explorer.exe")
+}
+
+/// Preserve Explorer selection on stock Windows. A replacement owns the
+/// folder open verb, but need not support Explorer's /select command line.
 pub fn reveal(path: &str) {
     match classify(path) {
         Ok(Target::Path) => {}
@@ -223,6 +236,13 @@ pub fn reveal(path: &str) {
         if std::fs::metadata(&path).is_err() {
             crate::pwarn!("reveal refused (not found): {}", for_log(&path));
             return;
+        }
+        if external_folder_handler() {
+            let file = std::path::Path::new(&path);
+            let folder = if file.is_dir() { file } else { file.parent().unwrap_or(file) };
+            let target = HSTRING::from(folder.as_os_str());
+            let opened = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
+            if (opened.0 as isize) > 32 { return; }
         }
         // `classify` rejected quotes, so the path cannot end the argument early.
         let args = HSTRING::from(format!("/select,\"{path}\""));

@@ -725,6 +725,7 @@ fn fake_agenda(st: &AppState, scene: Scene) -> Option<poni_core::agenda::Answer>
 /// reads no notifications).
 fn sample_message() -> poni_core::notifications::Seen {
     poni_core::notifications::Seen {
+        created: 0,
         app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
         app: "WhatsApp".into(),
         lines: vec!["Mom".into(), "Dinner at 7 tonight?".into()],
@@ -762,6 +763,8 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
             ("Telegram.TelegramDesktop", "Telegram"),
             ("Microsoft.YourPhone_8wekyb3d8bbwe!App", "Phone Link"),
             ("Microsoft.Office.OUTLOOK.EXE.15", "Outlook"),
+            ("Example.Calendar", "Calendar"),
+            ("Example.Chat", "Chat"),
         ] {
             n.remember(id, name);
             let seen = poni_core::notifications::Seen { app_id: id.into(), app: name.into(), ..sample_message() };
@@ -2930,7 +2933,7 @@ impl SelfTest {
                     message.app_id = "Telegram.TelegramDesktop".into();
                     message.app = "Telegram".into();
                 }
-                crate::pages::notifications::message_notice(&message, &choices, st.accent, now).map(|n| Notice { until, ..n })
+                crate::pages::notifications::message_notice(0, &message, &choices, st.accent, now).map(|n| Notice { until, ..n })
             }
             Scene::OyenzaBill => Some(Notice {
                 icon: Icon::Calendar,

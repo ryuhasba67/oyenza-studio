@@ -78,6 +78,8 @@ pub enum OyenzaCmd {
 /// Requests for Notifications (`services::notifications`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyCmd {
+    Open(u32),
+    Clear,
     /// Ask Windows to let the island read notifications (its question).
     Ask,
     /// Look again at what Windows allows: the page opened, and the person

@@ -45,6 +45,7 @@ pub enum Cmd {
     ToggleMic,
     Mix(String, Option<f32>),
     Refresh,
+    WatchRadios,
     SetVolume(f32),
     ToggleMute,
     SetDevice(String),
@@ -86,10 +87,10 @@ pub fn send(cmd: Cmd) {
                 }
             };
             // Keep the newest slider position without discarding another session's command.
-            while matches!(cmd, Cmd::SetVolume(_) | Cmd::Mix(_, Some(_))) {
+            while matches!(cmd, Cmd::SetVolume(_) | Cmd::Mix(_, Some(_)) | Cmd::Refresh) {
                 let Ok(next) = rx.try_recv() else { break };
                 let same = match (&cmd, &next) {
-                    (Cmd::SetVolume(_), Cmd::SetVolume(_)) => true,
+                    (Cmd::SetVolume(_), Cmd::SetVolume(_)) | (Cmd::Refresh, Cmd::Refresh) => true,
                     (Cmd::Mix(a, Some(_)), Cmd::Mix(b, Some(_))) => a == b,
                     _ => false,
                 };
@@ -113,6 +114,18 @@ fn apply(cmd: &Cmd, sink: &EventSink) {
 fn run(cmd: &Cmd, sink: &EventSink) -> windows::core::Result<()> {
     match cmd {
         Cmd::Refresh => {}
+        Cmd::WatchRadios => {
+            let mut watch = RadioWatch(Vec::new());
+            for radio in radios().unwrap_or_default() {
+                let sink = sink.clone();
+                let handler = windows::Foundation::TypedEventHandler::new(move |_, _| {
+                    sink.send(AppEvent::AudioDevicesChanged);
+                    Ok(())
+                });
+                if let Ok(token) = radio.StateChanged(&handler) { watch.0.push((radio, token)); }
+            }
+            sink.send(AppEvent::RadioWatch(watch));
+        }
         Cmd::Step(up) => unsafe {
             let e = endpoint()?;
             if *up { e.VolumeStepUp(std::ptr::null())?; }
@@ -258,8 +271,14 @@ fn toggle(kind: RadioKind) -> windows::core::Result<()> {
     Ok(())
 }
 
-fn radio_on(kind: RadioKind) -> Option<bool> {
-    let all = radios().ok()?;
+pub struct RadioWatch(Vec<(Radio, windows::Foundation::EventRegistrationToken)>);
+impl Drop for RadioWatch {
+    fn drop(&mut self) {
+        for (radio, token) in self.0.drain(..) { let _ = radio.RemoveStateChanged(token); }
+    }
+}
+
+fn radio_on(all: &[Radio], kind: RadioKind) -> Option<bool> {
     let mut mine = all.iter().filter(|r| r.Kind().is_ok_and(|k| k == kind));
     mine.next().map(|r| r.State().is_ok_and(|s| s == RadioState::On))
 }
@@ -300,5 +319,6 @@ fn state() -> ControlState {
         let name = if pid == 0 { "System sounds".into() } else { super::sysmon::app_name(pid).unwrap_or_else(|| format!("App {pid}")) };
         unsafe { Some(Session { id, name, level: volume.GetMasterVolume().ok()?, muted: volume.GetMute().ok()?.as_bool() }) }
     }).collect();
-    ControlState { mic_muted, sessions, devices: devices(), wifi: radio_on(RadioKind::WiFi), bluetooth: radio_on(RadioKind::Bluetooth) }
+    let all = radios().unwrap_or_default();
+    ControlState { mic_muted, sessions, devices: devices(), wifi: radio_on(&all, RadioKind::WiFi), bluetooth: radio_on(&all, RadioKind::Bluetooth) }
 }

@@ -203,6 +203,10 @@ impl PageKind {
         }
     }
 
+    fn tab_label(self) -> &'static str {
+        if self == Self::Notifications { "Noti" } else { self.title() }
+    }
+
     pub fn icon(self) -> Icon {
         match self {
             PageKind::Media => Icon::Music,
@@ -527,15 +531,15 @@ pub(crate) struct Tip {
 }
 
 /// Tab slots (x, width) of `tabs`, with `active` showing its label.
-fn tab_layout(ui: &mut Ui, area: Rect, tabs: &[PageKind], active: PageKind, label_st: &TextStyle, scale: f32) -> Vec<(f32, f32)> {
+fn tab_layout(ui: &mut Ui, area: Rect, tabs: &[PageKind], active: PageKind, label_st: &TextStyle, scale: f32, slot_w: f32) -> Vec<(f32, f32)> {
     let mut x = area.x;
-    let available = area.w - (tabs.len() - 1) as f32 * (TAB_W + TAB_GAP);
+    let available = area.w - (tabs.len() - 1) as f32 * (slot_w + TAB_GAP);
     tabs.iter()
         .map(|&p| {
             let w = if p == active {
-                let label = TAB_LABEL_X + ui.c.measure(p.title(), label_st, 200.0).0 + TAB_LABEL_END;
-                if label <= available { snap(label, scale) } else { TAB_W }
-            } else { TAB_W };
+                let label = TAB_LABEL_X + ui.c.measure(p.tab_label(), label_st, 200.0).0 + TAB_LABEL_END;
+                if label <= available { snap(label, scale) } else { slot_w }
+            } else { slot_w };
             let slot = (snap(x, scale), w);
             x += w + TAB_GAP;
             slot
@@ -575,9 +579,26 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let gear_r = Rect::new(snap(r.right() - 4.0 - GEAR, scale), cy - GEAR / 2.0, GEAR, GEAR);
     let pin_r = Rect::new(snap(gear_r.x - GEAR_GAP - PIN, scale), cy - PIN / 2.0, PIN, PIN);
     let hide_r = Rect::new(snap(pin_r.x - GEAR_GAP - PIN, scale), cy - PIN / 2.0, PIN, PIN);
+    let right = hide_r.x - PIN_GAP;
+    let time = fmt_clock(&st.local, st.settings.use_24h);
+    let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
+    let tw = ui.c.measure(&time, &time_st, 200.0).0;
+    let date = fmt_date_short(&st.local);
+    let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
+    let dw = ui.c.measure(&date, &date_st, 200.0).0;
+    let date_left = right - tw - DATE_GAP - dw;
+    let honey = st.settings.theme == poni_core::settings::Theme::Honey;
+    let gap = if honey { 15.0 } else { OYEN_GAP };
+    let room = if honey { OYEN_W + gap + 12.0 } else { 8.0 };
+    // Keep the bee and date in place across page switches. Tighten only
+    // inactive Honey slots on crowded headers, never below 24 DIPs.
+    let slot_w = if honey && row.len() > 1 {
+        let free = date_left - r.x - room - 86.0;
+        (free / (row.len() - 1) as f32 - TAB_GAP).floor().clamp(24.0, TAB_W)
+    } else { TAB_W };
     let area = Rect { w: hide_r.x - r.x - 8.0, ..r };
-    let lay_from = tab_layout(ui, area, &row, from, &label_st, scale);
-    let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, area, &row, page, &label_st, scale) };
+    let lay_from = tab_layout(ui, area, &row, from, &label_st, scale, slot_w);
+    let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, area, &row, page, &label_st, scale, slot_w) };
     let mut tabs: Vec<Rect> =
         (0..row.len()).map(|i| Rect::new(lerp(lay_from[i].0, lay_to[i].0, e), cy - TAB_H / 2.0, lerp(lay_from[i].1, lay_to[i].1, e), TAB_H)).collect();
     // A page that isn't in the row (Oyenza right after signing out) counts as the first tab.
@@ -631,7 +652,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         } else {
             let k = if active { e } else if from.tabbed() && i == fi { 1.0 - e } else { 0.0 };
             let ic = Color::lerp(palette::TEXT_FAINT, palette::TEXT, k.max(fx.hot));
-            let ix = snap(tr.x + (TAB_W - TAB_ICON) / 2.0, scale);
+            let ix = snap(tr.x + (tr.w.min(TAB_W) - TAB_ICON) / 2.0, scale);
             ui.c.icon(p.icon(), fx.icon(Rect::new(ix, snap(cy - TAB_ICON / 2.0, scale), TAB_ICON, TAB_ICON)), ic);
         }
         if resp.clicked && !active && drag.is_none() {
@@ -656,16 +677,12 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         if p == PageKind::Oyenza {
             draw_oyen_tab(ui, st, r, tab);
         } else {
-            ui.c.icon(p.icon(), Rect::from_center(Point::new(tab.x + TAB_W * 0.5, cy), TAB_ICON, TAB_ICON), palette::TEXT);
+            ui.c.icon(p.icon(), Rect::from_center(Point::new(tab.x + tab.w.min(TAB_W) * 0.5, cy), TAB_ICON, TAB_ICON), palette::TEXT);
         }
         if p == page { draw_tab_label(ui, p, tab, &label_st, 1.0); }
     }
 
     // Give optional details only the space left between tabs and actions.
-    let right = hide_r.x - PIN_GAP;
-    let time = fmt_clock(&st.local, st.settings.use_24h);
-    let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
-    let tw = ui.c.measure(&time, &time_st, 200.0).0;
     if right - tw > tabs_end + 8.0 {
         ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
     }
@@ -673,17 +690,13 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
 
     let shows_date = |p: PageKind| if p == PageKind::Today { 0.0 } else { 1.0 };
     let date_k = lerp(shows_date(from), shows_date(page), e);
-    let date = fmt_date_short(&st.local);
-    let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
-    let dw = ui.c.measure(&date, &date_st, 200.0).0;
-    let date_left = left - DATE_GAP - dw;
-    if date_k > 0.0 && date_left > tabs_end + 8.0 {
+    if date_k > 0.0 && date_left > tabs_end + room {
         let date_r = Rect::new(date_left - 2.0, r.y, dw + 2.0, r.h);
         ui.c.with_alpha(date_k, |c| c.text(&date, date_r, &date_st));
         left = lerp(left, date_left, date_k);
     }
 
-    let oyen_cx = left - OYEN_GAP - OYEN_W / 2.0;
+    let oyen_cx = left - gap - OYEN_W / 2.0;
     if crate::oyen::on(st.settings.theme) && oyen_cx - OYEN_W / 2.0 > tabs_end + 12.0 {
         // Eyes on the cursor while it is over the island; asleep at night.
         let look = ui.input.mouse.map(|p| ((p.x - r.center().x) / (r.w / 2.0)).clamp(-1.0, 1.0));
@@ -767,9 +780,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
 /// whether the tab is picked or not (`oyen::tab`). His eyes follow the pointer
 /// while it is over the tab `row`.
 fn draw_oyen_tab(ui: &mut Ui, st: &AppState, row: Rect, tab: Rect) {
-    let c = Point::new(tab.x + TAB_W / 2.0, row.center().y);
+    let c = Point::new(tab.x + tab.w.min(TAB_W) / 2.0, row.center().y);
     let look = ui.input.mouse.filter(|m| row.contains(*m)).map(|m| ((m.x - c.x) / (row.w / 2.0)).clamp(-1.0, 1.0));
-    let clip = Rect::new(tab.x, tab.y, TAB_W, tab.h);
+    let clip = Rect::new(tab.x, tab.y, tab.w.min(TAB_W), tab.h);
     if crate::oyen::tab(ui.c, c, OYEN_TAB_W, clip, (!ui.input.still && !st.saving_effects()).then_some(ui.now), st.ui.oyen_tab, crate::activities::night(st), look) {
         ui.request_anim();
     }
@@ -786,12 +799,12 @@ fn draw_tab_label(ui: &mut Ui, p: PageKind, tab: Rect, st: &TextStyle, alpha: f3
     if avail <= 0.5 {
         return;
     }
-    let lw = ui.c.measure(p.title(), st, 200.0).0;
+    let lw = ui.c.measure(p.tab_label(), st, 200.0).0;
     let cut = avail < lw + 1.0;
     if cut {
         ui.c.clip(Rect::new(lx, tab.y, avail, tab.h));
     }
-    ui.c.with_alpha(alpha, |c| c.text(p.title(), Rect::new(lx, tab.y, lw + 2.0, tab.h), st));
+    ui.c.with_alpha(alpha, |c| c.text(p.tab_label(), Rect::new(lx, tab.y, lw + 2.0, tab.h), st));
     if cut {
         ui.c.unclip();
     }

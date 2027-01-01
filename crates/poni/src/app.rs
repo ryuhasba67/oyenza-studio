@@ -59,6 +59,10 @@ pub const TIMER_SELFTEST: usize = 7;
 const TIMER_TRAY: usize = 8;
 const TIMER_RAISE: usize = 9;
 const TIMER_DOCK_NET: usize = 12;
+const TIMER_APPS: usize = 13;
+const TIMER_FILES: usize = 14;
+const TIMER_CLIPS: usize = 15;
+use crate::services::search::watch::{Watch as SearchWatch, APPS_CHANGED, FILES_CHANGED};
 /// Alt+Space: Search (fork).
 const HOTKEY_SEARCH: i32 = 3;
 /// Raises that follow a new foreground window, and their spacing.
@@ -237,7 +241,7 @@ fn note_missed(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             FRAME_MISSED.with(|f| f.set(true));
             true
         }
-        WM_APP_EVENT | WM_MOUSELEAVE | WM_TIMER | WM_LBUTTONUP | WM_APP_TRAY | WM_APP_APPBAR => {
+        WM_APP_EVENT | WM_CLIPBOARDUPDATE | APPS_CHANGED | FILES_CHANGED | WM_MOUSELEAVE | WM_TIMER | WM_LBUTTONUP | WM_APP_TRAY | WM_APP_APPBAR => {
             MISSED.with(|m| {
                 let mut v = m.borrow_mut();
                 if v.len() < 64 && !(msg != WM_TIMER && v.iter().any(|x| x.0 == msg && x.1 == wp)) {
@@ -505,6 +509,11 @@ pub struct App {
     drag_hover: bool,
     text_focus: bool,
     search_open: bool,
+    app_watch: Option<SearchWatch>,
+    file_watch: Option<SearchWatch>,
+    clip_watch: Option<pages::clips::Watch>,
+    control_open: bool,
+    radio_watch: Option<services::control::RadioWatch>,
     font_due: Option<f64>,
     font_busy: bool,
     prev_foreground: HWND,
@@ -777,6 +786,11 @@ impl App {
             drag_hover: false,
             text_focus: false,
             search_open: false,
+            app_watch: None,
+            file_watch: None,
+            clip_watch: None,
+            control_open: false,
+            radio_watch: None,
             font_due: None,
             font_busy: false,
             prev_foreground: HWND::default(),
@@ -1250,8 +1264,8 @@ impl App {
                         self.st.pomodoro.start(self.st.now);
                     }
                 }
-                Some(NoticeAction::OpenApp(id)) => {
-                    shell::open_app(&id);
+                Some(NoticeAction::OpenNotification(id)) => {
+                    self.open_notification(id);
                     opened = true;
                 }
                 None => {}
@@ -1315,6 +1329,9 @@ impl App {
                         }
                     }
                 }
+                if self.app_watch.is_some() && !self.search_open && !self.start_visible() {
+                    self.app_watch = None;
+                }
                 if tray_layout_changed {
                     if let Some(tray) = &self.dock_tray {
                         tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
@@ -1337,6 +1354,19 @@ impl App {
                 while let Ok(ev) = self.rx.try_recv() {
                     self.on_event(ev);
                 }
+                Some(LRESULT(0))
+            }
+            WM_CLIPBOARDUPDATE => {
+                // The clipboard may be written before Windows commits history.
+                // HistoryChanged normally cancels this one-shot fallback.
+                if self.clipboard_open() { unsafe { SetTimer(self.hwnd, TIMER_CLIPS, 140, None); } }
+                Some(LRESULT(0))
+            }
+            APPS_CHANGED | FILES_CHANGED => {
+                // Let a shortcut rename or an installer burst settle. Windows
+                // Search needs a little longer to index a newly created file.
+                let (timer, delay) = if msg == APPS_CHANGED { (TIMER_APPS, 90) } else { (TIMER_FILES, 350) };
+                unsafe { SetTimer(self.hwnd, timer, delay, None); }
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -1606,6 +1636,9 @@ impl App {
     fn handle_helper(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
         if msg == self.taskbar_created_msg && msg != 0 {
             // Explorer owns the shell change registration.
+            self.app_watch = None;
+            self.file_watch = None;
+            self.search_open = false;
             self.dock_bin = None;
             self.request_frame();
             if let Some(guard) = &mut self.dock_guard { guard.explorer_restarted(); }
@@ -1701,6 +1734,7 @@ impl App {
                     })).or_else(|| docks.iter().position(|d| d.can_start()));
                 if let Some(i) = index.filter(|_| !self.locked && !self.display_off) {
                     if matches!(self.dock_windows[i].toggle_start(), dock_host::Action::LoadStart) {
+                        self.sync_search_watch();
                         dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options);
                     }
                     self.request_dock_frame();
@@ -2296,6 +2330,7 @@ impl App {
             dock_host::Action::WindowsCommand(commands,cmd)=>deferred.push(Deferred::DockCommand(commands,cmd)),
             dock_host::Action::EmptyBin => dock_host::dock_bin::empty(SendHwnd::new(self.helper)),
             dock_host::Action::LoadStart => {
+                self.sync_search_watch();
                 dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options);
                 self.request_dock_frame();
             }
@@ -2710,8 +2745,37 @@ impl App {
         }
     }
 
+    fn start_visible(&self) -> bool {
+        self.dock_windows.iter().any(|dock| dock.menu.as_ref().is_some_and(|menu| menu.is_start()))
+    }
+
+    fn sync_search_watch(&mut self) {
+        let active = !self.locked && !self.display_off && !self.in_selftest;
+        if active && (self.search_open || self.start_visible()) {
+            self.app_watch.get_or_insert_with(|| SearchWatch::apps(self.hwnd));
+        } else { self.app_watch = None; }
+        if active && self.search_open && self.st.ui.search_input.trim().chars().nth(1).is_some() {
+            self.file_watch.get_or_insert_with(|| SearchWatch::files(self.hwnd));
+        } else { self.file_watch = None; }
+    }
+
     fn on_timer(&mut self, id: usize) {
         match id {
+            TIMER_CLIPS => {
+                unsafe { let _ = KillTimer(self.hwnd, id); }
+                if self.clipboard_open() { self.st.ui.clips.changed(); self.request_frame(); }
+            }
+            TIMER_APPS | TIMER_FILES => {
+                unsafe { let _ = KillTimer(self.hwnd, id); }
+                if self.locked || self.display_off { return; }
+                if id == TIMER_FILES {
+                    if self.file_watch.is_some() { services::search::files(&self.st.ui.search_input); }
+                } else if self.app_watch.is_some() {
+                    if self.start_visible() {
+                        dock_host::dock_start::refresh(self.sink.clone(), &self.st.settings.dock_options);
+                    } else if self.search_open { services::search::start(self.sink.clone()); }
+                }
+            }
             TIMER_HOVER => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_HOVER);
@@ -3408,6 +3472,18 @@ impl App {
                 self.dock_policy_dirty = true;
                 self.fullscreen_on = on;
                 self.sync_game();
+            }
+            AppEvent::RadioWatch(watch) => {
+                if self.control_open { self.radio_watch = Some(watch); }
+            }
+            AppEvent::ClipboardChanged => {
+                unsafe { let _ = KillTimer(self.hwnd, TIMER_CLIPS); }
+                if self.clipboard_open() { self.st.ui.clips.changed(); }
+            }
+            AppEvent::AudioDevicesChanged => {
+                if self.expanded && self.st.page == PageKind::Control && !self.locked && !self.display_off {
+                    services::control::send(services::control::Cmd::Refresh);
+                }
             }
             AppEvent::ClipPinChanged(ok) => {
                 self.st.ui.clips.saved(ok, self.sink.clone());
@@ -4237,21 +4313,31 @@ impl App {
         }
         if self.expanded && self.st.page == PageKind::Clipboard && !self.in_selftest && !self.locked && !self.display_off {
             if !self.st.ui.clips.loaded {
+                self.clip_watch = Some(pages::clips::Watch::new(self.hwnd, self.sink.clone()));
                 self.focus_text();
                 self.st.ui.clips.load(self.sink.clone());
+            } else if !self.input.down {
+                self.st.ui.clips.refresh_if_needed(&self.sink);
             }
         } else {
+            if self.clip_watch.take().is_some() { unsafe { let _ = KillTimer(self.hwnd, TIMER_CLIPS); } }
             self.st.ui.clips.close();
         }
-        let search_open = self.expanded && self.st.page == PageKind::Search && !self.in_selftest;
-        if search_open && !self.search_open {
+        let search_open = self.expanded && self.st.page == PageKind::Search && !self.in_selftest && !self.locked && !self.display_off;
+        let opening = search_open && !self.search_open;
+        self.search_open = search_open;
+        self.sync_search_watch();
+        if opening {
             services::search::start(self.sink.clone());
             services::search::files(&self.st.ui.search_input);
         }
-        self.search_open = search_open;
-        if self.expanded && self.st.page == PageKind::Control && !self.in_selftest {
+        let control_open = self.expanded && self.st.page == PageKind::Control && !self.in_selftest && !self.locked && !self.display_off;
+        if control_open && !self.control_open {
             services::control::start(self.sink.clone());
+            services::control::send(services::control::Cmd::WatchRadios);
         }
+        if !control_open { self.radio_watch = None; }
+        self.control_open = control_open;
         let now = self.st.now;
         if let Some(h) = &self.st.hud {
             if now >= h.until {
@@ -4825,8 +4911,8 @@ impl App {
         self.refresh_time();
         if a == InlineAction::Open {
             // Another app's notification: that app opens and the notice goes.
-            if let Some(Notice { action: Some(NoticeAction::OpenApp(id)), .. }) = self.st.notice.take() {
-                shell::open_app(&id);
+            if let Some(Notice { action: Some(NoticeAction::OpenNotification(id)), .. }) = self.st.notice.take() {
+                self.open_notification(id);
             }
             return;
         }
@@ -5079,6 +5165,21 @@ impl App {
         self.st.notify_access = NotifyAccess::Unknown;
     }
 
+    fn open_notification(&self, id: u32) {
+        if let Some((_, seen, _)) = self.st.recent_notifications.iter().find(|entry| entry.0 == id) {
+            let ambiguous = self.st.recent_notifications.iter().any(|(other, row, _)|
+                *other != id && row.app == seen.app && row.lines == seen.lines);
+            if ambiguous { shell::open_app(&seen.app_id); }
+            else { services::notifications::open(id, seen.clone()); }
+        }
+    }
+
+    fn forget_notice(&mut self, id: u32) {
+        let matches = |n: &Notice| matches!(n.action, Some(NoticeAction::OpenNotification(key)) if key == id);
+        if self.st.notice.as_ref().is_some_and(matches) { self.st.notice = None; }
+        if self.st.oyenza.held.as_ref().is_some_and(|(n, _)| matches(n)) { self.st.oyenza.held = None; }
+    }
+
     fn notify_cmd(&mut self, c: NotifyCmd) {
         match c {
             NotifyCmd::Ask => {
@@ -5092,6 +5193,22 @@ impl App {
                 }
             }
             NotifyCmd::OpenWindowsSettings => shell::open_notification_settings(),
+            NotifyCmd::Open(id) => {
+                self.collapse();
+                self.open_notification(id);
+            }
+            NotifyCmd::Clear => {
+                for (id, seen, _) in std::mem::take(&mut self.st.recent_notifications) {
+                    self.st.settings.notifications.cleared.push((id, seen.created));
+                    self.dock_badges.remove(&id);
+                    self.forget_notice(id);
+                }
+                self.st.ui.notification_scroll = 0.0;
+                self.st.ui.notification_motion = Default::default();
+                self.update_dock_badges();
+                self.save_settings();
+                self.request_frame();
+            }
         }
     }
 
@@ -5132,6 +5249,7 @@ impl App {
                 else {
                     self.dock_badges.remove(&id);
                     self.st.recent_notifications.retain(|entry| entry.0 != id);
+                    self.forget_notice(id);
                 }
                 self.update_dock_badges();
             }
@@ -5146,19 +5264,32 @@ impl App {
             }
             NotifyEvent::Recent(entries) => {
                 if !self.dock_badges_waiting { return; }
-                for entry in entries {
-                    if !self.dock_badges_touched.contains(&entry.0) && self.st.recent_notifications.len() < 5 {
-                        self.st.recent_notifications.push(entry);
+                let cleared = &mut self.st.settings.notifications.cleared;
+                let previous = cleared.len();
+                cleared.retain(|key| entries.iter().any(|(id, seen, _)| (*id, seen.created) == *key));
+                if cleared.len() != previous { self.st.cmd(Command::SaveSettings); }
+                for (id, seen, image) in entries {
+                    if self.dock_badges_touched.contains(&id) { continue; }
+                    if self.st.settings.notifications.cleared.contains(&(id, seen.created)) {
+                        self.dock_badges_touched.insert(id);
+                    } else {
+                        self.st.recent_notifications.push((id, seen, image));
                     }
                 }
             }
             NotifyEvent::Seen(id, seen, image) => {
-                if self.st.notify_access != NotifyAccess::Allowed { return; }
+                if self.st.notify_access != NotifyAccess::Allowed || !self.dock_badges.contains_key(&id) { return; }
+                if self.st.settings.notifications.cleared.contains(&(id, seen.created)) {
+                    self.dock_badges.remove(&id);
+                    self.update_dock_badges();
+                    return;
+                }
                 self.st.recent_notifications.retain(|entry| entry.0 != id);
                 let image = image.or_else(|| crate::services::search::shortcut(&seen.app)
                     .and_then(|target| crate::dock_host::app_icon(&target)));
                 self.st.recent_notifications.insert(0, (id, seen.clone(), image));
-                self.st.recent_notifications.truncate(5);
+                self.st.ui.notification_scroll = 0.0;
+                self.st.ui.notification_motion = Default::default();
                 let (shows, changed) = self.st.settings.notifications.remember(&seen.app_id, &seen.app);
                 if changed {
                     self.st.cmd(Command::SaveSettings);
@@ -5170,7 +5301,7 @@ impl App {
                 // Fork: no pop-ups while a game is on; the Notifications tab
                 // still has them afterwards.
                 let in_game = self.game_pid.is_some();
-                if let Some(n) = pages::notifications::message_notice(&seen, &self.st.settings.notifications, self.st.accent, self.st.now).filter(|_| !in_game) {
+                if let Some(n) = pages::notifications::message_notice(id, &seen, &self.st.settings.notifications, self.st.accent, self.st.now).filter(|_| !in_game) {
                     self.st.show_or_hold(n, self.fullscreen_hidden);
                 }
             }

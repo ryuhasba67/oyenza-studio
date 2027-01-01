@@ -11,7 +11,7 @@
 //! thread of Windows' own, and its app and words go to the UI thread as
 //! `AppEvent::Notify`. Every answer from Windows reaches the UI thread as
 //! `NotifyEvent::Access`, which the app hands back to [`Listener::follow`]. Nothing polls and no thread of ours waits, so it
-//! costs nothing at rest; nothing is written down
+//! costs nothing at rest. Local dismissals retain only ids and timestamps
 //! (`poni_core::notifications` decides what the notice says).
 
 use crate::events::{AppEvent, EventSink};
@@ -191,11 +191,13 @@ impl Listener {
                     }
                 }
                 entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+                let mut logos = std::collections::HashMap::new();
                 let recent = entries.into_iter().filter_map(|(_, id, n)| {
                     let seen = read(&n).ok()?;
-                    let image = n.AppInfo().ok().and_then(|info| super::media::notification_logo(&info));
-                    Some((id, seen, image))
-                }).take(5).collect();
+                    let image = logos.entry(seen.app_id.clone()).or_insert_with(||
+                        n.AppInfo().ok().and_then(|info| super::media::notification_logo(&info)));
+                    Some((id, seen, image.clone()))
+                }).collect();
                 Ok((apps, badges, recent))
             });
             match apps {
@@ -241,6 +243,11 @@ fn access_of(s: UserNotificationListenerAccessStatus, asked: bool) -> NotifyAcce
     }
 }
 
+mod activate;
+pub fn open(id: u32, seen: Seen) {
+    activate::open(id, seen);
+}
+
 /// The app a notification came from: its AppUserModelID and name.
 fn app_of(n: &UserNotification) -> Result<(String, String)> {
     let info = n.AppInfo()?;
@@ -260,7 +267,7 @@ fn read(n: &UserNotification) -> Result<Seen> {
             lines.push(t.to_string());
         }
     }
-    Ok(Seen { app_id, app, lines })
+    Ok(Seen { created: n.CreationTime()?.UniversalTime, app_id, app, lines })
 }
 
 /// For the self-test: what this copy can do, without asking Windows anything.

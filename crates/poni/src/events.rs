@@ -135,6 +135,9 @@ pub enum AppEvent {
     BinState(Option<bool>),
     DockPinsChanged,
     SearchReady,
+    ClipboardChanged,
+    AudioDevicesChanged,
+    RadioWatch(crate::services::control::RadioWatch),
     AppsReady,
     FontLoaded(&'static str, Option<Vec<Vec<u8>>>),
     #[cfg(windows)]
