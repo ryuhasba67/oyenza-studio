@@ -2,11 +2,11 @@
 
 ## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.41 · đã phát hành.** Nhánh `fix/notification-targets` từ `latest` tại `b5fd270`, mã `fd9f7e3`. [Setup, Portable và SHA-256](builds/0.2.41/) · [Ghi chú](docs/release-notes/v0.2.41.md).
+**Windows x64 0.2.42 · cục bộ.** Nhánh `fix/notch-only-notifications` từ `latest` tại `e04831a`, mã `4372b1c`. [Setup, Portable và SHA-256](builds/0.2.42/) · [Ghi chú](docs/release-notes/v0.2.42.md).
 
 Đã phát hành [v0.2.41](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.41) trên GitHub cá nhân. Tag trỏ tới `fd9f7e3`. Hai gói và SHA-256 nằm trong `latest` tại `ecf43e9`.
 
-**Còn cần thử** nâng cấp qua Setup, quyền thông báo và mở thẻ thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, Arke, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
+**Còn cần thử** mở thẻ thông báo thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
 ### Phạm vi đã chốt
 
@@ -15,7 +15,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.41
+## Lộ trình Windows 0.2.34–0.2.42
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -96,6 +96,20 @@
 - [x] Đã thử nút thu gọn bằng thông báo PowerShell mẫu trên Windows. Đã thử mở thư mục tải bằng Arke.
 - [x] Phát hành 0.2.41 trên GitHub cá nhân và đối chiếu cả ba tệp tải công khai.
 - [ ] Cài Setup 0.2.41 rồi thử trực tiếp Telegram, SuDM và ứng dụng khác, gồm nhiều tin liên tiếp, toàn màn hình và tắt từng ứng dụng trong Noti. Thử lại Clear sau khi khởi động lại.
+
+### 0.2.42 · Chỉ hiện thông báo trên notch
+
+- [x] Thêm Only on notch mặc định bật. Áp dụng ShowBanner theo nguồn Windows có thiết lập sẵn khi listener hoạt động. Khôi phục giá trị cũ hoặc trạng thái mặc định khi ngừng hiển thị trên notch. Giữ nguyên âm thanh, lịch sử và các nguồn đã tắt.
+- [x] Lấy listener mới trong luồng WinRT đọc lịch sử để tránh lỗi 0x8001010E. Giới hạn phần registry dùng chung trong MSIX ở thiết lập thông báo của người dùng.
++- [x] Đã nâng cấp 0.2.41 lên 0.2.42, kiểm tra thông báo mẫu, thoát và mở lại trên Windows 11.
+- [ ] Thử thông báo thật từ Telegram, NVIDIA và SuDM, app mới đăng ký lần đầu, game, khóa máy, đổi quyền và bật tắt nguồn khi đang dùng. Chưa phát hành 0.2.42.
+
+## Nhật ký 01/01/2027 · Chỉ hiện trên notch · 0.2.42
+
+- Windows x64 đạt 1.214 bài kiểm thử, 32 bỏ qua. Kiểm tra khóa registry tạm bao gồm giá trị mặc định, bật, tắt, người dùng thay đổi và ứng dụng không lưu lịch sử. Kiểm tra notices, tokens và khoảng trắng đạt. Mô phỏng giao diện đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Không thêm bộ hẹn giờ hoặc luồng nền khi nghỉ. Chưa đo RAM khi nghỉ.
+- Đóng gói bằng SDK cục bộ và NSIS như 0.2.41. Chữ ký MSIX, định danh, quyền và hai bản `poni.exe` khớp SHA-256 `627f9c5e8c096840405eca3fe210e20e6cc24b8cbdc206cc550331e047673324`. Setup 3.879.864 byte, Portable 3.622.833 byte.
++- Đã cài qua Install.ps1 của Setup sau khi được đồng ý. Kiểm tra SHA-256 của poni.exe đang cài, quyền listener và hai lần khởi động không thấy lại lỗi đọc lịch sử. Đếm được 24 nguồn có ShowBanner=0, gồm Telegram, SuDM và NVIDIA. Khi thoát ứng dụng, đối chiếu 30 khóa với trước khi cài, không có khác biệt ở các giá trị đã kiểm tra. Mở lại áp dụng lại 24 nguồn.
+- Với thông báo PowerShell mẫu trên bản đã cài, vùng notch từ 219×33 tăng lên 384×54 rồi trở lại. Không thấy banner góc trong 27 lần đọc UI Automation trong khoảng 1,4 giây. Lịch sử giữ đúng một thẻ trước khi dọn mẫu. Nguồn hoàn toàn mới có thể lóe ở lần đầu. Ứng dụng tự vẽ popup cần cấu hình riêng.
 
 ## Nhật ký 01/01/2027 · Thông báo Windows · 0.2.41
 
