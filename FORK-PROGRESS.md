@@ -1,10 +1,10 @@
 # Tiến độ fork Oyenza Studio
 
-## Bàn giao hiện tại · 31/12/2026
+## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.38 đã đóng gói cục bộ.** Nhánh `fix/taskbar-reveal-notch-hide` từ `latest` tại `3ad187c`, mã sửa `881cb70`. Tích hợp vào `latest`. [Setup, Portable và SHA-256](builds/0.2.38/) · [Ghi chú](docs/release-notes/v0.2.38.md). Các mục 0.2.34–0.2.39 là lộ trình ban đầu.
+**Windows x64 0.2.39.** Nhánh `fix/borderless-game-taskbar` từ `latest` tại `2e8a87d`, mã cuối `6850f40`. [Setup, Portable và SHA-256](builds/0.2.39/) · [Ghi chú](docs/release-notes/v0.2.39.md).
 
-**Chưa đẩy, tạo tag hoặc phát hành 0.2.38.** Đã fetch bằng OpenSSL, xác nhận `origin/latest` ở `3ad187c` và tag từ xa `v0.2.37` trùng tag cục bộ. Lệnh publish kiểm tra lại bản ổn định trên GitHub. Chủ kho sẽ chạy `D:\Suihm\Publish-Oyenza-0.2.38.cmd`.
+**Phát hành cá nhân** theo yêu cầu của chủ kho. Dùng tag `v0.2.39` tại `6850f40`, lưu cả hai gói trong `latest`. Đối chiếu SHA-256 ba tệp với API GitHub ở bản nháp và khi đã công bố.
 
 **Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -66,6 +66,9 @@
 
 ### 0.2.39 · Kiểm thử bản ổn định
 
+- [x] Sửa lỗi taskbar hiện trong game khi chạm mép, Alt+Tab nhanh chọn sai cửa sổ và thanh trượt phản hồi chậm. Kiểm tra mô phỏng trên Windows, kể cả đổi hướng, mất quyền nhận chuột và nhả ngoài vùng bấm.
+- [x] 18 lỗi kết nối, HTTP và DPAPI của lần chạy trước đã qua trong bộ kiểm thử mặc định trên máy này. Vẫn cần thử ghép nối thật và khởi động lại.
+- [ ] Thử thêm Alt+Tab nhanh bằng phím thật giữa game, cửa sổ luôn trên cùng và ứng dụng thu nhỏ. Đánh giá trực tiếp âm lượng, mixer, tua nhạc và màu Aura khi kéo nhanh.
 - [x] 0.2.38 mô phỏng Alt+Enter, mất topmost, khóa và mở lại, đổi hướng trượt và kiểm tra vùng nhận chuột taskbar. Đã thử nút ẩn notch, rê mở lại và giữ ghim trong bản Portable.
 - [ ] Thử bằng chuột thật với game cửa sổ không viền, fullscreen độc quyền, Alt+Enter liên tục và hai màn hình thật. Kiểm tra cả khi giữ và khi thay taskbar Explorer.
 
@@ -78,6 +81,16 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+## Nhật ký 01/01/2027 · Game không viền, Alt+Tab và thanh trượt · 0.2.39
+
+- `24cdb71` ẩn cả dải 3 px khi bật Hide in fullscreen. Phân biệt cửa sổ vừa màn hình với trạng thái phóng to trên màn hình phụ. Phím Win vẫn mở Start. Cập nhật phép thử menu ngữ cảnh để nhắm vào ứng dụng trong thư mục thay vì nút Edit.
+- `97c57e1` dùng tối đa 32 mã cửa sổ gần đây trong bộ nhớ, giữ thứ tự khi lọc và chuyển focus trước khi hủy bảng chọn. Giữ thứ tự nhấn Tab và nhả Alt khi Windows xử lý thông điệp lồng nhau. Mô phỏng 100 lượt cách nhau 40 ms với focus trễ và một cửa sổ luôn trên cùng. Kiểm tra thêm ba HWND khác nhau và đóng đích giữa chừng.
+- `6850f40` ưu tiên khung hình khi kéo và nhả, giữ mức cuối trong khi đợi âm thanh xác nhận tối đa 200 ms. Mixer chỉ đọc lại phiên vừa chỉnh. Chọn đầu ra theo ID, hủy nhấn khi ẩn và giảm vẽ lại taskbar khi biểu tượng âm lượng giữ nguyên. Không thêm luồng, bộ hẹn giờ định kỳ, phụ thuộc hoặc dữ liệu lưu.
+- Windows GNU x64, 1.208 bài mặc định đạt, 31 bài đánh dấu chạy riêng. 87/87 bài tập trung và bài Clipboard riêng đạt, có phần trùng bộ mặc định. Bài ghim Explorer có lúc báo 1 thay vì 3 khi chạy trước đó, đạt ở lần chạy cuối. Dùng bộ dựng phần mềm thử phản hồi âm thanh giả lập ở bốn mức DPI, mô phỏng kéo ở 60/120/144/240 Hz. Notices, design tokens và kiểm tra khoảng trắng đạt. Chưa đo RAM, CPU, GPU khi nghỉ.
+- Máy thiếu SDK đường dẫn chuẩn và Inno Setup. Dùng SDK cục bộ, chứng chỉ tự ký tạm và NSIS như 0.2.38. Setup 3.832.198 byte, Portable 3.578.935 byte. Đã mở và đóng ở màn hình chào. Giải nén hai gói, kiểm tra chữ ký MSIX 0.2.39.0, quyền thông báo, giấy phép và SHA-256 chung của `poni.exe` là `b52a333ca9fc0bc66899601fadef736c9fbcf989bf64a5e4087af99273dc5f16`. Chưa cài đè bản 0.2.38.
+
+- Bản Portable giải nén đạt 73/73 cảnh Honey 96 DPI trên GPU và 73/73 cảnh Pill 120 DPI bằng phần mềm. Báo cáo nằm ở `target/qa-039-ship-*/report.json`.
 
 ## Nhật ký 31/12/2026 · Auto-hide và ẩn nhanh notch · 0.2.38
 
