@@ -2,7 +2,7 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.45 · Taskbar, Alt+Tab và Start.** Nhánh `fix/confirm-close-preview-intent` từ `d484d03`, mã `8ac9b58`. [Gói Windows](builds/0.2.45/) · [Ghi chú](docs/release-notes/v0.2.45.md). Bao gồm giao diện 0.2.44. Chỉ tạo bản phát hành cho 0.2.45.
+**Windows x64 [0.2.45](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.45) · Đã phát hành ổn định.** Nhánh `fix/confirm-close-preview-intent` từ `d484d03`, mã `8ac9b58` đã nhập vào `latest`. [Gói Windows](builds/0.2.45/) · [Ghi chú](docs/release-notes/v0.2.45.md). Bao gồm giao diện 0.2.44 và ba sửa lỗi Taskbar, Alt+Tab và Start. Đã cập nhật Products.
 
 **Tiếp theo** kiểm tra bằng chuột thật với cửa sổ game và trình duyệt, hộp thoại lưu của trình soạn thảo, đổi biểu tượng lối tắt qua Explorer và cập nhật từ bản cài 0.2.43.
 
@@ -145,6 +145,7 @@
 
 ## Nhật ký 02/01/2027 · Taskbar, Alt+Tab và Start · 0.2.45
 
+- Đã xác minh tag `v0.2.45` trên origin trỏ tới `8ac9b58`, commit lưu gói `014217a`. Đã đối chiếu dung lượng và SHA-256 của ba tệp trên bản nháp GitHub, phát hành rồi xác nhận API công khai trả về 0.2.45 là bản ổn định mới nhất. Đã tải lại không đăng nhập, SHA-256 của Setup, ZIP và SHA256SUMS.txt đều khớp bản lưu. ZIP và `poni.exe` trong `D:\Suihm\Products\Oyenza` khớp phiên bản và SHA-256 bên dưới.
 - Đã nhập mã vào `latest` bằng fast-forward. Self-test trực tiếp trên EXE release đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Chưa cài đè bản 0.2.43 đang chạy.
 - Tái hiện lỗi bằng cửa sổ ẩn, bỏ qua WM_CLOSE để mô phỏng hủy, sau đó hủy HWND thật và lọc lại. Kiểm tra 100 lần di chuột trong một biểu tượng và thay ảnh mới cùng đường dẫn. Nhật ký `target/045-red*.log` và `target/045-focus*.log`. Dùng sự kiện Shell, thao tác chuyển cửa sổ và một lần kiểm tra sau 120 ms khi gửi lệnh đóng thành công. Không thêm hoạt động lúc nghỉ.
 - 13/13 bài tập trung đạt. Đã xem ảnh khung Honey và Glass sáng tại `target/045-shots`. Không chụp được lớp DWM của cửa sổ thật. Workspace Windows đạt 1.217 bài, 35 bỏ qua, 0 lỗi. Notices, tokens và git diff --check đạt. Chưa đo CPU, RAM và độ trễ trên desktop.
