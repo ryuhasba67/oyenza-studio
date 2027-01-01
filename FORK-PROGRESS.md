@@ -101,14 +101,14 @@
 
 - [x] Thêm Only on notch mặc định bật. Áp dụng ShowBanner theo nguồn Windows có thiết lập sẵn khi listener hoạt động. Khôi phục giá trị cũ hoặc trạng thái mặc định khi ngừng hiển thị trên notch. Giữ nguyên âm thanh, lịch sử và các nguồn đã tắt.
 - [x] Lấy listener mới trong luồng WinRT đọc lịch sử để tránh lỗi 0x8001010E. Giới hạn phần registry dùng chung trong MSIX ở thiết lập thông báo của người dùng.
-+- [x] Đã nâng cấp 0.2.41 lên 0.2.42, kiểm tra thông báo mẫu, thoát và mở lại trên Windows 11.
+- [x] Đã nâng cấp 0.2.41 lên 0.2.42, kiểm tra thông báo mẫu, thoát và mở lại trên Windows 11.
 - [ ] Thử thông báo thật từ Telegram, NVIDIA và SuDM, app mới đăng ký lần đầu, game, khóa máy, đổi quyền và bật tắt nguồn khi đang dùng. Chưa phát hành 0.2.42.
 
 ## Nhật ký 01/01/2027 · Chỉ hiện trên notch · 0.2.42
 
 - Windows x64 đạt 1.214 bài kiểm thử, 32 bỏ qua. Kiểm tra khóa registry tạm bao gồm giá trị mặc định, bật, tắt, người dùng thay đổi và ứng dụng không lưu lịch sử. Kiểm tra notices, tokens và khoảng trắng đạt. Mô phỏng giao diện đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Không thêm bộ hẹn giờ hoặc luồng nền khi nghỉ. Chưa đo RAM khi nghỉ.
 - Đóng gói bằng SDK cục bộ và NSIS như 0.2.41. Chữ ký MSIX, định danh, quyền và hai bản `poni.exe` khớp SHA-256 `627f9c5e8c096840405eca3fe210e20e6cc24b8cbdc206cc550331e047673324`. Setup 3.879.864 byte, Portable 3.622.833 byte.
-+- Đã cài qua Install.ps1 của Setup sau khi được đồng ý. Kiểm tra SHA-256 của poni.exe đang cài, quyền listener và hai lần khởi động không thấy lại lỗi đọc lịch sử. Đếm được 24 nguồn có ShowBanner=0, gồm Telegram, SuDM và NVIDIA. Khi thoát ứng dụng, đối chiếu 30 khóa với trước khi cài, không có khác biệt ở các giá trị đã kiểm tra. Mở lại áp dụng lại 24 nguồn.
+- Đã cài qua Install.ps1 của Setup sau khi được đồng ý. Kiểm tra SHA-256 của poni.exe đang cài, quyền listener và hai lần khởi động không thấy lại lỗi đọc lịch sử. Đếm được 24 nguồn có ShowBanner=0, gồm Telegram, SuDM và NVIDIA. Khi thoát ứng dụng, đối chiếu 30 khóa với trước khi cài, không có khác biệt ở các giá trị đã kiểm tra. Mở lại áp dụng lại 24 nguồn.
 - Với thông báo PowerShell mẫu trên bản đã cài, vùng notch từ 219×33 tăng lên 384×54 rồi trở lại. Không thấy banner góc trong 27 lần đọc UI Automation trong khoảng 1,4 giây. Lịch sử giữ đúng một thẻ trước khi dọn mẫu. Nguồn hoàn toàn mới có thể lóe ở lần đầu. Ứng dụng tự vẽ popup cần cấu hình riêng.
 
 ## Nhật ký 01/01/2027 · Thông báo Windows · 0.2.41
