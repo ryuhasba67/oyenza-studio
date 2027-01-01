@@ -93,20 +93,24 @@ pub fn send(cmd: Cmd) {
                     (Cmd::Mix(a, Some(_)), Cmd::Mix(b, Some(_))) => a == b,
                     _ => false,
                 };
-                if !same {
-                    if let Err(e) = run(&cmd) { crate::pwarn!("control: {e}"); }
-                    if matches!(cmd, Cmd::Mix(..)) { sink.send(AppEvent::Control(state())); }
-                }
+                if !same { apply(&cmd, &sink); }
                 cmd = next;
             }
-            let quiet = matches!(cmd, Cmd::SetVolume(_) | Cmd::ToggleMute | Cmd::Step(_));
-            if let Err(e) = run(&cmd) { crate::pwarn!("control: {e}"); }
-            if !quiet { sink.send(AppEvent::Control(state())); }
+            apply(&cmd, &sink);
         }
     }).is_ok() { *slot = Some(tx); }
 }
 
-fn run(cmd: &Cmd) -> windows::core::Result<()> {
+fn apply(cmd: &Cmd, sink: &EventSink) {
+    if let Err(e) = run(cmd, sink) { crate::pwarn!("control: {e}"); }
+    // Audio feedback comes from the endpoint or the session we just changed.
+    // Don't enumerate devices and query both radios for every drag sample.
+    if !matches!(cmd, Cmd::Mix(..) | Cmd::SetVolume(_) | Cmd::ToggleMute | Cmd::Step(_)) {
+        sink.send(AppEvent::Control(state()));
+    }
+}
+
+fn run(cmd: &Cmd, sink: &EventSink) -> windows::core::Result<()> {
     match cmd {
         Cmd::Refresh => {}
         Cmd::Step(up) => unsafe {
@@ -129,6 +133,9 @@ fn run(cmd: &Cmd) -> windows::core::Result<()> {
                     } else {
                         volume.SetMute(!volume.GetMute()?.as_bool(), std::ptr::null())?;
                     }
+                    sink.send(AppEvent::MixerLevel {
+                        id: key, level: volume.GetMasterVolume()?, muted: volume.GetMute()?.as_bool(),
+                    });
                 }
                 break;
             }

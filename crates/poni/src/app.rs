@@ -980,6 +980,11 @@ impl App {
 
     pub fn request_frame(&mut self) {
         self.dock_only = false;
+        // A captured drag can start or resume while ambient effects run at
+        // 20–30 Hz. Present the latest pointer sample on the next refresh.
+        if self.input.down || self.input.released.is_some() {
+            self.clock.set_divisor(1);
+        }
         self.clock.set_active(true);
     }
 
@@ -1493,8 +1498,7 @@ impl App {
                     self.request_frame();
                 }
                 if lp.0 != self.hwnd.0 as isize && (self.input.down || self.input.pressed_id.is_some()) {
-                    self.input.down = false;
-                    self.input.pressed_id = None;
+                    self.input.cancel_press();
                     if !self.hovering {
                         self.pointer_left();
                     }
@@ -2154,6 +2158,8 @@ impl App {
             }
             result
         } else { match msg {
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSELEAVE
+                if d.hidden() => return Some(LRESULT(0)),
             WM_TIMER if wp.0 == 2 => {
                 unsafe { let _ = KillTimer(hwnd, 2); }
                 if !self.locked && !self.display_off && !self.st.power.saver { d.show_preview(); }
@@ -2582,6 +2588,14 @@ impl App {
                 }
                 // Drawn again only when what's under the pointer changes.
                 let hover = w.view.hover(p);
+                if w.view.input.down && w.view.input.last_slider.is_some() {
+                    // Coalesce high-rate mouse input. Mouse-up still paints
+                    // synchronously and commits the exact release position.
+                    w.view.dirty = true;
+                    self.clock.set_divisor(1);
+                    self.request_frame();
+                    return Some(LRESULT(0));
+                }
                 if entered {
                     self.pro_back();
                 }
@@ -2593,6 +2607,11 @@ impl App {
             WM_MOUSELEAVE => {
                 w.tracking = false;
                 w.view.leave();
+                self.paint_settings(deferred);
+                Some(LRESULT(0))
+            }
+            WM_CAPTURECHANGED_ if w.view.input.down && lp.0 != hwnd.0 as isize => {
+                w.view.input.cancel_press();
                 self.paint_settings(deferred);
                 Some(LRESULT(0))
             }
@@ -3539,6 +3558,12 @@ impl App {
                 self.st.control = c;
                 self.request_frame();
             }
+            AppEvent::MixerLevel { id, level, muted } => {
+                if let Some(session) = self.st.control.sessions.iter_mut().find(|s| s.id == id) {
+                    session.level = level;
+                    session.muted = muted;
+                }
+            }
             AppEvent::Weather(w) => {
                 self.st.weather = Some(w);
                 self.request_frame();
@@ -3792,6 +3817,10 @@ impl App {
             }
             self.gfx.set_shown(!hide);
             if hide {
+                if self.grab.take().is_some_and(|g| g.moved) { self.dropped_island(); }
+                pill::diorama::let_go(&self.st, now);
+                self.input.cancel_press();
+                unsafe { if GetCapture() == self.hwnd { let _ = ReleaseCapture(); } }
                 self.collapse();
                 self.cancel_hover();
                 unsafe {

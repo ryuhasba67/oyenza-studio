@@ -95,10 +95,37 @@ pub struct Input {
 }
 
 impl Input {
+    pub fn cancel_press(&mut self) {
+        self.down = false;
+        self.pressed_id = None;
+        self.just_pressed = false;
+        self.press_pos = None;
+        self.released = None;
+        self.clicked = None;
+        self.last_slider = None;
+    }
+
     // Animation frames during a drag must not repeat volume commands.
     fn slider_change(&mut self, id: WidgetId, value: f32) -> bool {
         let previous = self.last_slider.replace((id, value));
         self.just_pressed || previous != Some((id, value))
+    }
+
+    fn scrub(&mut self, id: WidgetId, r: Rect, slider: bool) -> (Scrub, bool) {
+        let frac = |p: Point| if r.w > 0.0 { ((p.x - r.x) / r.w).clamp(0.0, 1.0) } else { 0.0 };
+        let pressed = self.down && self.pressed_id == Some(id);
+        let began = pressed && self.just_pressed;
+        // WM_MOUSELEAVE can precede the next captured move. Keep the last
+        // position instead of jumping back to a delayed audio/player value.
+        let held = if pressed {
+            self.mouse.map(frac)
+                .or_else(|| self.last_slider.filter(|&(key, _)| key == id && !began).map(|(_, v)| v))
+                .or_else(|| self.press_pos.map(frac))
+        } else { None };
+        let released = self.released.filter(|(key, _)| *key == id).map(|(_, p)| frac(p));
+        let moved = held.or(released).filter(|&v| self.slider_change(id, v));
+        let changed = if slider { moved } else { None };
+        (Scrub { held, released, began, changed }, held.is_some() && moved.is_some())
     }
 
     /// Called after each frame: one-shot inputs are consumed.
@@ -137,6 +164,54 @@ fn slider_sends_each_position_once_per_drag() {
     assert!(input.slider_change(1, 0.5));
     input.end_frame();
     assert!(input.slider_change(1, 0.5));
+}
+
+#[test]
+fn tracks_follow_drag_reverse_leave_and_release_without_repeating() {
+    for (dpi, hz) in [(96, 60), (120, 120), (144, 144), (192, 240)] {
+        let scale = dpi as f32 / 96.0;
+        let r = Rect::new(12.0, 8.0, 256.0, 6.0);
+        for (name, slider) in [("ctl.volume", true), ("ctl.session", true), ("settingswin.aura", true), ("media_seek", false)] {
+            let id = wid(name);
+            let mut input = Input { down: true, just_pressed: true, pressed_id: Some(id), ..Default::default() };
+            for i in (0..=hz).chain((0..hz).rev()) {
+                let x = ((r.x + r.w * i as f32 / hz as f32) * scale).round() / scale;
+                input.mouse = Some(Point::new(x, r.y));
+                let (s, moving) = input.scrub(id, r, slider);
+                assert_eq!(s.held, Some((x - r.x) / r.w));
+                assert!(moving && s.released.is_none());
+                assert_eq!(s.changed.is_some(), slider);
+                input.end_frame();
+                input.mouse = None;
+                let (still, moving) = input.scrub(id, r, slider);
+                assert!(!moving && still.changed.is_none());
+                assert_eq!(still.held, s.held);
+            }
+            input.down = false;
+            input.released = Some((id, Point::new(400.0, -20.0)));
+            let (s, moving) = input.scrub(id, r, slider);
+            assert_eq!(s.released, Some(1.0));
+            assert_eq!(s.changed, slider.then_some(1.0));
+            assert!(!moving);
+            input.end_frame();
+            assert!(input.scrub(id, r, slider).0.released.is_none());
+        }
+    }
+}
+
+#[test]
+fn slider_tap_between_frames_and_cancelled_capture() {
+    let r = Rect::new(0.0, 0.0, 80.0, 5.0);
+    let mut input = Input { just_pressed: true, released: Some((3, Point::new(20.0, 3.0))), ..Default::default() };
+    assert_eq!(input.scrub(3, r, true).0.changed, Some(0.25));
+    input.end_frame();
+    input.pressed_id = Some(3);
+    input.down = true;
+    input.mouse = Some(Point::new(40.0, 3.0));
+    assert_eq!(input.scrub(3, r, true).0.changed, Some(0.5));
+    input.cancel_press();
+    let (s, moving) = input.scrub(3, r, true);
+    assert!(!moving && s.held.is_none() && s.released.is_none() && s.changed.is_none());
 }
 
 /// What a seekable [`Ui::progress_bar`] did this frame (fractions 0..=1).
@@ -525,16 +600,15 @@ impl<'a, 'g> Ui<'a, 'g> {
 
     fn track(&mut self, id: WidgetId, r: Rect, progress: f32, fill: Color, seekable: bool, slider: bool) -> Scrub {
         let hit = Rect::new(r.x, r.y - 6.0, r.w, r.h + 12.0);
-        let (resp, fx) = if seekable { self.action(id, hit) } else { Default::default() };
-        let frac = |x: f32| if r.w > 0.0 { ((x - r.x) / r.w).clamp(0.0, 1.0) } else { 0.0 };
-        let held = if resp.pressed { self.input.mouse.map(|m| frac(m.x)) } else { None };
-        let began = resp.pressed && self.input.just_pressed;
-        let released = self.input.released.filter(|(rid, _)| seekable && *rid == id).map(|(_, p)| frac(p.x));
+        let (_, fx) = if seekable { self.action(id, hit) } else { Default::default() };
+        let (scrub, moved) = if seekable { self.input.scrub(id, r, slider) } else { Default::default() };
+        // Follow a moving pointer at display cadence, then park on a still hold.
+        self.animating |= moved;
         let touch = fx.depth.max(0.0);
         let thick = r.h + 1.5 * fx.hot + 0.5 * touch;
         let bar = Rect::new(r.x, r.center().y - thick / 2.0, r.w, thick);
         self.c.fill_rrect(bar, thick / 2.0, palette::TRACK);
-        let p = held.or(released).unwrap_or(progress).clamp(0.0, 1.0);
+        let p = scrub.held.or(scrub.released).unwrap_or(progress).clamp(0.0, 1.0);
         if p > 0.0 {
             self.c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * p).max(thick), bar.h), thick / 2.0, fill);
         }
@@ -546,11 +620,10 @@ impl<'a, 'g> Ui<'a, 'g> {
             self.c.fill_circle(center, radius, palette::TEXT.mul_alpha(alpha));
             self.c.fill_circle(center, radius - 1.6, fill.mul_alpha(alpha));
         }
-        if released.is_some() {
+        if scrub.released.is_some() {
             self.repaint = true;
         }
-        let changed = held.or(released).filter(|&v| slider && self.input.slider_change(id, v));
-        Scrub { held, released, began, changed }
+        scrub
     }
 
     /// Release keyboard focus (e.g. after submitting).

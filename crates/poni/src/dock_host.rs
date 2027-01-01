@@ -16,7 +16,7 @@ use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, WIN32_FIND_
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, GetKeyboardLayout, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN,
+    keybd_event, GetCapture, GetKeyboardLayout, ReleaseCapture, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::UI::Shell::{
@@ -519,6 +519,10 @@ fn resolve_target(path: &str, for_icon: bool) -> String {
         })();
         result.unwrap_or_default()
     }
+}
+
+fn volume_icon(volume: crate::state::VolumeState) -> Icon {
+    if volume.muted { Icon::VolumeMute } else if volume.level < 0.5 { Icon::VolumeLow } else { Icon::Volume }
 }
 
 // Windows can report the desktop as a monitor-sized or maximized window.
@@ -1763,12 +1767,15 @@ impl DockWindow {
         if self.volume == volume && self.power == power {
             return;
         }
+        // A volume drag changes the level every frame, but the taskbar
+        // draws only the mute/low/high glyph.
+        let repaint = self.power != power || volume_icon(self.volume) != volume_icon(volume);
         let resize = self.power.has_battery != power.has_battery;
         self.volume = volume;
         self.power = power;
         if resize {
             self.refresh();
-        } else {
+        } else if repaint {
             self.paint();
         }
     }
@@ -1829,12 +1836,22 @@ impl DockWindow {
         }
     }
 
+    pub fn hidden(&self) -> bool { self.hidden }
+
     pub fn set_hidden(&mut self, hidden: bool) {
         if hidden == self.hidden {
             return;
         }
         self.hidden = hidden;
         if hidden {
+            // A fullscreen or lock transition can interrupt a press. Hiding
+            // a window alone doesn't cancel a pending reorder or mouse capture.
+            if self.pressed.is_some() { self.cancel_press(); }
+            unsafe {
+                if GetCapture() == self.hwnd { let _ = ReleaseCapture(); }
+                let _ = KillTimer(self.hwnd, 2);
+                let _ = KillTimer(self.hwnd, 3);
+            }
             self.menu = None;
             self.tracking = false;
             self.hover = None;
@@ -2435,13 +2452,7 @@ impl DockWindow {
                 let glyph = match item.button {
                     Button::Start => Some(Icon::Windows),
                     Button::Search => Some(Icon::Search),
-                    Button::Volume => Some(if self.volume.muted {
-                        Icon::VolumeMute
-                    } else if self.volume.level < 0.5 {
-                        Icon::VolumeLow
-                    } else {
-                        Icon::Volume
-                    }),
+                    Button::Volume => Some(volume_icon(self.volume)),
                     Button::TrayOverflow => Some(Icon::Tray),
                     Button::Trash => item.icon.is_none().then_some(Icon::Trash),
                     Button::Mic => Some(Icon::Mic),

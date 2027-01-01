@@ -780,8 +780,13 @@ fn fullscreen_blocks_edge_reveal_until_alt_enter_restores_the_window() {
             assert!(!d.tucked && !d.hidden && d.slide.value == 0.0);
             // Enter fullscreen while hovering the revealed bar.
             d.tracking = true;
+            let i = d.start_index().unwrap();
+            d.pressed = Some(i);
+            d.drag_target = Some(i);
             d.apply_visibility(false, false, false, true);
             assert!(d.hidden && !d.tracking && !d.reveal());
+            assert!(d.pressed.is_none() && d.drag_target.is_none());
+            assert!(matches!(d.finish_press(0, 0), Action::None));
             d.apply_visibility(false, false, true, false);
             assert!(d.reveal());
             d.animate_hover(false);
@@ -803,6 +808,16 @@ fn fullscreen_blocks_edge_reveal_until_alt_enter_restores_the_window() {
         d.apply_visibility(false, false, true, true);
         assert!(d.reveal());
     }
+}
+
+#[test]
+fn taskbar_volume_only_changes_glyph_at_mute_and_half_volume() {
+    let icon = |level, muted| volume_icon(crate::state::VolumeState { level, muted, known: true });
+    assert_eq!(icon(0.1, false), icon(0.49, false));
+    assert_ne!(icon(0.49, false), icon(0.5, false));
+    assert_eq!(icon(0.5, false), icon(1.0, false));
+    assert_eq!(icon(0.3, true), icon(0.9, true));
+    assert_ne!(icon(0.7, false), icon(0.7, true));
 }
 
 #[test]

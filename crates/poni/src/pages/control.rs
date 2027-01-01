@@ -4,8 +4,8 @@ use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::services::control::{send, Cmd};
 use crate::state::AppState;
-use crate::ui::{wid, wid_n, Ui};
-use poni_core::geom::{palette, Rect};
+use crate::ui::{wid, wid_n, Ui, WidgetId};
+use poni_core::geom::{palette, Color, Rect};
 use std::cell::Cell;
 
 const ROW_H: f32 = 40.0;
@@ -17,12 +17,67 @@ thread_local! {
     static OUTPUT_PAGE: Cell<usize> = const { Cell::new(0) };
     static OFFSET: Cell<usize> = const { Cell::new(0) };
     static LAST_REFRESH: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
+    static RELEASED_LEVEL: Cell<Option<(WidgetId, f32, f64)>> = const { Cell::new(None) };
 }
 
 pub fn height(_st: &AppState) -> f32 { 244.0 }
 
 pub fn next_wake(st: &AppState) -> Option<f64> {
-    (!st.power.saver).then(|| LAST_REFRESH.with(Cell::get) + REFRESH_S)
+    let refresh = (!st.power.saver).then(|| LAST_REFRESH.with(Cell::get) + REFRESH_S);
+    let expiry = RELEASED_LEVEL.get().map(|(_, _, until)| until).filter(|&t| t > st.now);
+    refresh.into_iter().chain(expiry).reduce(f64::min)
+}
+
+// The audio worker may still be reporting earlier positions on mouse-up.
+// Keep the final thumb and label together until confirmed, with a short
+// fallback to the actual device value if the write failed or was rounded.
+fn volume_slider(ui: &mut Ui, id: WidgetId, bar: Rect, level: f32, fill: Color) -> (f32, Option<f32>) {
+    let mut shown = level;
+    if let Some((key, target, until)) = RELEASED_LEVEL.get() {
+        if ui.now >= until || (key == id && (level - target).abs() < 0.001) {
+            RELEASED_LEVEL.set(None);
+        } else if key == id {
+            shown = target;
+        }
+    }
+    let scrub = ui.slider(id, bar, shown, fill, true);
+    if scrub.began { RELEASED_LEVEL.set(None); }
+    if let Some(value) = scrub.released {
+        RELEASED_LEVEL.set(Some((id, value, ui.now + 0.20)));
+    }
+    (scrub.held.or(scrub.released).unwrap_or(shown), scrub.changed)
+}
+
+#[test]
+#[ignore = "uses the Windows software renderer without changing system audio"]
+fn volume_keeps_release_until_audio_confirms_or_times_out() {
+    use crate::ui::Input;
+    use poni_core::geom::Point;
+    use windows::Win32::Foundation::{HWND, RECT};
+    for dpi in [96, 120, 144, 192] {
+        let mut gfx = crate::gfx::Gfx::new(dpi as f32, HWND::default()).unwrap().software_only();
+        let area = RECT { left: 0, top: 0, right: 320 * dpi / 96, bottom: 50 * dpi / 96 };
+        gfx.set_surface(area.right, area.bottom).unwrap();
+        let bar = Rect::new(10.0, 10.0, 200.0, 6.0);
+        let mut input = Input::default();
+        let mut draw = |id, level, now, release: bool| {
+            input.released = release.then_some((id, Point::new(160.0, 12.0)));
+            let mut hits = Vec::new();
+            let mut canvas = gfx.begin(area).unwrap();
+            let mut ui = Ui::new(&mut canvas, &mut input, &mut hits, now);
+            let answer = volume_slider(&mut ui, id, bar, level, palette::TEXT);
+            gfx.end().unwrap();
+            input.end_frame();
+            answer
+        };
+        assert_eq!(draw(1, 0.1, 1.0, true), (0.75, Some(0.75)));
+        assert_eq!(draw(1, 0.3, 1.01, false), (0.75, None));
+        assert_eq!(draw(2, 0.4, 1.02, false), (0.4, None));
+        assert_eq!(draw(1, 0.75, 1.03, false), (0.75, None));
+        assert_eq!(draw(1, 0.5, 1.04, false), (0.5, None));
+        assert_eq!(draw(2, 0.1, 2.0, true), (0.75, Some(0.75)));
+        assert_eq!(draw(2, 0.1, 2.21, false), (0.1, None));
+    }
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -50,11 +105,11 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     let bar = Rect::new(mute.right() + 8.0, row.center().y - 3.0, row.w - ROW_H - 8.0 - 92.0, 6.0);
     let shown_level = if st.volume.muted { 0.0 } else { level };
-    let scrub = ui.slider(wid("ctl.volume"), bar, shown_level, accent, true);
-    if let Some(p) = scrub.changed {
+    let (shown, changed) = volume_slider(ui, wid("ctl.volume"), bar, shown_level, accent);
+    if let Some(p) = changed {
         send(Cmd::SetVolume(p));
     }
-    let percent = format!("{:.0}%", scrub.held.or(scrub.released).unwrap_or(shown_level) * 100.0);
+    let percent = format!("{:.0}%", shown * 100.0);
     ui.c.text(&percent, Rect::new(bar.right() + 8.0, row.y, 44.0, row.h), &TextStyle::footnote().weight(Weight::Semibold).tabular().right());
 
     let display = Rect::new(row.right() - 34.0, row.y, 34.0, row.h);
@@ -94,7 +149,8 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let start = OUTPUT_PAGE.with(Cell::get) % devices.len().div_ceil(MAX_DEVICES).max(1) * MAX_DEVICES;
     for (i, dev) in devices.iter().enumerate().skip(start).take(MAX_DEVICES) {
         let r = row_at(left, i);
-        let (response, fx) = ui.action(wid_n("ctl.dev", i as u64), r);
+        // Hot-plug can reorder this list between mouse-down and mouse-up.
+        let (response, fx) = ui.action(wid_n("ctl.dev", wid(&dev.id)), r);
         let alpha = if dev.current { 0.18 } else { 0.09 * fx.hot };
         if alpha > 0.0 { ui.c.fill_rrect(fx.surface(r), 8.0, accent.with_alpha(alpha + 0.08 * fx.depth)); }
         if dev.current { ui.c.icon(Icon::Check, Rect::new(r.right() - 22.0, r.y + 5.0, 14.0, 14.0), accent); }
@@ -111,9 +167,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         }
         ui.c.text(&session.name, Rect::new(r.x + 28.0, r.y, r.w * 0.45 - 34.0, r.h), &TextStyle::footnote());
         let bar = Rect::new(r.x + r.w * 0.45, r.center().y - 2.5, r.w * 0.55 - 48.0, 5.0);
-        let drag = ui.slider(wid_n("ctl.session", id), bar, session.level, if session.muted { palette::TEXT_DIM } else { accent }, true);
-        if let Some(v) = drag.changed { send(Cmd::Mix(session.id.clone(), Some(v))); }
-        ui.c.text(&format!("{:.0}%", drag.held.or(drag.released).unwrap_or(session.level) * 100.0), Rect::new(r.right() - 44.0, r.y, 38.0, r.h), &TextStyle::caption().tabular().right());
+        let (shown, changed) = volume_slider(ui, wid_n("ctl.session", id), bar, session.level, if session.muted { palette::TEXT_DIM } else { accent });
+        if let Some(v) = changed { send(Cmd::Mix(session.id.clone(), Some(v))); }
+        ui.c.text(&format!("{:.0}%", shown * 100.0), Rect::new(r.right() - 44.0, r.y, 38.0, r.h), &TextStyle::caption().tabular().right());
     }
 
     // The separate chevron opens the Windows picker for credentials and pairing.
