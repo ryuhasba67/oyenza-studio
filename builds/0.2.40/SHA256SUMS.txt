@@ -1,0 +1,2 @@
+44747756ca1420702a5854db7fdf7de3d5be5a700a768735fe71ede5522a7df5  Oyenza-Studio-0.2.40-Setup.exe
+15f8aa65b56c135028a50b1650491bfcb31e3cc1d8a23b2d5ac8d198c61f38ba  Oyenza-Studio-0.2.40-Portable.zip

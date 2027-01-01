@@ -2,11 +2,11 @@
 
 ## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.39.** Nhánh `fix/borderless-game-taskbar` từ `latest` tại `2e8a87d`, mã cuối `6850f40`. [Setup, Portable và SHA-256](builds/0.2.39/) · [Ghi chú](docs/release-notes/v0.2.39.md).
+**Windows x64 0.2.40.** Nhánh `fix/live-panels-noti` từ `latest` tại `7e57fb7`, mã `7b97e99`. [Setup, Portable và SHA-256](builds/0.2.40/) · [Ghi chú](docs/release-notes/v0.2.40.md).
 
-**Phát hành cá nhân** theo yêu cầu của chủ kho. Dùng tag `v0.2.39` tại `6850f40`, lưu cả hai gói trong `latest`. Đối chiếu SHA-256 ba tệp với API GitHub ở bản nháp và khi đã công bố.
+Bản 0.2.40 đã đóng gói để tích hợp vào `latest` cục bộ. Chưa đẩy lên GitHub. Bản đã phát hành gần nhất là `v0.2.39` tại `6850f40`.
 
-**Còn cần thử** cài đè Setup trên Windows, quyền thông báo, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
+**Còn cần thử** nâng cấp qua Setup, quyền thông báo và mở thẻ thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, Arke, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
 ### Phạm vi đã chốt
 
@@ -15,7 +15,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.39
+## Lộ trình Windows 0.2.34–0.2.40
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -81,6 +81,21 @@
 - [ ] Kiểm tra phục hồi taskbar khi Explorer khởi động lại hoặc Oyenza gặp sự cố. Thử Alt+Tab, Win+V, Win+X, Alt+Space, game toàn màn hình và nhiều màn hình dùng chung cấu hình.
 - [ ] Kiểm tra 100/125/150/200% DPI, GPU và dựng hình phần mềm, cài mới, nâng cấp từ R30, bảo toàn dữ liệu và quyền thông báo.
 - [ ] So sánh CPU, RAM, GPU và dung lượng với R30. Hoàn thiện Setup, Portable, SHA-256 và nhật ký. Chỉ đẩy mã hoặc phát hành khi được yêu cầu.
+
+### 0.2.40 · Noti và cập nhật khi đang mở
+
+- [x] Giữ ong Honey cạnh lịch, rút ngắn Noti, cuộn lịch sử, Clear riêng Oyenza, chọn thẻ Windows theo nội dung và ứng dụng gửi.
+- [x] Cập nhật Clipboard, Recommended, Search và Control theo sự kiện. Tôn trọng trình mở thư mục mặc định, giữ chọn tệp cho Explorer.
+- [ ] Nâng cấp bản đang dùng rồi kiểm tra ứng dụng gửi thật, quyền truy cập, Clear sau khi khởi động lại, dán từ cửa sổ khác, thiết bị thật và mở vị trí tệp bằng Arke.
+
+## Nhật ký 01/01/2027 · Noti và cập nhật khi đang mở · 0.2.40
+
+- Mã `7b97e99` giữ danh sách thông báo theo ID. Clear lưu mã và thời điểm tạo để không ẩn nhầm thẻ mới. Không gọi thao tác xóa của Windows. Bấm thẻ mở Win+N nếu cần, tìm duy nhất một thẻ phù hợp rồi gọi hành động chính. Nếu không xác định được thì thử mở ứng dụng gửi.
+- Khi người dùng cho phép đã mở và đóng Win+N, kiểm tra cây UI Automation trong ShellExperienceHost và khả năng gọi ListViewItem. Không kích hoạt hay xóa thẻ thật. Đã xác nhận đăng ký mở thư mục của Arke và đăng ký rồi gỡ bộ nhận thay đổi clipboard. Không thay nội dung clipboard thật.
+- Phép thử thư mục tạm cho thấy Shell có thể bỏ sót thay đổi ngay sau khi đăng ký. Dùng thông báo trực tiếp của hệ thống tệp và một luồng chờ khi mở Start hoặc Search. Kiểm tra tạo và xóa lối tắt lồng nhau đã qua. Kết quả tìm tệp vẫn phụ thuộc chỉ mục Windows. Không thêm bộ hẹn giờ lặp hay luồng chạy thường trực lúc nghỉ.
+- Windows x64 chạy `cargo test --workspace --locked --no-fail-fast` đạt 1.211, bỏ qua 32. Bộ riêng gồm 113 bài đạt, có mô phỏng cuộn, vùng bấm, bộ lọc và phím tắt ở DPI 100/125/150/200%. Notices, tokens và kiểm tra khoảng trắng đạt.
+- Thiếu SDK ở đường dẫn chuẩn và Inno Setup. Dùng SDK cục bộ, khóa tạm và NSIS như 0.2.39. Đã kiểm tra chữ ký MSIX 0.2.40.0, quyền thông báo, mở và thoát ở màn hình chào, đối chiếu SHA-256 của poni.exe trong hai gói là `a425e6e1a203130bf5ddba62f81e620b27787c38ac37f7c870aca0b34a93ee59`. Setup 3.866.331 byte, Portable 3.608.942 byte. Chưa đo RAM khi nghỉ. Chưa cài đè.
+- Bản Portable đã giải nén đạt 73/73 cảnh Honey ở 96 DPI dùng GPU và 73/73 cảnh Pill ở 120 DPI dựng phần mềm. Đã đối chiếu ảnh System và Noti ở Honey với 11 tab, vị trí ong và lịch giữ nguyên, hiện trọn bốn thẻ.
 
 ## Nhật ký 01/01/2027 · Game không viền, Alt+Tab và thanh trượt · 0.2.39
 
