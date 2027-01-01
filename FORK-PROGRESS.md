@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.41 · cục bộ.** Nhánh `fix/notification-targets` từ `latest` tại `b5fd270`, mã `fd9f7e3`. [Setup, Portable và SHA-256](builds/0.2.41/) · [Ghi chú](docs/release-notes/v0.2.41.md).
+**Windows x64 0.2.41 · đã phát hành.** Nhánh `fix/notification-targets` từ `latest` tại `b5fd270`, mã `fd9f7e3`. [Setup, Portable và SHA-256](builds/0.2.41/) · [Ghi chú](docs/release-notes/v0.2.41.md).
 
-Đã phát hành [v0.2.40](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.40) trên GitHub cá nhân. Tag trỏ tới `7b97e99`. Hai gói và SHA-256 nằm trong `latest` tại `d2f4963`.
+Đã phát hành [v0.2.41](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.41) trên GitHub cá nhân. Tag trỏ tới `fd9f7e3`. Hai gói và SHA-256 nằm trong `latest` tại `ecf43e9`.
 
 **Còn cần thử** nâng cấp qua Setup, quyền thông báo và mở thẻ thật, giữ trạng thái Clear sau khi mở lại, sao chép từ ứng dụng khác, Arke, ghim sau khởi động lại, ghép nối và truyền tệp thật, khôi phục Settings và tài nguyên lúc nghỉ.
 
@@ -94,7 +94,8 @@
 - [x] Bỏ thao tác bật tắt Win+N. Đối chiếu tên và giờ hoàn tất trong hàng đợi SuDM, mở thư mục chứa tệp. Với ứng dụng khác, chỉ mở mục đã xác nhận trong AppsFolder.
 - [x] Sau khi vẽ thông báo trên notch, thử thu gọn banner khớp ứng dụng, tiêu đề và nội dung. Kiểm tra lại ID và nội dung qua listener. Không thay đổi thiết lập Windows hoặc xóa lịch sử.
 - [x] Đã thử nút thu gọn bằng thông báo PowerShell mẫu trên Windows. Đã thử mở thư mục tải bằng Arke.
-- [ ] Cài Setup 0.2.41 rồi thử trực tiếp Telegram, SuDM và ứng dụng khác, gồm nhiều tin liên tiếp, toàn màn hình và tắt từng ứng dụng trong Noti. Thử lại Clear sau khi khởi động lại. Chưa đẩy mã hoặc phát hành 0.2.41.
+- [x] Phát hành 0.2.41 trên GitHub cá nhân và đối chiếu cả ba tệp tải công khai.
+- [ ] Cài Setup 0.2.41 rồi thử trực tiếp Telegram, SuDM và ứng dụng khác, gồm nhiều tin liên tiếp, toàn màn hình và tắt từng ứng dụng trong Noti. Thử lại Clear sau khi khởi động lại.
 
 ## Nhật ký 01/01/2027 · Thông báo Windows · 0.2.41
 
@@ -102,7 +103,8 @@
 - Bản thử trước đã mở đúng thư mục bằng Arke từ hàng đợi SuDM thật với thời điểm mẫu, không mở tệp. Không có thông tin kích hoạt để mở đúng cuộc trò chuyện từ listener. Dùng thẻ gốc trong Win+N cho hành động riêng.
 - `cargo test --workspace --locked` trên Windows đạt 1.213 bài, 32 bỏ qua. Kiểm tra notices, tokens và khoảng trắng đạt. Không thêm tác vụ khi nghỉ. Chỉ tìm banner trong thời gian ngắn sau khi hiện thông báo mới. Chưa đo RAM khi nghỉ.
 - Máy thiếu SDK ở đường dẫn chuẩn và Inno Setup. Dùng SDK cục bộ, chứng chỉ tạm và NSIS theo quy trình 0.2.40. Đã xác minh chữ ký MSIX, định danh, quyền đọc thông báo và cùng SHA-256 của `poni.exe` trong hai gói (`4643b3ccd18ef62a637dfcc172517b7587539b1c1e4a46929e8fb074027bd893`). Setup 3.871.213 byte, Portable 3.617.337 byte.
-- Kiểm thử giao diện mô phỏng trên Windows đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Chưa cài đè, chưa phát hành. Đã gộp vào `latest` cục bộ. Bước tiếp theo là thử bản Setup trên thông báo thật.
+- Kiểm thử giao diện mô phỏng trên Windows đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Chưa cài đè. Bước tiếp theo là thử bản Setup trên thông báo thật.
+- Đã đẩy `latest` và tag `v0.2.41` lên `origin`. Đối chiếu kích thước và SHA-256 trên bản nháp trước khi công bố. API GitHub xác nhận đây là bản ổn định mới nhất. Tải lại Setup, Portable và SHA256SUMS.txt từ các đường dẫn công khai, SHA-256 cả ba tệp đều khớp bản lưu.
 
 ## Nhật ký 01/01/2027 · Noti và cập nhật khi đang mở · 0.2.40
 
