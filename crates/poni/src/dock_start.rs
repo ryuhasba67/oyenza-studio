@@ -65,7 +65,7 @@ impl Tile {
     }
 
     fn app(path: String) -> Self {
-        let name = crate::dock_pins::display_name(&path).unwrap_or_else(|| name_of(&path));
+        let name = app_label(&path);
         Self {
             folder_icon: Default::default(),
             label: clean_label(&name).to_owned(),

@@ -943,15 +943,27 @@ pub fn has_game_engine(pid: u32) -> bool {
 /// Programs that go full screen without being games: browsers, video and
 /// music players, slideshows, chat and screen recorders.
 pub fn is_not_a_game(pid: u32) -> bool {
+    exe_path(pid).is_some_and(|p| excluded_game_path(&p))
+}
+
+fn excluded_game_path(path: &str) -> bool {
     const NOT: &[&str] = &[
+        "riot client", "riotclient", "riotclientux", "riotclientuxrender", "leagueclient", "leagueclientux", "leagueclientuxrender",
         "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "coccoc", "vlc", "mpv", "potplayer", "potplayermini64", "wmplayer",
         "spotify", "powerpnt", "zoom", "teams", "ms-teams", "discord", "claude", "code", "obs64", "slack", "plex", "explorer", "photos", "microsoftedge", "notepad", "winword", "excel", "acrord32", "acrobat", "applicationframehost", "steam", "steamwebhelper", "epicgameslauncher", "riotclientservices", "battle.net", "eadesktop", "ubisoftconnect", "galaxyclient", "xboxpcapp", "windowsterminal", "taskmgr",
     ];
-    exe_path(pid).is_some_and(|p| {
-        let name = p.rsplit('\\').next().unwrap_or(&p).to_ascii_lowercase();
-        let name = name.strip_suffix(".exe").unwrap_or(&name);
-        NOT.contains(&name)
-    })
+    let name = path.rsplit('\\').next().unwrap_or(path).to_ascii_lowercase();
+    NOT.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+}
+
+#[test]
+fn riot_launchers_are_excluded_even_inside_game_libraries() {
+    for exe in ["LeagueClientUx", "LeagueClient", "LeagueClientUxRender", "RiotClientServices",
+                "RiotClientUx", "RiotClientUxRender", "Riot Client", "RiotClient"] {
+        assert!(excluded_game_path(&format!(r"D:\Game\Riot Games\{exe}.EXE")), "{exe}");
+    }
+    assert!(!excluded_game_path(r"D:\Game\Riot Games\League of Legends\Game\League of Legends.exe"));
+    assert!(!excluded_game_path(r"D:\Game\Riot Games\VALORANT\VALORANT-Win64-Shipping.exe"));
 }
 
 fn process_path(pid: u64) -> Option<String> {
@@ -968,7 +980,7 @@ fn process_path(pid: u64) -> Option<String> {
 }
 
 /// The executable's own description ("Google Chrome", "Visual Studio Code").
-fn file_description(path: &str) -> Option<String> {
+pub(crate) fn file_description(path: &str) -> Option<String> {
     let file = HSTRING::from(path);
     let size = unsafe { GetFileVersionInfoSizeW(&file, None) };
     if size == 0 {

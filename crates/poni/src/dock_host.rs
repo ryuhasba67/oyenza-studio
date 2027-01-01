@@ -498,6 +498,20 @@ fn resolve_target(path: &str, for_icon: bool) -> String {
             let file: IPersistFile = link.cast()?;
             file.Load(&HSTRING::from(path), STGM_READ)?;
             let mut buf = [0u16; 1024];
+            // Games can share a launcher but specify different artwork on each link.
+            let mut index = 0;
+            if for_icon && link.GetIconLocation(&mut buf, &mut index).is_ok() && buf[0] != 0 {
+                let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+                let location = crate::dock_jump::expand_env(&String::from_utf16_lossy(&buf[..end]));
+                let location = location.trim_matches('"').replace('/', "\\");
+                let icon = std::path::Path::new(&location);
+                if icon.is_absolute() && location.as_bytes().get(1) == Some(&b':') && icon.is_file() {
+                    // For indexed resources let the shell read the shortcut itself.
+                    let direct = index == 0 && icon.extension().is_some_and(|e| e.eq_ignore_ascii_case("ico") || e.eq_ignore_ascii_case("exe"));
+                    return Ok(if direct { location } else { path.to_owned() });
+                }
+            }
+            buf[0] = 0;
             let mut data = WIN32_FIND_DATAW::default();
             if link.GetPath(&mut buf, &mut data, 0).is_err() || buf[0] == 0 {
                 // Arke's portable shortcuts may expose only the working folder.
@@ -551,6 +565,13 @@ fn clean_label(name: &str) -> &str {
         }
     }
     value
+}
+
+fn app_label(path: &str) -> String {
+    if std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return crate::services::sysmon::file_description(path).unwrap_or_else(|| name_of(path));
+    }
+    crate::dock_pins::display_name(path).unwrap_or_else(|| name_of(path))
 }
 
 fn name_of(path: &str) -> String {
@@ -933,7 +954,7 @@ impl DockWindow {
             } else {
                 Item {
                     button: Button::App,
-                    name: crate::dock_pins::display_name(path).unwrap_or_else(|| name_of(path)),
+                    name: app_label(path),
                     path: path.clone(),
                     exe: target(path),
                     app_id: shortcut_app_id(path),
@@ -969,7 +990,7 @@ impl DockWindow {
                 } else {
                     Item {
                         button: Button::App,
-                        name: if crate::dock_pins::app_id(&path).is_some() { "Settings".into() } else { name_of(&path) },
+                        name: if crate::dock_pins::app_id(&path).is_some() { "Settings".into() } else { app_label(&path) },
                         path: path.clone(),
                         exe: path.clone(),
                         app_id: app_id.clone(),

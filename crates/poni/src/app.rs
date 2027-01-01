@@ -3936,23 +3936,23 @@ impl App {
         }
     }
 
-    /// Follow the foreground game, including windowed and borderless games.
+    /// Follow only the focused fullscreen game, including borderless fullscreen.
     fn sync_game(&mut self) {
-        // Check on foreground changes, including windowed games. Normal accepts game libraries, Windows' game list and
-        // game engines, with explicit exclusions for ordinary fullscreen apps.
-        let in_front = services::fullscreen::fullscreen_pid().or_else(services::fullscreen::foreground_pid);
         use poni_core::settings::GameDetect;
         let overlay = self.st.settings.game_stats && !self.st.settings.hide_in_fullscreen;
-        self.st.game.detected = (overlay || self.st.settings.auto_power_saving)
-            && self.selftest.is_none()
-            && in_front.is_some_and(|pid| {
+        let in_front = if self.fullscreen_on && (overlay || self.st.settings.auto_power_saving) && self.selftest.is_none() {
+            services::fullscreen::fullscreen_pid().filter(|&pid| {
                 !services::sysmon::is_not_a_game(pid)
-                    && ((self.fullscreen_on && services::fullscreen::d3d_exclusive())
+                    && (self.st.settings.game_detect == GameDetect::Any
+                        || services::fullscreen::d3d_exclusive()
                         || services::sysmon::is_known_game(pid)
                         || (self.st.settings.game_detect != GameDetect::Strict
-                            && (services::sysmon::windows_knows_game(pid) || services::sysmon::has_game_engine(pid)))
-                        || (self.fullscreen_on && self.st.settings.game_detect == GameDetect::Any))
-            });
+                            && (services::sysmon::windows_knows_game(pid) || services::sysmon::has_game_engine(pid))))
+            })
+        } else {
+            None
+        };
+        self.st.game.detected = in_front.is_some();
         let want = overlay && self.st.game.detected;
         let pid = in_front.filter(|_| want);
         if pid != self.game_pid {

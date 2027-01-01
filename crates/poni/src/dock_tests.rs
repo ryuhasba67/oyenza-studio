@@ -12,7 +12,42 @@ fn register_test_dock() {
 }
 
 #[test]
+#[ignore = "requires a local League installation and its Windows Start shortcut"]
+fn riot_league_shortcut_keeps_its_own_icon_and_launch_target() {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
+    let base = std::env::var("ProgramData").unwrap();
+    let links = format!(r"{base}\Microsoft\Windows\Start Menu\Programs\Riot Games");
+    let league = format!(r"{links}\League of Legends.lnk");
+    let riot = format!(r"{links}\Riot Client.lnk");
+    assert!(target(&league).ends_with("RiotClientServices.exe"));
+    assert_eq!(target(&league), target(&riot));
+    let tiles = dock_start::windows_pins(Some(&serde_json::json!({
+        "pinnedList": [{"desktopAppLink":league}]
+    })));
+    assert_eq!(tiles[0].label, "League of Legends");
+    assert_eq!(tiles[0].path, league);
+    let icon = tiles[0].icon.as_ref().unwrap();
+    let ico = format!(r"{base}\Riot Games\Metadata\league_of_legends.live\league_of_legends.live.ico");
+    assert!(icon.pixels != icon_of(&riot).unwrap().pixels, "Start showed the launcher icon");
+    assert!(icon.pixels == icon_of(&ico).unwrap().pixels, "Start missed the game's icon");
+    unsafe { CoUninitialize(); }
+}
+
+#[test]
+#[ignore = "requires PONI_TEST_LEAGUE_UX pointing to LeagueClientUx.exe"]
+fn riot_taskbar_shows_the_game_name() {
+    let exe = std::env::var("PONI_TEST_LEAGUE_UX").unwrap();
+    assert_eq!(app_label(&exe), "League of Legends");
+    let tiles = dock_start::windows_pins(Some(&serde_json::json!({
+        "pinnedList": [{"desktopAppId":exe}]
+    })));
+    assert_eq!(tiles[0].label, "League of Legends");
+}
+
+#[test]
 fn labels_clean_up_shell_extensions() {
+    assert_eq!(app_label(r"C:\missing\UnregisteredApp.exe"), "UnregisteredApp");
     assert_eq!(clean_label("  Code.EXE.lnk "), "Code");
     assert_eq!(clean_label("Hà Nội.exe"), "Hà Nội");
     assert_eq!(clean_label("Notes.exe editor"), "Notes.exe editor");

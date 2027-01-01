@@ -195,7 +195,7 @@ impl FullscreenWatcher {
         if let Some(on) = reevaluate(&watch, None) {
             watch.sink.send(AppEvent::Fullscreen(on));
         } else if !watch.fg.get().hwnd.is_invalid() {
-            // An already focused windowed game may never send another focus event.
+            // Initialize the dock's foreground policy even for a windowed app.
             watch.sink.send(AppEvent::Foreground);
         }
         Ok(me)
@@ -603,8 +603,6 @@ fn is_cloaked(hwnd: HWND) -> bool {
     ok.is_ok() && cloaked != 0
 }
 
-/// The process of the window that makes the island's monitor full screen
-/// (the game, under Show over games). UI thread only; None when nothing does.
 /// True while a program has the screen in Direct3D exclusive full screen:
 /// only games do that.
 pub fn d3d_exclusive() -> bool {
@@ -612,26 +610,15 @@ pub fn d3d_exclusive() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
-/// Foreground application, including windowed games. Ignore our own island
-/// and tool windows; the fullscreen watcher remains authoritative for games
-/// behind a temporary island overlay.
-pub fn foreground_pid() -> Option<u32> {
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_invalid() { return None; }
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
-    (pid != 0 && pid != std::process::id()).then_some(pid)
+// Presentation mode and a fullscreen window kept on another monitor can
+// hide the island without making the focused app a fullscreen game.
+fn game_window(fg: Tracked, decided: HWND) -> Option<HWND> {
+    (fg.spans && fg.hwnd == decided && !decided.is_invalid()).then_some(decided)
 }
 
 pub fn fullscreen_pid() -> Option<u32> {
     let w = current()?;
-    if !w.fullscreen.get() {
-        return None;
-    }
-    let hwnd = w.decided.get();
-    if hwnd.is_invalid() {
-        return None;
-    }
+    let hwnd = game_window(w.fg.get(), w.decided.get())?;
     // A Microsoft Store game's frame belongs to Application Frame Host; the
     // game's own process owns the core window inside it.
     let hwnd = if class_name(hwnd) == "ApplicationFrameWindow" {
@@ -853,6 +840,19 @@ mod tests {
 
     fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn game_window_requires_foreground_and_full_screen_together() {
+        let game = HWND(1usize as _);
+        let other = HWND(2usize as _);
+        let windowed = Tracked { hwnd: game, on_island_monitor: true, ..Tracked::NONE };
+        let borderless = Tracked { spans: true, covers: true, ..windowed };
+        assert_eq!(game_window(borderless, game), Some(game));
+        assert_eq!(game_window(Tracked { spans: true, ..windowed }, game), Some(game));
+        assert_eq!(game_window(windowed, HWND::default()), None);
+        assert_eq!(game_window(windowed, game), None, "presentation mode alone");
+        assert_eq!(game_window(borderless, other), None, "kept on a different monitor");
     }
 
     #[test]
