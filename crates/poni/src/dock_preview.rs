@@ -1,6 +1,7 @@
 //! Native live window thumbnails. The popup and every DWM subscription exist
 //! only while the picker or Alt+Tab switcher is open.
 use crate::gfx::{Gfx, Image, TextStyle, Weight};
+use crate::dock_glass::Surface;
 use crate::icons::Icon;
 use poni_core::geom::{Color, Point, Rect};
 use windows::core::{w, Result, PCWSTR};
@@ -71,6 +72,79 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "hidden Windows preview, measures hover damage and checks dock clearance"]
+    fn preview_hover_and_dpi() {
+        use poni_core::settings::DockEdge::*;
+        unsafe extern "system" fn proc(hwnd: HWND, msg:u32, wp:windows::Win32::Foundation::WPARAM, lp:windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+            unsafe { DefWindowProcW(hwnd,msg,wp,lp) }
+        }
+        let _ = register(proc);
+        let source = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("League of Legends"), WS_POPUP,
+            0,0,1600,900,None,None,GetModuleHandleW(None).unwrap(),None).unwrap() };
+        let work = RECT { left:-1280, top:0, right:0, bottom:720 };
+        for dpi in [96, 120, 144, 192] {
+            for edge in [Bottom, Top, Left, Right] {
+                let (x,y) = match edge { Left => (-1220,340), Right => (-100,340), Top => (-660,60), _ => (-660,620) };
+                let anchor = RECT { left:x, top:y, right:x+40, bottom:y+40 };
+                let mut p = Preview::new(&[source; 30],anchor,work,edge,dpi,None).unwrap().unwrap();
+                let first = p.thumbs[0].bounds;
+                p.point(first.left+5, first.top+5);
+                let dirty = p.point(first.right-5, first.top+5).unwrap();
+                let area = |r: RECT| (r.right-r.left)*(r.bottom-r.top);
+                eprintln!("{dpi} {edge:?} hover {} px of {}", area(dirty), area(p.bounds));
+                assert!(area(dirty) > 0 && area(dirty) <= p.header*p.header);
+                assert!(p.point(first.right-4, first.top+4).is_none());
+                for hz in [60,120,144,240] {
+                    p.prepare(None,edge,None);
+                    let mut frames = 0;
+                    while p.advance_dock(1.0/hz as f32,true) {
+                        frames += 1;
+                        assert!(frames < hz/3);
+                    }
+                    assert!(frames > 1);
+                    assert!(!p.advance_dock(1.0/hz as f32,true));
+                }
+                p.prepare(None,edge,None);
+                assert!(!p.advance_dock(0.001,false));
+                assert!(p.mark.iter().all(|a| a.value==0.0));
+                let b = p.bounds;
+                assert!(b.left>=work.left && b.right<=work.right && b.top>=work.top && b.bottom<=work.bottom);
+                assert!(match edge {
+                    Left => b.left > anchor.right, Right => b.right < anchor.left,
+                    Top => b.top > anchor.bottom, _ => b.bottom < anchor.top,
+                });
+            }
+        }
+        let anchor = RECT {left:-650,top:640,right:-610,bottom:680};
+        let mut p = Preview::new(&[source],anchor,work,Bottom,96,None).unwrap().unwrap();
+        let popup = p.hwnd;
+        p.draw_preview(None).unwrap();
+        let adjacent = RECT {left:-600,right:-560,..anchor};
+        let from = p.bounds;
+        let mut p = Preview::new(&[source],adjacent,work,Bottom,96,Some(p)).unwrap().unwrap();
+        assert_eq!(p.hwnd,popup);
+        assert!(p.chrome.is_some());
+        p.prepare(None,Bottom,Some(from));
+        assert_eq!(p.mark[0].value,-50.0);
+        assert!(p.advance_dock(1.0/60.0,true));
+        if let Some(dir) = std::env::var_os("PONI_DOCK_SHOTS") {
+            p.app_icon = std::env::var("PONI_TEST_LEAGUE_UX").ok().and_then(|path| crate::dock_host::app_icon(&path));
+            let r = RECT { left:0,top:0,right:p.bounds.right-p.bounds.left,bottom:p.bounds.bottom-p.bounds.top };
+            for (name,light) in [("honey",false),("light",true)] {
+                use poni_core::settings::Theme;
+                p.theme(Surface::themed(if light { Theme::Glass } else { Theme::Honey },light),poni_core::look::HONEY_ACCENT);
+                if light { p.point(p.thumbs[0].bounds.right-10,p.pad+10); }
+                p.chrome.as_mut().unwrap().request_capture(r);
+                p.draw_preview(None).unwrap();
+                let pixels = p.chrome.as_mut().unwrap().take_capture();
+                crate::png::save_pbgra(std::path::Path::new(&dir).join(format!("preview-{name}.png")),r.right as u32,r.bottom as u32,&pixels).unwrap();
+            }
+        }
+        drop(p);
+        unsafe { DestroyWindow(source).unwrap(); }
+    }
+
+    #[test]
     #[ignore = "requires a Windows desktop, uses a hidden preview window"]
     fn group_picker_keeps_every_window_and_close_hit_box() {
         unsafe extern "system" fn proc(hwnd: HWND, msg:u32, wp:windows::Win32::Foundation::WPARAM, lp:windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
@@ -80,7 +154,8 @@ mod tests {
         let _ = register(proc);
         let hwnd = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW,CLASS,w!("Source"),WS_POPUP,0,0,50,50,None,None,GetModuleHandleW(None).unwrap(),None).unwrap() };
         let bounds = RECT {left:0,top:0,right:1280,bottom:720};
-        let mut p = Preview::new(&[hwnd; 30],bounds,bounds,poni_core::settings::DockEdge::Bottom,96).unwrap().unwrap();
+        let anchor = RECT { top:bounds.bottom-60, ..bounds };
+        let mut p = Preview::new(&[hwnd; 30],anchor,bounds,poni_core::settings::DockEdge::Bottom,96,None).unwrap().unwrap();
         assert_eq!(p.sources.len(),30);
         assert!(p.capacity < 30);
         let first = p.thumbs[0].bounds;
@@ -88,21 +163,33 @@ mod tests {
         assert_eq!(p.hit(first.right-5,first.top+5),Some((0,true)));
         assert_eq!(p.hit(first.right-5,first.bottom-5),Some((0,false)));
         assert_eq!(p.hit(0,0),None);
+        assert!(!p.select(first.right-5,first.top+5,false), "releasing over X alone must not close the window");
+        p.press(first.left+5,first.top+5,false);
+        assert!(!p.select(first.right-5,first.top+5,false));
+        p.press(first.right-5,first.top+5,false);
+        p.cancel_press();
+        assert!(!p.select(first.right-5,first.top+5,false));
+        p.press(first.right-5,first.top+5,false);
+        assert!(p.select(first.right-5,first.top+5,false));
+        p.press(first.left+5,first.top+5,true);
+        assert!(p.select(first.left+5,first.top+5,true));
+        p.press(first.left+5,first.top+5,true);
         p.scroll(true);
+        assert!(!p.select(first.left+5,first.top+5,true));
         assert_eq!(p.page,1);
-        p.draw_preview().unwrap();
+        p.draw_preview(None).unwrap();
         let files: Vec<_> = crate::fonts::pack("Mali").iter().map(|f| {
             std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("res/fonts").join(f.name)).unwrap()
         }).collect();
         assert!(p.chrome.as_ref().unwrap().install_font("Mali", &files));
         crate::fonts::select("Mali");
-        p.draw_preview().unwrap();
+        p.draw_preview(None).unwrap();
         crate::gfx::clear_optional_font();
         crate::fonts::select("Outfit");
         p.scroll(false);
         assert_eq!(p.page,0);
         drop(p);
-        let mut grid = Preview::make(&[hwnd; 12],bounds,bounds,poni_core::settings::DockEdge::Bottom,96,true).unwrap().unwrap();
+        let mut grid = Preview::make(&[hwnd; 12],bounds,bounds,poni_core::settings::DockEdge::Bottom,96,true,None).unwrap().unwrap();
         grid.focus(0,true);
         grid.move_by(-1);
         assert_eq!(grid.page*grid.capacity+grid.hot.unwrap().0,11);
@@ -122,9 +209,9 @@ mod tests {
         assert_eq!(grid.switch_point(back.x as i32, back.y as i32, true), Some(false));
         grid.advance_switch(0.1,false);
         grid.tool = None;
-        grid.draw_preview().unwrap();
+        grid.draw_preview(None).unwrap();
         grid.chrome.as_mut().unwrap().request_capture(r);
-        grid.draw_preview().unwrap();
+        grid.draw_preview(None).unwrap();
         let mut px = grid.chrome.as_mut().unwrap().take_capture();
         assert_eq!(px.len(), (r.right * r.bottom * 4) as usize);
         if let Some(dir) = std::env::var_os("PONI_DOCK_SHOTS") {
@@ -139,7 +226,7 @@ mod tests {
         let editor = make(w!("Editor"));
         let game = make(w!("Game"));
         let order = [game, editor, hwnd];
-        let mut grid = Preview::make(&order, bounds, bounds, poni_core::settings::DockEdge::Bottom, 96, true).unwrap().unwrap();
+        let mut grid = Preview::make(&order, bounds, bounds, poni_core::settings::DockEdge::Bottom, 96, true,None).unwrap().unwrap();
         grid.unfiltered = order.to_vec();
         grid.focus(initial_index(&order, game, false), true);
         assert_eq!(grid.selected(), Some(editor));
@@ -219,7 +306,7 @@ struct Thumbnail {
     icon: Option<Image>,
     id: isize,
     source: HWND,
-    title: Vec<u16>,
+    title: String,
     bounds: RECT,
 }
 impl Drop for Thumbnail {
@@ -245,11 +332,15 @@ pub struct Preview {
     tile_h: i32,
     header: i32,
     hot: Option<(usize, bool)>,
+    pressed: Option<(usize, bool, bool)>,
     pub tracking: bool,
     switch: bool,
     chrome: Option<Box<Gfx>>,
     dpi: u32,
     accent: Color,
+    surface: Surface,
+    app_icon: Option<Image>,
+    show_pending: bool,
     tool: Option<Tool>,
     searching: bool,
     filter: String,
@@ -268,11 +359,59 @@ impl Drop for Preview {
 }
 
 impl Preview {
-    pub fn new(windows: &[HWND], anchor: RECT, work: RECT, edge: poni_core::settings::DockEdge, dpi: u32) -> Result<Option<Self>> {
-        Self::make(windows, anchor, work, edge, dpi, false)
+    pub fn new(windows: &[HWND], anchor: RECT, work: RECT, edge: poni_core::settings::DockEdge, dpi: u32, previous: Option<Self>) -> Result<Option<Self>> {
+        Self::make(windows, anchor, work, edge, dpi, false, previous)
     }
 
-    fn make(windows: &[HWND], anchor: RECT, work: RECT, edge: poni_core::settings::DockEdge, dpi: u32, switch: bool) -> Result<Option<Self>> {
+    pub fn theme(&mut self, surface: Surface, accent: Color) {
+        self.surface = surface;
+        self.accent = accent;
+        unsafe { let _ = InvalidateRect(self.hwnd,None,false); }
+    }
+
+    pub fn prepare(&mut self, icon: Option<Image>, edge: poni_core::settings::DockEdge, from: Option<RECT>) {
+        use poni_core::settings::DockEdge::*;
+        self.app_icon = icon;
+        self.show_pending = true;
+        // Keep the live DWM image and the frame together. For a neighbouring
+        // app, enter along the bar instead of popping up from the edge again.
+        let lift = self.pad;
+        let (dx,dy) = match (edge,from) {
+            (Left | Right, Some(r)) => (0, r.top - self.bounds.top),
+            (_, Some(r)) => (r.left - self.bounds.left, 0),
+            (Left,None) => (-lift,0),
+            (Right,None) => (lift,0),
+            (Top,None) => (0,-lift),
+            _ => (0,lift),
+        };
+        for (axis, offset) in self.mark.iter_mut().zip([dx,dy]) {
+            axis.snap(offset.clamp(-8*lift,8*lift) as f32);
+            axis.set_target(0.0);
+        }
+    }
+
+    /// The dock's vblank clock drives only the entry. Once it lands the
+    /// compositor keeps the video live without application frames.
+    pub fn advance_dock(&mut self, dt: f32, animate: bool) -> bool {
+        let before = self.mark.map(|a| a.value.round() as i32);
+        let first = std::mem::take(&mut self.show_pending);
+        if !first && before == [0,0] { return false; }
+        for axis in &mut self.mark {
+            if animate { axis.step(dt); } else { axis.snap(0.0); }
+        }
+        let offset = self.mark.map(|a| a.value.round() as i32);
+        if first || before != offset {
+            let mut flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER;
+            if first && !cfg!(test) { flags |= SWP_SHOWWINDOW; }
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, HWND::default(), self.bounds.left + offset[0],
+                    self.bounds.top + offset[1], 0, 0, flags);
+            }
+        }
+        offset != [0,0]
+    }
+
+    fn make(windows: &[HWND], anchor: RECT, work: RECT, edge: poni_core::settings::DockEdge, dpi: u32, switch: bool, previous: Option<Self>) -> Result<Option<Self>> {
         let valid: Vec<_> = windows
             .iter()
             .copied()
@@ -283,30 +422,61 @@ impl Preview {
         }
         let scale = dpi as f32 / 96.0;
         let pad = (if switch { 14.0 } else { 8.0 } * scale).round() as i32;
-        let header = (if switch { 38.0 } else { 31.0 } * scale).round() as i32;
-        let unit = if switch { 0.86 } else { 1.0 };
-        let tile_h = (if switch { 154.0 } else { 112.0 } * scale).round() as i32 + header;
-        let max_width = ((work.right - work.left) as f32 * unit) as i32 - 2 * pad;
-        let max_height = work.bottom - work.top - (96.0 * scale) as i32;
-        let target = (if switch { 276.0 } else { 206.0 } * scale).round() as i32;
+        let header = (if switch { 38.0 } else { 36.0 } * scale).round() as i32;
+        let mut tile_h = (if switch { 154.0 } else { 138.0 } * scale).round() as i32 + header;
+        let mut max_width = (work.right - work.left) - 2 * pad;
+        let mut max_height = work.bottom - work.top - pad;
+        let gap = 2 * pad;
+        use poni_core::settings::DockEdge::*;
+        if switch {
+            max_width = ((work.right - work.left) as f32 * 0.86) as i32 - 2 * pad;
+            max_height = work.bottom - work.top - (96.0 * scale) as i32;
+        } else {
+            // Only use space on the inward side of the icon, including the pager.
+            match edge {
+                Auto | Bottom => max_height = anchor.top - gap - work.top - pad,
+                Top => max_height = work.bottom - anchor.bottom - gap - pad,
+                Left => max_width = work.right - anchor.right - gap - 2 * pad,
+                Right => max_width = anchor.left - gap - work.left - 2 * pad,
+            }
+            // An anchor outside the usable area can occur during a monitor change.
+            if max_width < header * 3 || max_height < header * 3 { return Ok(None); }
+        }
+        let target = (if switch { 276.0 } else { 248.0 } * scale).round() as i32;
         let columns = ((max_width / (target + pad)).clamp(1, 6) as usize).min(valid.len());
+        if !switch {
+            if valid.len().div_ceil(columns) > (max_height / (tile_h + pad)).max(1) as usize {
+                max_height -= header;
+            }
+            tile_h = tile_h.min(max_height - pad);
+        }
         let rows = valid.len().div_ceil(columns).min((max_height / (tile_h + pad)).max(1) as usize);
         let capacity = columns * rows;
         let tile_w = (max_width / columns as i32 - pad).clamp(20, target);
         let w = (tile_w + pad) * columns as i32 + pad;
         let h = (tile_h + pad) * rows as i32 + pad + if switch { header + pad / 2 } else if valid.len() > capacity { header } else { 0 };
-        use poni_core::settings::DockEdge::*;
         let (x, y) = match edge {
-            Auto | Bottom => ((anchor.left + anchor.right - w) / 2, anchor.top - h - pad),
-            Top => ((anchor.left + anchor.right - w) / 2, anchor.bottom + pad),
-            Left => (anchor.right + pad, (anchor.top + anchor.bottom - h) / 2),
-            Right => (anchor.left - w - pad, (anchor.top + anchor.bottom - h) / 2),
+            Auto | Bottom => ((anchor.left + anchor.right - w) / 2, anchor.top - h - gap),
+            Top => ((anchor.left + anchor.right - w) / 2, anchor.bottom + gap),
+            Left => (anchor.right + gap, (anchor.top + anchor.bottom - h) / 2),
+            Right => (anchor.left - w - gap, (anchor.top + anchor.bottom - h) / 2),
         };
         let (x,y) = if switch {
             ((work.left + work.right - w)/2, (work.top + work.bottom - h)/2)
         } else { (x,y) };
         let x = x.clamp(work.left, (work.right - w).max(work.left));
         let y = y.clamp(work.top, (work.bottom - h).max(work.top));
+        let bounds = RECT { left:x, top:y, right:x+w, bottom:y+h };
+        // Adjacent apps commonly have the same layout. Retain the HWND and
+        // DirectWrite surface, replacing only the live sources on that page.
+        if let Some(mut p) = previous.filter(|p| p.dpi == dpi && p.columns == columns && p.capacity == capacity
+            && p.tile_w == tile_w && p.tile_h == tile_h && p.bounds.bottom - p.bounds.top == h) {
+            p.bounds = bounds;
+            p.sources = valid;
+            p.page = 0;
+            p.populate();
+            return Ok(Some(p));
+        }
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if switch { WINDOW_EX_STYLE::default() } else { WS_EX_NOACTIVATE },
@@ -325,16 +495,12 @@ impl Preview {
         };
         let mut preview = Self {
             hwnd,
-            bounds: RECT {
-                left: x,
-                top: y,
-                right: x + w,
-                bottom: y + h,
-            },
+            bounds,
             thumbs: Vec::new(),
-            sources: valid, unfiltered: Vec::new(), page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None,
+            sources: valid, unfiltered: Vec::new(), page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None, pressed: None,
             tracking: false, switch, filter: String::new(), pointer: Default::default(),
             chrome: None, dpi, accent: Color::hex(0x87CEFA), tool: None, searching: false,
+            surface: Surface::default(), app_icon: None, show_pending: !switch,
             mark: [poni_core::spring::Spring::new(0.0, 1400.0, 75.0); 2],
             rise: poni_core::spring::Spring::new(0.0, 780.0, 56.0),
         };
@@ -347,7 +513,7 @@ impl Preview {
                 let _ = GetCursorPos(&mut preview.pointer);
                 preview.rise.snap((14.0 * scale).round());
                 preview.rise.set_target(0.0);
-            } else if !cfg!(test) { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            }
             let _ = InvalidateRect(hwnd,None,false);
         }
         Ok(Some(preview))
@@ -357,7 +523,7 @@ impl Preview {
         let monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Cursor);
         let mut wins = crate::dock_host::switch_windows();
         history.order(&mut wins);
-        let mut p = Self::make(&wins, monitor.work, monitor.work, poni_core::settings::DockEdge::Bottom, monitor.dpi, true).ok()??;
+        let mut p = Self::make(&wins, monitor.work, monitor.work, poni_core::settings::DockEdge::Bottom, monitor.dpi, true,None).ok()??;
         p.accent = accent;
         p.unfiltered = wins;
         p.focus(initial_index(&p.sources, origin, reverse), true);
@@ -521,6 +687,7 @@ impl Preview {
     fn populate(&mut self) {
         self.thumbs.clear();
         self.hot = None;
+        self.pressed = None;
         let (pad, w, h) = (self.pad, self.tile_w, self.tile_h);
         for (i, &source) in self.sources.iter().skip(self.page*self.capacity).take(self.capacity).enumerate() {
             let row_len = (self.sources.len() - self.page*self.capacity - i/self.columns*self.columns).min(self.columns);
@@ -539,10 +706,10 @@ impl Preview {
                     if h.is_invalid() { None } else { crate::dock_host::image_from_icon(h) }
                 })
             } else { None };
-            let mut thumb = Thumbnail { id: 0, source, bounds, title, icon };
+            let mut thumb = Thumbnail { id: 0, source, bounds, title: String::from_utf16_lossy(&title), icon };
             if let Ok(id) = unsafe { DwmRegisterThumbnail(self.hwnd,source) } {
                 thumb.id = id;
-                let inset = if self.switch { pad * 3 / 4 } else { 0 };
+                let inset = if self.switch { pad * 3 / 4 } else { pad };
                 let mut dest = RECT { left: left+inset, top: top+self.header, right: bounds.right-inset, bottom: bounds.bottom-inset };
                 if let Ok(size) = unsafe { DwmQueryThumbnailSourceSize(id) } {
                     if size.cx > 0 && size.cy > 0 {
@@ -561,7 +728,10 @@ impl Preview {
                     dwFlags:DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
                     rcDestination:dest, opacity:255, fVisible:BOOL(1), ..Default::default()
                 };
-                unsafe { let _ = DwmUpdateThumbnailProperties(id,&props); }
+                if unsafe { DwmUpdateThumbnailProperties(id,&props) }.is_err() {
+                    unsafe { let _ = DwmUnregisterThumbnail(id); }
+                    thumb.id = 0;
+                }
             }
             self.thumbs.push(thumb);
         }
@@ -583,15 +753,23 @@ impl Preview {
         })
     }
 
-    pub fn point(&mut self, x:i32,y:i32) {
+    pub fn point(&mut self, x:i32,y:i32) -> Option<RECT> {
         let hot = self.hit(x,y);
-        if self.hot!=hot {
-            self.hot=hot;
-            unsafe { let _=InvalidateRect(self.hwnd,None,false); }
-        }
+        if self.hot == hot { return None; }
+        let dirty = match (self.hot, hot) {
+            (Some((a,_)), Some((b,_))) if a == b => {
+                let r = self.thumbs[a].bounds;
+                RECT { left:r.right-self.header, top:r.top, right:r.right, bottom:r.top+self.header }
+            }
+            (Some((i,_)), None) | (None, Some((i,_))) => self.thumbs[i].bounds,
+            _ => RECT { left:0, top:0, right:self.bounds.right-self.bounds.left, bottom:self.bounds.bottom-self.bounds.top },
+        };
+        self.hot=hot;
+        unsafe { let _=InvalidateRect(self.hwnd,Some(&dirty),false); }
+        Some(dirty)
     }
 
-    fn draw_preview(&mut self) -> Result<()> {
+    fn draw_preview(&mut self, dirty: Option<RECT>) -> Result<()> {
         let tools = self.tools();
         let w = self.bounds.right - self.bounds.left;
         let h = self.bounds.bottom - self.bounds.top;
@@ -602,26 +780,47 @@ impl Preview {
             self.chrome = Some(Box::new(gfx));
         }
         let gfx = self.chrome.as_mut().unwrap();
+        if !self.switch { gfx.set_look(self.surface.look()); }
         let s = gfx.scale();
         let b = Rect::new(0.0, 0.0, w as f32 / s, h as f32 / s);
-        let mut c = gfx.begin(RECT { left: 0, top: 0, right: w, bottom: h })?;
+        let area = dirty.unwrap_or(RECT { left: 0, top: 0, right: w, bottom: h });
+        let mut c = gfx.begin(area)?;
         if !self.switch {
-            // Use DirectWrite for private fonts without installing them in GDI.
             let head = self.header as f32 / s;
-            let pad = self.pad as f32 / s;
-            let style = TextStyle::new(13.0).weight(Weight::Medium).color(Color::hex(0xF6F7FA));
-            c.fill_rect(b, Color::hex(0x1B1C22));
+            let style = TextStyle::new(13.0).weight(Weight::Semibold).color(Color::white(0.96));
+            let accent = self.accent;
+            let group = self.sources.len() > 1;
+            c.fill_rect(b, self.surface.background(accent));
+            c.stroke_rrect(b.inset(0.5,0.5), 11.5, self.surface.border(), 1.0);
             for (i, t) in self.thumbs.iter().enumerate() {
+                if t.bounds.right <= area.left || t.bounds.left >= area.right || t.bounds.bottom <= area.top || t.bounds.top >= area.bottom { continue; }
                 let r = Rect::new(t.bounds.left as f32 / s, t.bounds.top as f32 / s, self.tile_w as f32 / s, self.tile_h as f32 / s);
                 let hot = self.hot.is_some_and(|(slot, _)| slot == i);
-                c.fill_rect(r, Color::hex(if hot { 0x363947 } else { 0x26282E }));
-                c.text(&String::from_utf16_lossy(&t.title), Rect::new(r.x + pad, r.y, r.w - head - pad, head), &style);
-                let close = Rect::new(r.right() - head, r.y, head, head);
-                if self.hot == Some((i, true)) { c.fill_rect(close, Color::hex(0xC34349)); }
-                c.icon(Icon::Close, Rect::from_center(close.center(), 12.0, 12.0), Color::white(1.0));
+                if group || hot {
+                    c.fill_rrect(r, 9.0, if hot { accent.with_alpha(0.10) } else { Color::white(0.045) });
+                    c.stroke_rrect(r.inset(0.5,0.5), 8.5, if hot { accent.with_alpha(0.64) } else { Color::white(0.09) }, 1.0);
+                }
+                let center = r.y + head * 0.5;
+                let icon = Rect::new(r.x+9.0,center-9.0,18.0,18.0);
+                if let Some(img) = &self.app_icon { c.image(img, icon, 3.0); }
+                else { c.icon(Icon::AppWindow, icon, accent); }
+                c.text(&t.title, Rect::new(r.x+35.0, r.y, r.w-head-37.0, head), &style);
+                let close = Point::new(r.right() - head * 0.5, center);
+                let danger = self.hot == Some((i,true));
+                c.fill_circle(close, 11.0, if danger { Color::hex(0xBD3346) } else { Color::white(if hot { 0.13 } else { 0.07 }) });
+                let glyph = if danger && self.surface.look().light { Color::black(1.0) } else { Color::white(0.90) };
+                let size = if danger && self.pressed == Some((i,true,false)) { 11.0 } else { 14.0 };
+                c.icon(Icon::Close, Rect::from_center(close, size, size), glyph);
+                let well = Rect::new(r.x+5.0,r.y+head-2.0,r.w-10.0,r.h-head-3.0);
+                c.fill_rrect(well, 6.0, Color::white(0.05));
+                if t.id == 0 {
+                    let placeholder = Rect::from_center(well.center(), 32.0, 32.0);
+                    if let Some(img) = &self.app_icon { c.image(img, placeholder, 5.0); }
+                    else { c.icon(Icon::AppWindow, placeholder, Color::white(0.5)); }
+                }
             }
             if self.sources.len() > self.capacity {
-                let label = format!("‹     {} / {}    ·    Scroll for more     ›", self.page + 1, self.sources.len().div_ceil(self.capacity));
+                let label = format!("‹     {} / {}    ·    Cuộn để xem thêm     ›", self.page + 1, self.sources.len().div_ceil(self.capacity));
                 c.text(&label, Rect::new(0.0, b.h - head, b.w, head), &style.center());
             }
             drop(c);
@@ -647,7 +846,7 @@ impl Preview {
             if let Some(img) = &t.icon { c.image(img, icon, 3.0); }
             else { c.icon(Icon::AppWindow, icon, if hot { accent } else { Color::white(0.62) }); }
             let title = Rect::new(r.x + 38.0, r.y, (r.w - 78.0).max(0.0), head);
-            c.text(&String::from_utf16_lossy(&t.title), title, &TextStyle::new(13.0).weight(Weight::Semibold)
+            c.text(&t.title, title, &TextStyle::new(13.0).weight(Weight::Semibold)
                 .color(Color::white(if hot { 1.0 } else { 0.8 })));
             let close = Point::new(r.right() - head * 0.5, r.y + head * 0.5);
             if self.hot == Some((i,true)) { c.fill_circle(close, 11.5, Color::hex(0xC34057)); }
@@ -692,7 +891,7 @@ impl Preview {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(self.hwnd,&mut ps);
-            if (self.switch || crate::fonts::current(None).is_some()) && self.draw_preview().is_ok() {
+            if self.draw_preview(Some(ps.rcPaint)).is_ok() {
                 let _ = self.chrome.as_ref().unwrap().blit(dc, ps.rcPaint);
                 let _ = EndPaint(self.hwnd, &ps);
                 return;
@@ -703,7 +902,7 @@ impl Preview {
                 FillRect(dc,&r,brush);
             };
             fill(ps.rcPaint,0x221C1B);
-            let font = CreateFontW(-(self.header*13/31),0,0,0,500,0,0,0,1,0,0,5,0,w!("Segoe UI"));
+            let font = CreateFontW(-(self.dpi as i32*13/96),0,0,0,500,0,0,0,1,0,0,5,0,w!("Segoe UI"));
             let old = SelectObject(dc,font);
             SetBkMode(dc,TRANSPARENT);
             SetTextColor(dc,COLORREF(0xFAF7F6));
@@ -713,7 +912,7 @@ impl Preview {
                 let hot = self.hot.is_some_and(|(j,_)|j==i);
                 fill(r,if hot {0x473936} else {0x2E2826});
                 let mut title = RECT {left:r.left+self.pad, top:r.top, right:r.right-self.header, bottom:r.top+self.header};
-                DrawTextW(dc,&mut t.title,&mut title,flags);
+                DrawTextW(dc,&mut t.title.encode_utf16().collect::<Vec<_>>(),&mut title,flags);
                 let mut close = RECT { left:r.right-self.header, right:r.right, ..title };
                 if self.hot==Some((i,true)) { fill(close,0x4943C3); }
                 DrawTextW(dc,&mut ['×' as u16], &mut close,flags|DT_CENTER);
@@ -721,7 +920,7 @@ impl Preview {
             if !self.switch && self.sources.len()>self.capacity {
                 let h=self.bounds.bottom-self.bounds.top;
                 let mut r=RECT {left:0,top:h-self.header,right:self.bounds.right-self.bounds.left,bottom:h};
-                let mut label:Vec<_>=format!("‹     {} / {}    ·    Scroll for more     ›",self.page+1,self.sources.len().div_ceil(self.capacity)).encode_utf16().collect();
+                let mut label:Vec<_>=format!("‹     {} / {}    ·    Cuộn để xem thêm     ›",self.page+1,self.sources.len().div_ceil(self.capacity)).encode_utf16().collect();
                 DrawTextW(dc,&mut label,&mut r,flags|DT_CENTER);
             }
             SelectObject(dc,old);
@@ -730,17 +929,34 @@ impl Preview {
         }
     }
 
-    pub fn select(&mut self, x:i32, y:i32, close:bool) -> bool {
+    pub fn press(&mut self, x:i32, y:i32, middle:bool) {
+        self.point(x,y);
+        self.pressed = self.hot.map(|(i,cross)| (i,cross,middle));
+        if let Some((i,true,false)) = self.pressed {
+            unsafe { let _ = InvalidateRect(self.hwnd,Some(&self.thumbs[i].bounds),false); }
+        }
+    }
+
+    pub fn cancel_press(&mut self) {
+        if let Some((i,true,false)) = self.pressed.take() {
+            unsafe { let _ = InvalidateRect(self.hwnd,Some(&self.thumbs[i].bounds),false); }
+        }
+    }
+
+    pub fn select(&mut self, x:i32, y:i32, middle:bool) -> bool {
+        let pressed = self.pressed;
+        self.cancel_press();
         let Some((i, cross)) = self.hit(x,y) else {
             if self.sources.len()>self.capacity && y>=self.bounds.bottom-self.bounds.top-self.header {
                 self.scroll(x>=(self.bounds.right-self.bounds.left)/2);
             }
             return false;
         };
+        if pressed != Some((i,cross,middle)) { return false; }
         let target = self.thumbs[i].source;
         unsafe {
             if !IsWindow(target).as_bool() { return true; }
-            if close || cross {
+            if middle || cross {
                 let _=PostMessageW(target,WM_CLOSE,windows::Win32::Foundation::WPARAM(0),windows::Win32::Foundation::LPARAM(0));
             } else {
                 if IsIconic(target).as_bool() { let _=ShowWindow(target,SW_RESTORE); }

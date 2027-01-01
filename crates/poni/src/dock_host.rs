@@ -1455,7 +1455,7 @@ impl DockWindow {
             } {
                 // Click always offers a window picker, even with hover previews off.
                 self.hover = Some(from);
-                self.open_preview();
+                self.open_preview(None);
                 if self.preview.is_some() { return Action::None; }
             }
             self.preview = None;
@@ -1669,10 +1669,10 @@ impl DockWindow {
     }
 
     pub fn show_preview(&mut self) {
-        if self.options.previews { self.open_preview(); }
+        if self.options.previews { self.open_preview(None); }
     }
 
-    fn open_preview(&mut self) {
+    fn open_preview(&mut self, previous: Option<crate::dock_preview::Preview>) {
         if self.preview.is_some() || self.menu.is_some() || self.hidden || self.tucked || self.pressed.is_some() {
             return;
         }
@@ -1689,10 +1689,15 @@ impl DockWindow {
             right: self.at.0 + (t.right() * s) as i32,
             bottom: self.at.1 + (t.bottom() * s) as i32,
         };
-        self.preview = crate::dock_preview::Preview::new(&item.windows, anchor, self.work, self.edge, self.dpi)
+        let from = previous.as_ref().map(|p| p.bounds);
+        self.preview = crate::dock_preview::Preview::new(&item.windows, anchor, self.work, self.edge, self.dpi, previous)
             .ok()
             .flatten();
-        if self.preview.is_some() { self.paint(); }
+        if let Some(preview) = &mut self.preview {
+            preview.theme(self.surface, self.accent);
+            preview.prepare(item.icon.clone(), self.edge, from);
+            self.paint();
+        }
     }
 
     pub fn close_preview_if_outside(&mut self, allow_hover: bool) {
@@ -1719,9 +1724,9 @@ impl DockWindow {
             self.pointer_left();
         } else if let Some(i) = self.item_at(p.x - self.at.0, p.y - self.at.1) {
             if self.preview.is_some() && self.hover != Some(i) {
-                self.preview = None;
+                let from = self.preview.take();
                 self.hover_changed(Some(i), allow_hover);
-                if allow_hover { self.show_preview(); }
+                if allow_hover && self.options.previews { self.open_preview(from); }
             }
         } else if self.hover.is_some() {
             self.preview = None;
@@ -1777,6 +1782,7 @@ impl DockWindow {
             self.season = season;
             self.accent = accent;
             self.surface = surface;
+            if let Some(p) = &mut self.preview { p.theme(surface, accent); }
             if let Some(menu) = &mut self.menu {
                 menu.update_theme(accent, season, surface, self.glass.as_ref());
             }

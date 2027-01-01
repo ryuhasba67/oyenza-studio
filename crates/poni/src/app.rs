@@ -1326,6 +1326,9 @@ impl App {
                     if watched && !self.reduce_motion { music |= dock.music_tick(tick.vblank); }
                     let expanded = dock.tray_expanded();
                     again |= dock.animate_at(watched, tick.vblank, tick.period);
+                    if let Some(preview) = &mut dock.preview {
+                        again |= preview.advance_dock(tick.period as f32, watched && !self.reduce_motion);
+                    }
                     tray_layout_changed |= expanded != dock.tray_expanded();
                     if let Some(menu) = &mut dock.menu {
                         again |= menu.advance(watched, tick.vblank, tick.period);
@@ -1973,7 +1976,19 @@ impl App {
                     }
                     return Some(LRESULT(0));
                 }
-                WM_MOUSELEAVE => { preview.point(-1,-1); preview.tracking = false; unsafe { SetTimer(d.hwnd, 3, 350, None); } return Some(LRESULT(0)); }
+                WM_MOUSELEAVE => {
+                    preview.cancel_press();
+                    preview.point(-1,-1);
+                    preview.tracking = false;
+                    unsafe { SetTimer(d.hwnd, 3, 350, None); }
+                    return Some(LRESULT(0));
+                }
+                WM_CANCELMODE | WM_CAPTURECHANGED => { preview.cancel_press(); return Some(LRESULT(0)); }
+                WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+                    let (x,y) = xy(lp);
+                    preview.press(x,y,msg == WM_MBUTTONDOWN);
+                    return Some(LRESULT(0));
+                }
                 WM_LBUTTONUP | WM_MBUTTONUP => {
                     let (x,y) = xy(lp);
                     if preview.select(x,y,msg == WM_MBUTTONUP) {
@@ -2208,7 +2223,10 @@ impl App {
                 if d.hidden() => return Some(LRESULT(0)),
             WM_TIMER if wp.0 == 2 => {
                 unsafe { let _ = KillTimer(hwnd, 2); }
-                if !self.locked && !self.display_off && !self.st.power.saver { d.show_preview(); }
+                if !self.locked && !self.display_off && !self.st.power.saver {
+                    d.show_preview();
+                    if d.preview.is_some() { self.request_dock_frame(); }
+                }
                 return Some(LRESULT(0));
             }
             WM_TIMER if wp.0 == 3 => {
@@ -2298,7 +2316,7 @@ impl App {
                 if !matches!(result, dock_host::Action::ToggleTray) || d.tray_update_pending {
                     self.dock_tray_dirty = self.dock_tray.is_some();
                 }
-                if d.moving() { self.request_dock_frame(); }
+                if d.moving() || d.preview.is_some() { self.request_dock_frame(); }
                 self.dock_policy_dirty = true;
                 unsafe { let _ = ReleaseCapture(); }
                 unsafe { SetTimer(hwnd, 3, 350, None); }
