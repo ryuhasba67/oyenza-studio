@@ -2,6 +2,12 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
+**Windows x64 0.2.45 · Taskbar, Alt+Tab và Start.** Nhánh `fix/confirm-close-preview-intent` từ `d484d03`, mã `8ac9b58`. [Gói Windows](builds/0.2.45/) · [Ghi chú](docs/release-notes/v0.2.45.md). Bao gồm giao diện 0.2.44. Chỉ tạo bản phát hành cho 0.2.45.
+
+**Tiếp theo** kiểm tra bằng chuột thật với cửa sổ game và trình duyệt, hộp thoại lưu của trình soạn thảo, đổi biểu tượng lối tắt qua Explorer và cập nhật từ bản cài 0.2.43.
+
+### Bản trước · 02/01/2027
+
 **Windows x64 0.2.44 · Xem trước trên Taskbar.** Nhánh `fix/taskbar-preview-motion` từ `70ee45c`, mã `e9d8027` đã nhập vào `latest` cục bộ. [Gói Windows](builds/0.2.44/) · [Ghi chú](docs/release-notes/v0.2.44.md). Đã cập nhật EXE và ZIP tại `D:\Suihm\Products\Oyenza`. Chưa cài đè hoặc phát hành lên mạng.
 
 **Bản công khai [0.2.43](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.43).** Đã xác minh tag `v0.2.43` trỏ tới `9ca0ef4`, nhánh từ xa tại `70ee45c` và [ba tệp phát hành](builds/0.2.43/). [Ghi chú](docs/release-notes/v0.2.43.md).
@@ -23,7 +29,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.44
+## Lộ trình Windows 0.2.34–0.2.45
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -128,6 +134,21 @@
 - [x] Kiểm tra cửa sổ ẩn, thao tác mô phỏng, giảm chuyển động, thay đổi DPI và tần số quét.
 - [x] Đóng gói Setup và Portable, kiểm tra chữ ký MSIX, thông tin phiên bản, SHA-256 và cập nhật Products.
 - [ ] Kiểm tra nội dung DWM thật, tốc độ phản hồi chuột và chuyển màn hình trên desktop. Đo CPU và RAM khi mở, đổi và đóng preview.
+
+### 0.2.45 · Đóng cửa sổ, chuyển preview và làm mới Start
+
+- [x] Alt+Tab giữ cửa sổ cho đến khi Windows xác nhận đã đóng. Cập nhật cả danh sách gốc và kết quả lọc, giữ lựa chọn hợp lệ.
+- [x] Đổi preview sau 350 ms dù chuột nhích trong cùng icon. Hủy chờ khi quay lại hoặc đi vào khung.
+- [x] Đối chiếu kích thước, nội dung ảnh và biểu tượng thư mục của Start, kể cả các ứng dụng trong thư mục.
+- [x] Kiểm thử Windows, đóng gói và đối chiếu EXE của Setup với Portable.
+- [ ] Kiểm tra chuột thật, lớp ảnh DWM, hộp thoại lưu và nâng cấp tại chỗ.
+
+## Nhật ký 02/01/2027 · Taskbar, Alt+Tab và Start · 0.2.45
+
+- Đã nhập mã vào `latest` bằng fast-forward. Self-test trực tiếp trên EXE release đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Chưa cài đè bản 0.2.43 đang chạy.
+- Tái hiện lỗi bằng cửa sổ ẩn, bỏ qua WM_CLOSE để mô phỏng hủy, sau đó hủy HWND thật và lọc lại. Kiểm tra 100 lần di chuột trong một biểu tượng và thay ảnh mới cùng đường dẫn. Nhật ký `target/045-red*.log` và `target/045-focus*.log`. Dùng sự kiện Shell, thao tác chuyển cửa sổ và một lần kiểm tra sau 120 ms khi gửi lệnh đóng thành công. Không thêm hoạt động lúc nghỉ.
+- 13/13 bài tập trung đạt. Đã xem ảnh khung Honey và Glass sáng tại `target/045-shots`. Không chụp được lớp DWM của cửa sổ thật. Workspace Windows đạt 1.217 bài, 35 bỏ qua, 0 lỗi. Notices, tokens và git diff --check đạt. Chưa đo CPU, RAM và độ trễ trên desktop.
+- Build Windows GNU với SDK cục bộ và NSIS như 0.2.44. VerifyOnly, chữ ký MSIX tự ký, định danh, quyền thông báo và phiên bản 0.2.45.0 đạt. Setup 3.885.566 byte, SHA-256 `5876476e912f61a43ba6512aa1484a1c9221cc9404f6b965f885b73fb0b24bf9`. ZIP 3.628.438 byte, SHA-256 `31c8ccfea1e73b529fd8dc7b0cfc10c7abef700ace10c3191623950a95879940`. EXE 0.2.45 trong hai gói và bản build cùng SHA-256 `4fb431339b58105abf1ec8df7a810f85c19034372689a8b680ff6213c4156afc`.
 
 ## Nhật ký 02/01/2027 · Xem trước cửa sổ · 0.2.44
 
