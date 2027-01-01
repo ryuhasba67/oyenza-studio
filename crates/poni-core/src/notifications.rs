@@ -53,6 +53,8 @@ pub struct AppChoice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {
+    /// While the island can display messages, keep Windows banners in history.
+    pub notch_only: bool,
     /// Local dismissals. Never persist a sender or message body here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cleared: Vec<(u32, i64)>,
@@ -67,7 +69,7 @@ pub struct NotificationSettings {
 
 impl Default for NotificationSettings {
     fn default() -> Self {
-        Self { who: true, text: true, apps: Vec::new(), cleared: Vec::new() }
+        Self { notch_only: true, who: true, text: true, apps: Vec::new(), cleared: Vec::new() }
     }
 }
 
@@ -327,7 +329,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<NotificationSettings>(&json).unwrap(), s);
         let old: NotificationSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old, NotificationSettings::default());
-        assert!(old.who && old.text && old.apps.is_empty() && old.cleared.is_empty());
+        assert!(old.notch_only && old.who && old.text && old.apps.is_empty() && old.cleared.is_empty());
+        let disabled: NotificationSettings = serde_json::from_str(r#"{"notch_only":false}"#).unwrap();
+        assert!(!disabled.notch_only);
         let loaded: NotificationSettings = serde_json::from_str(&json).unwrap();
         assert!(loaded.cleared.contains(&(42, 1234567)));
         assert!(!loaded.cleared.contains(&(42, 1234568)));

@@ -201,4 +201,9 @@ pub fn watchdog(pid: u32) {
         }
     }
     recover();
+    // The normal exit path restores preferences itself. After a crash, avoid
+    // leaving senders silent while the island is gone.
+    if crate::autostart::packaged() {
+        crate::services::notifications::policy::recover();
+    }
 }

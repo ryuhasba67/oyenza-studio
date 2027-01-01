@@ -134,8 +134,9 @@ impl Listener {
         }
     }
 
-    /// Start hearing new notifications, and list the apps already in
-    /// Windows' list for the page (once, on a thread of its own).
+    pub(crate) fn listening(&self) -> bool { self.token.is_some() }
+
+    /// Listen and load the existing Windows history on a worker.
     fn listen(&mut self) {
         if self.token.is_some() {
             return;
@@ -173,10 +174,15 @@ impl Listener {
                 return;
             }
         }
-        let (listener, sink) = (self.listener.clone(), self.sink.clone());
+        let sink = self.sink.clone();
         let spawned = std::thread::Builder::new().name("poni-notify-apps".into()).spawn(move || {
-            // `.get()` waits, so it runs here, never on the UI thread.
-            let apps = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get()).and_then(|list| {
+            use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+            // Resolve the listener in this apartment. The UI apartment's copy
+            // can fail with RPC_E_WRONG_THREAD on Windows 11.
+            let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+            let apps = initialized.clone().and_then(|_| UserNotificationListener::Current())
+                .and_then(|listener| listener.GetNotificationsAsync(NotificationKinds::Toast))
+                .and_then(|op| op.get()).and_then(|list| {
                 let mut apps: Vec<(String, String)> = Vec::new();
                 let mut badges = Vec::new();
                 let mut entries = Vec::new();
@@ -185,9 +191,9 @@ impl Listener {
                         if let (Ok(notification_id), Ok((id, name))) = (n.Id(), app_of(&n)) {
                             badges.push((notification_id, id.clone(), name.clone()));
                             entries.push((n.CreationTime().map(|t| t.UniversalTime).unwrap_or_default(), notification_id, n));
-                        if !apps.iter().any(|a| a.0 == id) {
-                            apps.push((id, name));
-                        }
+                            if !apps.iter().any(|a| a.0 == id) {
+                                apps.push((id, name));
+                            }
                         }
                     }
                 }
@@ -201,6 +207,7 @@ impl Listener {
                 }).collect();
                 Ok((apps, badges, recent))
             });
+            if initialized.is_ok() { unsafe { RoUninitialize(); } }
             match apps {
                 Ok((apps, badges, recent)) => {
                     sink.send(AppEvent::Notify(NotifyEvent::Recent(recent)));
@@ -246,6 +253,7 @@ fn access_of(s: UserNotificationListenerAccessStatus, asked: bool) -> NotifyAcce
 
 mod activate;
 pub(crate) mod banner;
+pub(crate) mod policy;
 pub use activate::open;
 
 /// The app a notification came from: its AppUserModelID and name.

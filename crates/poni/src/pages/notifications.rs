@@ -22,7 +22,7 @@ const COL_GAP: f32 = 24.0;
 /// the System page (256), so the window keeps its size.
 /// Rows the right column takes (who it's from, the message), and the note
 /// that stands in for an empty list.
-const MIN_ROWS: usize = 2;
+const MIN_ROWS: usize = 3;
 
 /// The island's notice for one notification (None: it has no words): who
 /// it's from and the message, or Show for what the person keeps hidden, as
@@ -217,6 +217,15 @@ pub fn draw_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if switch_row(ui, wid("notify.text"), row(1, 1), "Message text", Some(text), accent) {
         st.settings.notifications.text = !text;
         st.cmd(Command::SaveSettings);
+    }
+    let only = st.settings.notifications.notch_only;
+    let r = row(2, 1);
+    if switch_row(ui, wid("notify.notch_only"), r, "Only on notch", Some(only), accent) {
+        st.settings.notifications.notch_only = !only;
+        st.cmd(Command::SaveSettings);
+    }
+    if ui.hovered(r) {
+        super::action_tip(ui, r, "Hide Windows banners for enabled apps. Keep Win+N history.");
     }
 }
 

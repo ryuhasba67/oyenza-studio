@@ -134,6 +134,9 @@ pub fn main_entry() -> i32 {
         return 0;
     }
     if selftest_dir.is_none() { crate::dock_taskbar::recover(); }
+    if selftest_dir.is_none() && crate::autostart::packaged() {
+        services::notifications::policy::recover();
+    }
     if let Err(e) = unsafe { OleInitialize(None) } {
         perror!("OleInitialize failed: {e}");
         return 2;
@@ -676,6 +679,7 @@ pub struct App {
     notify: Option<services::notifications::Listener>,
     /// One fresh banner, eligible only after the notice is actually drawn.
     pending_banner: Option<(u32, i64)>,
+    banner_policy: services::notifications::policy::Policy,
 }
 
 /// The island window: position and size in screen pixels.
@@ -890,6 +894,7 @@ impl App {
             grab: None,
             notify: None,
             pending_banner: None,
+            banner_policy: Default::default(),
         })
     }
 
@@ -934,6 +939,7 @@ impl App {
     }
 
     fn shutdown(&mut self) -> i32 {
+        self.stop_notify();
         self.save_now();
         self.settings_win = None;
         self.dock_windows.clear();
@@ -1692,6 +1698,7 @@ impl App {
             WM_POWERBROADCAST => {
                 if let Some(on) = services::power::display_state_change(wp, lp) {
                     self.display_off = !on;
+                    self.sync_banners(false);
                 }
                 let p = services::power::query();
                 self.on_event(AppEvent::Power(p));
@@ -1706,6 +1713,7 @@ impl App {
                     WTS_SESSION_UNLOCK_ => self.locked = false,
                     _ => {}
                 }
+                self.sync_banners(false);
                 self.tell_oyenza_activity();
                 self.tell_sysmon_rest();
                 self.request_frame();
@@ -1770,6 +1778,7 @@ impl App {
                 // Windows ends Poni without shutdown(): stop the frame count's
                 // trace session now, or it would outlive the sign-in.
                 if wp.0 != 0 {
+                    self.stop_notify();
                     self.frames = None;
                 }
                 Some(LRESULT(0))
@@ -3197,6 +3206,10 @@ impl App {
 
     /// Apply side effects of a settings change (from the menu, a reload or a page).
     fn settings_changed(&mut self, before: &Settings) {
+        let prefs = &self.st.settings.notifications;
+        if before.notifications.notch_only != prefs.notch_only || before.notifications.apps != prefs.apps {
+            self.sync_banners(true);
+        }
         if before.app_font != self.st.settings.app_font {
             self.select_font(true);
         }
@@ -3891,6 +3904,7 @@ impl App {
         let hide = self.fullscreen_on && self.st.settings.hide_in_fullscreen;
         if hide != self.fullscreen_hidden {
             self.fullscreen_hidden = hide;
+            self.sync_banners(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
             }
@@ -3947,6 +3961,7 @@ impl App {
             self.st.game.rate = None;
             self.st.game.active = want;
             self.game_pid = pid;
+            self.sync_banners(false);
             if want {
                 self.cancel_hover();
                 self.collapse();
@@ -5162,6 +5177,7 @@ impl App {
     /// Off: stop listening (dropping the listener stops it).
     fn stop_notify(&mut self) {
         self.notify = None;
+        self.sync_banners(false);
         self.pending_banner = None;
         self.st.recent_notifications.clear();
         self.dock_badges.clear();
@@ -5169,6 +5185,15 @@ impl App {
         self.dock_badges_touched.clear();
         self.update_dock_badges();
         self.st.notify_access = NotifyAccess::Unknown;
+    }
+
+    fn sync_banners(&mut self, refresh: bool) {
+        let available = self.st.notify_access == NotifyAccess::Allowed
+            && self.notify.as_ref().is_some_and(|listener| listener.listening())
+            && self.st.notifications_on() && !self.locked && !self.display_off
+            && !self.fullscreen_hidden && self.game_pid.is_none();
+        self.banner_policy.sync(&self.st.settings.notifications, available, refresh);
+        if !available || !self.st.settings.notifications.notch_only { self.pending_banner = None; }
     }
 
     fn move_presented_banner(&mut self) {
@@ -5253,6 +5278,7 @@ impl App {
                 if let Some(l) = self.notify.as_mut() {
                     l.follow(a);
                 }
+                self.sync_banners(false);
             }
             NotifyEvent::BadgeSnapshot(notes) => {
                 if self.dock_badges_waiting {
@@ -5323,7 +5349,8 @@ impl App {
                 // still has them afterwards.
                 let in_game = self.game_pid.is_some();
                 if let Some(n) = pages::notifications::message_notice(id, &seen, &self.st.settings.notifications, self.st.accent, self.st.now).filter(|_| !in_game) {
-                    self.pending_banner = (!self.fullscreen_hidden).then_some((id, seen.created));
+                    self.pending_banner = (!self.fullscreen_hidden && self.banner_policy.needs_fallback(&seen.app_id))
+                        .then_some((id, seen.created));
                     self.st.show_or_hold(n, self.fullscreen_hidden);
                 }
             }
