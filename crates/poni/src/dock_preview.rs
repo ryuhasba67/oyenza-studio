@@ -35,6 +35,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rapid_alt_tab_alternates_even_when_focus_lags_and_another_window_is_topmost() {
+        let [game, editor, pinned] = [1usize, 2, 3].map(|n| HWND(n as *mut _));
+        let mut history = SwitchHistory::default();
+        history.foreground(editor, 0.0);
+        let mut reported = game;
+        for i in 0..100 {
+            let now = 1.0 + i as f64 * 0.04;
+            let mut windows = [pinned, editor, game];
+            let origin = history.foreground(reported, now);
+            history.order(&mut windows);
+            let next = windows[initial_index(&windows, origin, false)];
+            assert_eq!(origin, if i % 2 == 0 { game } else { editor });
+            assert_eq!(next, if i % 2 == 0 { editor } else { game });
+            assert_eq!(windows[initial_index(&windows, origin, true)], pinned);
+            history.activated(origin, next, now);
+            reported = if i % 3 == 0 { HWND::default() } else { origin };
+        }
+    }
+
+    #[test]
+    fn switch_history_respects_external_focus_closed_windows_and_timeout() {
+        let [a, b, c] = [1usize, 2, 3].map(|n| HWND(n as *mut _));
+        let mut history = SwitchHistory::default();
+        history.activated(a, b, 0.0);
+        assert_eq!(history.foreground(c, 0.01), c);
+        let mut windows = [a, c];
+        history.order(&mut windows);
+        assert_eq!(windows, [c, a]);
+        assert_eq!(initial_index(&windows, b, false), 0);
+        assert_eq!(initial_index(&windows, b, true), 1);
+        history.activated(a, c, 1.0);
+        assert_eq!(history.foreground(a, 1.5), a);
+        assert_eq!(initial_index(&[a], a, false), 0);
+    }
+
+    #[test]
     #[ignore = "requires a Windows desktop, uses a hidden preview window"]
     fn group_picker_keeps_every_window_and_close_hit_box() {
         unsafe extern "system" fn proc(hwnd: HWND, msg:u32, wp:windows::Win32::Foundation::WPARAM, lp:windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
@@ -96,11 +132,84 @@ mod tests {
             crate::png::save_rgba(std::path::Path::new(&dir).join("switch.png"), r.right as u32, r.bottom as u32, &px).unwrap();
         }
         drop(grid);
+        // Exercise actual, distinct HWNDs rather than just comparing grid slots.
+        let make = |title| unsafe {
+            CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, title, WS_POPUP, 0, 0, 50, 50, None, None, GetModuleHandleW(None).unwrap(), None).unwrap()
+        };
+        let editor = make(w!("Editor"));
+        let game = make(w!("Game"));
+        let order = [game, editor, hwnd];
+        let mut grid = Preview::make(&order, bounds, bounds, poni_core::settings::DockEdge::Bottom, 96, true).unwrap().unwrap();
+        grid.unfiltered = order.to_vec();
+        grid.focus(initial_index(&order, game, false), true);
+        assert_eq!(grid.selected(), Some(editor));
+        for _ in 0..20 {
+            grid.move_by(1);
+            assert_eq!(grid.selected(), Some(hwnd));
+            grid.move_by(-1);
+            assert_eq!(grid.selected(), Some(editor));
+        }
+        grid.type_filter('g' as u32);
+        assert_eq!(grid.selected(), Some(game));
+        grid.type_filter(8);
+        assert_eq!(grid.sources, order);
+        grid.move_by(1);
+        unsafe { DestroyWindow(editor).unwrap(); }
+        assert_eq!(grid.selected(), None);
+        drop(grid);
+        unsafe { DestroyWindow(game).unwrap(); }
         unsafe { let _ = DestroyWindow(hwnd); }
     }
 }
 fn cycle(i: usize, delta: i32, len: usize) -> usize {
     (i as i32 + delta).rem_euclid(len.max(1) as i32) as usize
+}
+
+/// EnumWindows returns Z order, which puts topmost windows ahead of the
+/// last app used. Remember only handles, and only rank live switch candidates.
+#[derive(Default)]
+pub struct SwitchHistory {
+    recent: Vec<HWND>,
+    pending: Option<(HWND, HWND, f64)>,
+}
+
+impl SwitchHistory {
+    fn remember(&mut self, hwnd: HWND) {
+        if hwnd.is_invalid() || self.recent.first() == Some(&hwnd) { return; }
+        self.recent.retain(|&h| h != hwnd);
+        self.recent.truncate(31);
+        self.recent.insert(0, hwnd);
+    }
+
+    pub fn activated(&mut self, from: HWND, to: HWND, now: f64) {
+        self.remember(from);
+        self.remember(to);
+        // Another quick tap can arrive before the other thread finishes
+        // activation. Only bridge that handoff, never override a third app.
+        self.pending = (from != to).then_some((from, to, now + 0.25));
+    }
+
+    pub fn foreground(&mut self, hwnd: HWND, now: f64) -> HWND {
+        if let Some((from, to, until)) = self.pending {
+            if now < until && (hwnd == from || hwnd.is_invalid()) { return to; }
+            self.pending = None;
+        }
+        self.remember(hwnd);
+        hwnd
+    }
+
+    fn order(&mut self, windows: &mut [HWND]) {
+        self.recent.retain(|h| windows.contains(h));
+        windows.sort_by_key(|w| self.recent.iter().position(|h| h == w).unwrap_or(usize::MAX));
+    }
+}
+
+fn initial_index(windows: &[HWND], origin: HWND, reverse: bool) -> usize {
+    match windows.iter().position(|&w| w == origin) {
+        Some(i) => cycle(i, if reverse { -1 } else { 1 }, windows.len()),
+        None if reverse => windows.len().saturating_sub(1),
+        None => 0,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +236,7 @@ pub struct Preview {
     pub bounds: RECT,
     thumbs: Vec<Thumbnail>,
     sources: Vec<HWND>,
+    unfiltered: Vec<HWND>,
     page: usize,
     columns: usize,
     capacity: usize,
@@ -222,7 +332,7 @@ impl Preview {
                 bottom: y + h,
             },
             thumbs: Vec::new(),
-            sources: valid, page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None,
+            sources: valid, unfiltered: Vec::new(), page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None,
             tracking: false, switch, filter: String::new(), pointer: Default::default(),
             chrome: None, dpi, accent: Color::hex(0x87CEFA), tool: None, searching: false,
             mark: [poni_core::spring::Spring::new(0.0, 1400.0, 75.0); 2],
@@ -243,14 +353,14 @@ impl Preview {
         Ok(Some(preview))
     }
 
-    pub fn switcher(reverse: bool, accent: Color) -> Option<Self> {
+    pub fn switcher(reverse: bool, accent: Color, origin: HWND, history: &mut SwitchHistory) -> Option<Self> {
         let monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Cursor);
-        let wins = crate::dock_host::switch_windows();
+        let mut wins = crate::dock_host::switch_windows();
+        history.order(&mut wins);
         let mut p = Self::make(&wins, monitor.work, monitor.work, poni_core::settings::DockEdge::Bottom, monitor.dpi, true).ok()??;
         p.accent = accent;
-        let fg = unsafe { GetForegroundWindow() };
-        let current = p.sources.iter().position(|&w| w == fg);
-        p.focus(current.map_or(0, |i| cycle(i, if reverse { -1 } else { 1 }, p.sources.len())), true);
+        p.unfiltered = wins;
+        p.focus(initial_index(&p.sources, origin, reverse), true);
         if !cfg!(test) {
             unsafe {
                 let _ = SetWindowPos(p.hwnd, HWND_TOPMOST, p.bounds.left, p.bounds.top+p.rise.value as i32,0,0, SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -293,6 +403,7 @@ impl Preview {
 
     pub fn move_by(&mut self, delta: i32) {
         let Some((i,_)) = self.hot else { return };
+        unsafe { let _ = GetCursorPos(&mut self.pointer); }
         self.focus(cycle(self.page * self.capacity + i, delta, self.sources.len()), false);
     }
 
@@ -324,7 +435,10 @@ impl Preview {
         // Moving the popup generates mouse moves even if the user only touched the keyboard.
         let mut point = self.pointer;
         if unsafe { GetCursorPos(&mut point) }.is_ok() {
-            if !click && point == self.pointer { return None; }
+            // Small mouse movements during a keyboard chord must not replace
+            // its selection. Measure from the last accepted move, not each event.
+            let threshold = (self.dpi / 24).max(1);
+            if !click && point.x.abs_diff(self.pointer.x).max(point.y.abs_diff(self.pointer.y)) < threshold { return None; }
             self.pointer = point;
         }
         let scale = self.dpi as f32 / 96.0;
@@ -372,6 +486,7 @@ impl Preview {
         if let Some(hwnd) = self.selected() {
             unsafe { let _ = PostMessageW(hwnd, WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)); }
             self.sources.retain(|&h| h != hwnd);
+            self.unfiltered.retain(|&h| h != hwnd);
             self.page = self.page.min(self.sources.len().saturating_sub(1)/self.capacity);
             self.populate();
             self.focus(self.page*self.capacity, true);
@@ -390,7 +505,8 @@ impl Preview {
 
     fn refilter(&mut self) {
         let q = self.filter.to_lowercase();
-        self.sources = crate::dock_host::switch_windows().into_iter().filter(|&w| {
+        self.sources = self.unfiltered.iter().copied().filter(|&w| {
+            if !unsafe { IsWindow(w) }.as_bool() { return false; }
             let mut buf = [0u16; 512];
             let n = unsafe { GetWindowTextW(w,&mut buf) }.max(0) as usize;
             String::from_utf16_lossy(&buf[..n]).to_lowercase().contains(&q)

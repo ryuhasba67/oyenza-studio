@@ -80,6 +80,9 @@ thread_local! {
     /// Posted messages that arrived while the app was borrowed (a nested
     /// message loop ran inside a handler). Replayed when the borrow ends.
     static MISSED: RefCell<Vec<(u32, WPARAM, LPARAM)>> = const { RefCell::new(Vec::new()) };
+    // Creating a thumbnail can pump messages. Every Tab and Alt release
+    // must be handled in order, including those received during that call.
+    static MISSED_SWITCH: RefCell<std::collections::VecDeque<usize>> = const { RefCell::new(std::collections::VecDeque::new()) };
     /// A WM_APP_FRAME was swallowed: re-arm the frame clock.
     static FRAME_MISSED: Cell<bool> = const { Cell::new(false) };
 }
@@ -202,6 +205,9 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
         Ok(mut g) => match g.as_mut() {
             Some(app) => {
                 let r = f(app);
+                while let Some(key) = MISSED_SWITCH.with(|q| q.borrow_mut().pop_front()) {
+                    app.switch_key(key);
+                }
                 if FRAME_MISSED.with(|m| m.replace(false)) {
                     app.clock.frame_handled();
                     app.request_frame();
@@ -297,6 +303,10 @@ unsafe extern "system" fn helper_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
     match res {
         Some(Some(r)) => r,
         Some(None) => DefWindowProcW(hwnd, msg, wp, lp),
+        None if msg == crate::events::WM_APP_SWITCH => {
+            MISSED_SWITCH.with(|q| q.borrow_mut().push_back(wp.0));
+            LRESULT(0)
+        }
         // Helper messages are re-posted to the island window, which forwards
         // tray/appbar ids back to the helper handler.
         None if matches!(msg, WM_APP_TRAY | WM_APP_APPBAR) => {
@@ -515,6 +525,7 @@ pub struct App {
     dock_keys_failed: bool,
     switcher: Option<crate::dock_preview::Preview>,
     switch_origin: HWND,
+    switch_history: crate::dock_preview::SwitchHistory,
     dock_net: bool,
     dock_net_last: Option<(f64, u64, u64)>,
     dock_badges: std::collections::HashMap<u32, (String, String)>,
@@ -784,6 +795,7 @@ impl App {
             dock_keys_failed: false,
             switcher: None,
             switch_origin: HWND::default(),
+            switch_history: Default::default(),
             dock_net: false,
             dock_net_last: None,
             dock_badges: Default::default(),
@@ -1664,17 +1676,7 @@ impl App {
                 Some(LRESULT(0))
             }
             crate::events::WM_APP_SWITCH => {
-                if wp.0 == 0 {
-                    self.finish_switch(true);
-                } else if !self.locked && !self.display_off && self.st.settings.dock_options.alt_tab {
-                    if let Some(p) = &mut self.switcher {
-                        p.move_by(if wp.0 == 2 { -1 } else { 1 });
-                    } else {
-                        self.switch_origin = unsafe { GetForegroundWindow() };
-                        self.switcher = crate::dock_preview::Preview::switcher(wp.0 == 2, self.st.accent);
-                    }
-                    self.request_dock_frame();
-                }
+                self.switch_key(wp.0);
                 Some(LRESULT(0))
             }
             crate::events::WM_APP_CLIPS => {
@@ -1833,16 +1835,38 @@ impl App {
         self.settings_win.as_ref().is_some_and(|w| w.view.moving)
     }
 
+    fn switch_key(&mut self, key: usize) {
+        if self.locked || self.display_off || !self.st.settings.dock_options.alt_tab { return; }
+        if key == 0 {
+            self.finish_switch(true);
+            return;
+        }
+        if let Some(p) = &mut self.switcher {
+            p.move_by(if key == 2 { -1 } else { 1 });
+        } else {
+            let fg = unsafe { GetForegroundWindow() };
+            self.switch_origin = self.switch_history.foreground(fg, clock::mono());
+            self.switcher = crate::dock_preview::Preview::switcher(key == 2, self.st.accent, self.switch_origin, &mut self.switch_history);
+        }
+        self.request_dock_frame();
+    }
+
     fn finish_switch(&mut self, commit: bool) {
         let Some(p) = self.switcher.take() else { return };
         let target = if commit { p.selected().unwrap_or(self.switch_origin) } else { self.switch_origin };
-        drop(p);
+        // Hand off focus while we still own the foreground. Destroying the
+        // picker first lets Windows activate an unrelated topmost window.
         unsafe {
             if IsWindow(target).as_bool() {
                 if IsIconic(target).as_bool() { let _ = ShowWindow(target, SW_RESTORE); }
-                let _ = SetForegroundWindow(target);
+                if SetForegroundWindow(target).as_bool() {
+                    self.switch_history.activated(self.switch_origin, target, clock::mono());
+                }
             }
         }
+        drop(p);
+        self.dock_policy_dirty = true;
+        self.request_frame();
     }
 
     /// The dock's shell events and pointer actions. Dock buttons open the
@@ -1852,7 +1876,11 @@ impl App {
             match msg {
                 WM_PAINT => p.paint(),
                 WM_ERASEBKGND => return Some(LRESULT(1)),
-                WM_ACTIVATE if wp.0 & 0xffff == 0 => { self.switcher = None; }
+                WM_ACTIVATE if wp.0 & 0xffff == 0 => {
+                    self.switcher = None;
+                    self.dock_policy_dirty = true;
+                    self.request_frame();
+                }
                 WM_CLOSE | WM_CANCELMODE => self.finish_switch(false),
                 WM_KEYDOWN | WM_SYSKEYDOWN => match wp.0 {
                     0x1b => self.finish_switch(false),
@@ -2454,7 +2482,9 @@ impl App {
             d.update_cat(self.st.game.active, playing, activities::night(&self.st));
         }
         let environment = (self.locked, self.display_off, self.fullscreen_on, self.st.power.saver);
-        if environment != self.dock_environment || self.dock_policy_dirty {
+        // Keep the game's taskbar hidden while our own switcher has focus.
+        if (self.switcher.is_none() || self.locked || self.display_off)
+            && (environment != self.dock_environment || self.dock_policy_dirty) {
             let was_away = self.dock_environment.0 || self.dock_environment.1 || self.dock_environment.3;
             let away = self.locked || self.display_off;
             self.dock_environment = environment;
@@ -3248,6 +3278,10 @@ impl App {
     pub fn on_event(&mut self, ev: AppEvent) {
         let now = clock::mono();
         self.st.now = now;
+        if matches!(ev, AppEvent::Foreground | AppEvent::Fullscreen(_))
+            && self.st.settings.dock_options.alt_tab && self.switcher.is_none() && !self.locked && !self.display_off {
+            self.switch_history.foreground(unsafe { GetForegroundWindow() }, now);
+        }
         let media_before = matches!(ev, AppEvent::Media(_) | AppEvent::MediaTimeline { .. }).then(|| self.media_snapshot());
         // What the Settings window shows that a service reports.
         let shown = matches!(
@@ -5841,6 +5875,19 @@ mod tests {
     /// The window's centre in DIPs (any value: the geometry follows it).
     const CX: f32 = 336.6;
     const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+    #[test]
+    fn nested_alt_tab_messages_keep_repeats_and_release_order() {
+        let keys = [1, 1, 2, 0, 1, 0];
+        APP.with(|app| {
+            let _busy = app.borrow_mut();
+            for key in keys {
+                unsafe { helper_wndproc(HWND::default(), crate::events::WM_APP_SWITCH, WPARAM(key), LPARAM(0)); }
+            }
+        });
+        let queued: Vec<_> = MISSED_SWITCH.with(|q| q.borrow_mut().drain(..).collect());
+        assert_eq!(queued, keys);
+    }
 
     fn island(g: Geom, floating: bool) -> Island {
         let mut i = Island::new(g);
