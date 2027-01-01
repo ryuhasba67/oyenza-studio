@@ -2,7 +2,7 @@
 
 ## Bàn giao hiện tại · 01/01/2027
 
-**Windows x64 0.2.40.** Nhánh `fix/live-panels-noti` từ `latest` tại `7e57fb7`, mã `7b97e99`. [Setup, Portable và SHA-256](builds/0.2.40/) · [Ghi chú](docs/release-notes/v0.2.40.md).
+**Windows x64 0.2.41 · cục bộ.** Nhánh `fix/notification-targets` từ `latest` tại `b5fd270`, mã `fd9f7e3`. [Setup, Portable và SHA-256](builds/0.2.41/) · [Ghi chú](docs/release-notes/v0.2.41.md).
 
 Đã phát hành [v0.2.40](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.40) trên GitHub cá nhân. Tag trỏ tới `7b97e99`. Hai gói và SHA-256 nằm trong `latest` tại `d2f4963`.
 
@@ -15,7 +15,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.40
+## Lộ trình Windows 0.2.34–0.2.41
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -88,6 +88,21 @@
 - [x] Công bố 0.2.40 là bản ổn định mới nhất và tải lại cả ba tệp công khai để đối chiếu SHA-256.
 - [x] Cập nhật Clipboard, Recommended, Search và Control theo sự kiện. Tôn trọng trình mở thư mục mặc định, giữ chọn tệp cho Explorer.
 - [ ] Nâng cấp bản đang dùng rồi kiểm tra ứng dụng gửi thật, quyền truy cập, Clear sau khi khởi động lại, dán từ cửa sổ khác, thiết bị thật và mở vị trí tệp bằng Arke.
+
+### 0.2.41 · Thu gọn banner trùng và mở thông báo
+
+- [x] Bỏ thao tác bật tắt Win+N. Đối chiếu tên và giờ hoàn tất trong hàng đợi SuDM, mở thư mục chứa tệp. Với ứng dụng khác, chỉ mở mục đã xác nhận trong AppsFolder.
+- [x] Sau khi vẽ thông báo trên notch, thử thu gọn banner khớp ứng dụng, tiêu đề và nội dung. Kiểm tra lại ID và nội dung qua listener. Không thay đổi thiết lập Windows hoặc xóa lịch sử.
+- [x] Đã thử nút thu gọn bằng thông báo PowerShell mẫu trên Windows. Đã thử mở thư mục tải bằng Arke.
+- [ ] Cài Setup 0.2.41 rồi thử trực tiếp Telegram, SuDM và ứng dụng khác, gồm nhiều tin liên tiếp, toàn màn hình và tắt từng ứng dụng trong Noti. Thử lại Clear sau khi khởi động lại. Chưa đẩy mã hoặc phát hành 0.2.41.
+
+## Nhật ký 01/01/2027 · Thông báo Windows · 0.2.41
+
+- Kiểm tra trên desktop với Oyenza 0.2.40 đang chạy và hàm thu gọn 0.2.41 chạy riêng cho thẻ mẫu. Windows có thể nhận lệnh quá sớm mà vẫn hiện banner. Người dùng xác nhận banner lóe lên rồi thu vào khi gửi lệnh muộn hơn. Đã thử lại với lệnh sớm và kiểm tra chính nút đó sau 320 ms. Thẻ biến mất khỏi vùng banner, còn trong lịch sử trước khi dọn mẫu. Chưa thử toàn bộ luồng listener trong gói mới.
+- Bản thử trước đã mở đúng thư mục bằng Arke từ hàng đợi SuDM thật với thời điểm mẫu, không mở tệp. Không có thông tin kích hoạt để mở đúng cuộc trò chuyện từ listener. Dùng thẻ gốc trong Win+N cho hành động riêng.
+- `cargo test --workspace --locked` trên Windows đạt 1.213 bài, 32 bỏ qua. Kiểm tra notices, tokens và khoảng trắng đạt. Không thêm tác vụ khi nghỉ. Chỉ tìm banner trong thời gian ngắn sau khi hiện thông báo mới. Chưa đo RAM khi nghỉ.
+- Máy thiếu SDK ở đường dẫn chuẩn và Inno Setup. Dùng SDK cục bộ, chứng chỉ tạm và NSIS theo quy trình 0.2.40. Đã xác minh chữ ký MSIX, định danh, quyền đọc thông báo và cùng SHA-256 của `poni.exe` trong hai gói (`4643b3ccd18ef62a637dfcc172517b7587539b1c1e4a46929e8fb074027bd893`). Setup 3.871.213 byte, Portable 3.617.337 byte.
+- Kiểm thử giao diện mô phỏng trên Windows đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Chưa cài đè, chưa phát hành. Đã gộp vào `latest` cục bộ. Bước tiếp theo là thử bản Setup trên thông báo thật.
 
 ## Nhật ký 01/01/2027 · Noti và cập nhật khi đang mở · 0.2.40
 
