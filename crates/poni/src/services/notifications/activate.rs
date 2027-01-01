@@ -1,134 +1,160 @@
-//! Windows exposes no launch arguments on UserNotification. Invoke only the
-//! primary ListViewItem in the system Notification Center. Never interpret
-//! toast text as a path, command, URL or secondary action.
-use super::{read, Seen, UserNotificationListener};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-use windows::core::{Interface, Result, VARIANT};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+//! UserNotification has no launch arguments. Resolve completed SuDM jobs
+//! locally. For other senders invoke a real AppsFolder item, never Win+N.
+use super::{AppEvent, EventSink, NotifyEvent, Seen};
+use crate::shell;
+use serde::Deserialize;
+use std::path::{Component, Path, PathBuf, Prefix};
+use windows::core::w;
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
+};
 
-pub(super) fn open(id: u32, seen: Seen) {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    crate::shell::run("notification", move || {
-        if BUSY.swap(true, Ordering::AcqRel) { return; }
-        if !invoke(id, &seen).unwrap_or(false) {
-            crate::shell::open_app(&seen.app_id);
+const SUDM: &str = "SuDM.SuDownloadManager";
+
+pub fn open(seen: Seen, sink: EventSink) {
+    shell::run("notification", move || {
+        let opened = if seen.app_id.eq_ignore_ascii_case(SUDM) {
+            download(&seen).is_some_and(|file| shell::reveal_now(&file.to_string_lossy()))
+                || restore_sudm()
+        } else {
+            shell::open_sender(&seen.app_id)
+        };
+        if !opened {
+            sink.send(AppEvent::Notify(NotifyEvent::OpenFailed));
         }
-        BUSY.store(false, Ordering::Release);
     });
 }
 
-fn toggle() -> bool {
-    if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_N].into_iter()
-        .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0) { return false; }
-    let key = |vk, flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } },
-    };
-    let keys = [key(VK_LWIN, KEYEVENTF_EXTENDEDKEY), key(VK_N, KEYBD_EVENT_FLAGS(0)),
-        key(VK_N, KEYEVENTF_KEYUP), key(VK_LWIN, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP)];
-    unsafe { SendInput(&keys, size_of::<INPUT>() as i32) == keys.len() as u32 }
-}
-
-fn shell_window() -> Option<HWND> {
-    let hwnd = unsafe { GetForegroundWindow() };
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
-    let actual = crate::services::sysmon::exe_path(pid)?;
-    let expected = std::path::PathBuf::from(std::env::var_os("SystemRoot")?)
-        .join(r"SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe");
-    actual.eq_ignore_ascii_case(&expected.to_string_lossy()).then_some(hwnd)
-}
-
-fn normalized(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn same_card(seen: &Seen, title: &str, body: &str, name: &str, stamp: &str) -> bool {
-    let mut lines = seen.lines.iter().map(|s| normalized(s)).filter(|s| !s.is_empty());
-    let Some(first) = lines.next() else { return false };
-    let rest = lines.collect::<Vec<_>>().join(" ");
-    if first != normalized(title) || rest != normalized(body) || seen.app.trim().is_empty() { return false; }
-    // Narrator's name includes the sender after the message. A sender
-    // mentioned in the message itself is not sufficient.
-    let Some((_, suffix)) = name.rsplit_once(if body.is_empty() { title } else { body }) else { return false };
-    let sender = suffix.trim_end().strip_suffix(stamp).unwrap_or(suffix).trim_end_matches([' ', ',', '，']);
-    let Some(prefix) = sender.strip_suffix(seen.app.trim()) else { return false };
-    prefix.trim().is_empty() || prefix.ends_with(". ") || prefix.ends_with(", ") || prefix.ends_with('，')
-}
-
-fn find_card(a: &IUIAutomation, hwnd: HWND, seen: &Seen) -> Result<Option<IUIAutomationElement>> {
+// Same restore target used by SuDM when a second instance starts.
+fn restore_sudm() -> bool {
     unsafe {
-        let root = a.ElementFromHandle(hwnd)?;
-        let by_id = |id: &str| a.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id));
-        let center = root.FindFirst(TreeScope_Descendants, &by_id("NotificationCenterGrid")?)?;
-        let list = center.FindFirst(TreeScope_Descendants, &by_id("MainListView")?)?;
-        let items = list.FindAll(TreeScope_Descendants,
-            &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0))?)?;
-        let mut candidate = None;
-        for i in 0..items.Length()? {
-            let item = items.GetElement(i)?;
-            let name = item.CurrentName()?.to_string();
-            if !name.contains(&seen.app) || item.CurrentClassName()?.to_string() != "ListViewItem" { continue; }
-            let text = |id| -> Result<String> {
-                Ok(item.FindFirst(TreeScope_Descendants, &by_id(id)?)?.CurrentName()?.to_string())
-            };
-            if same_card(seen, &text("Title")?, &text("Content").unwrap_or_default(), &name, &text("TimeStamp").unwrap_or_default()) {
-                if candidate.is_some() { return Ok(None); }
-                candidate = Some(item);
-            }
+        let Ok(hwnd) = FindWindowW(None, w!("Su Download Manager")) else { return false };
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if !crate::services::sysmon::exe_path(pid).is_some_and(|p|
+            Path::new(&p).file_name().is_some_and(|n| n.eq_ignore_ascii_case("SuDM.exe"))) {
+            return false;
         }
-        Ok(candidate)
+        let shown = ShowWindowAsync(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd).as_bool() || shown.as_bool()
     }
 }
 
-fn invoke(id: u32, seen: &Seen) -> Result<bool> {
-    let listener = UserNotificationListener::Current()?;
-    if read(&listener.GetNotification(id)?)? != *seen { return Ok(false); }
-    let a: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)? };
-    if let Ok(a2) = a.cast::<IUIAutomation2>() {
-        unsafe {
-            a2.SetConnectionTimeout(400)?;
-            a2.SetTransactionTimeout(400)?;
-        }
+// Ignore everything except file location, completion status and timestamp.
+// Never log the queue, copy it to app settings or execute a downloaded file.
+#[derive(Deserialize)]
+struct Queue { jobs: Vec<Job> }
+#[derive(Deserialize)]
+struct Job { status: String, name: String, folder: PathBuf, completed_at: Option<Completion> }
+#[derive(Deserialize)]
+struct Completion { date: String, time: String }
+
+fn download(seen: &Seen) -> Option<PathBuf> {
+    use std::io::Read;
+    if !seen.app_id.eq_ignore_ascii_case(SUDM) { return None; }
+    let [title, name] = seen.lines.as_slice() else { return None };
+    if title != "Tải xuống hoàn tất" && !title.starts_with("Hoàn tất · ") { return None; }
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"SuDM\queue.json");
+    let file = std::fs::File::open(path).ok()?;
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    if file.metadata().ok()?.len() > LIMIT { return None; }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT { return None; }
+    let file = resolve(serde_json::from_slice(&bytes).ok()?, name, local_seconds(seen.created)?)?;
+    file.is_file().then_some(file)
+}
+
+fn seconds(t: SYSTEMTIME) -> Option<u64> {
+    let mut stamp = FILETIME::default();
+    unsafe { SystemTimeToFileTime(&t, &mut stamp) }.ok()?;
+    Some(((u64::from(stamp.dwHighDateTime) << 32) | u64::from(stamp.dwLowDateTime)) / 10_000_000)
+}
+
+// SuDM records wall time to the second. Compare in the same local calendar,
+// including the case where delivery straddles midnight.
+fn local_seconds(created: i64) -> Option<u64> {
+    if created <= 0 { return None; }
+    let stamp = FILETIME { dwLowDateTime: created as u32, dwHighDateTime: (created >> 32) as u32 };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    unsafe {
+        FileTimeToSystemTime(&stamp, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
     }
-    let initial = shell_window();
-    if initial.is_none() && !toggle() { return Ok(false); }
-    // Only wait for the system flyout during a click. No idle watcher.
-    let until = Instant::now() + Duration::from_millis(850);
-    loop {
-        if let Some(hwnd) = shell_window() {
-            if let Ok(found) = find_card(&a, hwnd, seen) {
-                if let Some(item) = found {
-                    let live = read(&listener.GetNotification(id)?)?;
-                    if live != *seen || shell_window() != Some(hwnd) { return Ok(false); }
-                    unsafe {
-                        let action = item.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?;
-                        action.Invoke()?;
-                    }
-                    return Ok(true);
-                }
-                if Instant::now() >= until {
-                    if initial.is_none() && shell_window() == Some(hwnd) { toggle(); }
-                    return Ok(false);
-                }
-            }
-        }
-        if Instant::now() >= until { return Ok(false); }
-        std::thread::sleep(Duration::from_millis(65));
+    seconds(local)
+}
+
+impl Completion {
+    fn seconds(&self) -> Option<u64> {
+        let triple = |text: &str, delimiter| -> Option<[u16; 3]> {
+            let mut parts = text.split(delimiter);
+            let values = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+            parts.next().is_none().then_some(values)
+        };
+        let [day, month, year] = triple(&self.date, '/')?;
+        let [hour, minute, second] = triple(&self.time, ':')?;
+        seconds(SYSTEMTIME {
+            wYear: year, wMonth: month, wDay: day, wHour: hour, wMinute: minute, wSecond: second,
+            ..Default::default()
+        })
     }
 }
 
-#[test]
-fn only_match_sender_and_full_message() {
-    let seen = Seen { created: 1, app_id: "Example!App".into(), app: "Example".into(),
-        lines: vec!["Alice".into(), "Meet at 3".into()] };
-    assert!(same_card(&seen, "Alice", "Meet at 3", "Alice, Meet at 3, Example, 10:00", "10:00"));
-    assert!(same_card(&seen, "Alice", "Meet at 3", "Alice. Meet at 3. . Example 10:00", "10:00"));
-    assert!(!same_card(&seen, "Alice", "Meet at 4", "Alice, Meet at 4, Example, 10:00", "10:00"));
-    assert!(!same_card(&seen, "Alice", "Meet at 3", "Alice, Meet at 3, Other Example, 10:00", "10:00"));
+fn resolve(queue: Queue, name: &str, created: u64) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." { return None; }
+    let mut best = None;
+    let mut ambiguous = false;
+    for job in queue.jobs {
+        if job.status != "done" || job.name != name { continue; }
+        let Some(time) = job.completed_at.and_then(|c| c.seconds()) else { continue };
+        let Some(delay @ 0..=60) = created.checked_sub(time) else { continue };
+        let mut parts = job.folder.components();
+        if !matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            || !job.folder.is_absolute() || parts.any(|p| p == Component::ParentDir) { continue; }
+        let file = job.folder.join(job.name);
+        match &best {
+            Some((d, path)) if *d == delay => ambiguous |= *path != file,
+            Some((d, _)) if *d < delay => {}
+            _ => { best = Some((delay, file)); ambiguous = false; }
+        }
+    }
+    best.filter(|_| !ambiguous).map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(dir: &str, time: &str) -> Job {
+        Job { status: "done".into(), name: "demo.zip".into(), folder: dir.into(),
+            completed_at: Some(Completion { date: "01/01/2027".into(), time: time.into() }) }
+    }
+
+    #[test]
+    fn downloads_with_identical_titles_use_the_clicked_completion() {
+        let now = Completion { date: "02/01/2027".into(), time: "00:00:01".into() }.seconds().unwrap();
+        let jobs = vec![job(r"D:\Old", "23:59:10"), job(r"D:\New", "23:59:59")];
+        assert_eq!(resolve(Queue { jobs }, "demo.zip", now), Some(PathBuf::from(r"D:\New\demo.zip")));
+        let jobs = vec![job(r"D:\One", "23:59:59"), job(r"D:\Two", "23:59:59")];
+        assert_eq!(resolve(Queue { jobs }, "demo.zip", now), None);
+    }
+
+    #[test]
+    fn no_guessing_from_toast_text_or_stale_jobs() {
+        let time = "12:00:00";
+        let mut item = job(r"D:\Downloads", time);
+        let now = item.completed_at.as_ref().unwrap().seconds().unwrap();
+        item.status = "running".into();
+        assert!(resolve(Queue { jobs: vec![item] }, "demo.zip", now).is_none());
+        for dir in [r"..\Other", r"\\server\share", r"C:\data\..\other"] {
+            assert!(resolve(Queue { jobs: vec![job(dir, time)] }, "demo.zip", now).is_none());
+        }
+        for name in [r"..\demo.zip", "demo.zip:stream", "different.zip"] {
+            assert!(resolve(Queue { jobs: vec![job(r"D:\Downloads", time)] }, name, now).is_none());
+        }
+        assert!(resolve(Queue { jobs: vec![job(r"D:\Downloads", time)] }, "demo.zip", now + 61).is_none());
+    }
 }

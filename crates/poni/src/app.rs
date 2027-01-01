@@ -674,6 +674,8 @@ pub struct App {
     /// Notifications' listener while it is on; None while it's
     /// off, in the download (no package identity) and in the self-test.
     notify: Option<services::notifications::Listener>,
+    /// One fresh banner, eligible only after the notice is actually drawn.
+    pending_banner: Option<(u32, i64)>,
 }
 
 /// The island window: position and size in screen pixels.
@@ -887,6 +889,7 @@ impl App {
             laid_spot: None,
             grab: None,
             notify: None,
+            pending_banner: None,
         })
     }
 
@@ -4699,6 +4702,8 @@ impl App {
         let (x, y) = (self.surface.x, self.surface.y);
         if let Err(e) = self.gfx.present(x, y) {
             pwarn!("present failed: {e}");
+        } else if self.pending_banner.is_some() && self.mode == Mode::Notice && !hidden_idle {
+            self.move_presented_banner();
         }
         renderer_changed |= self.gfx.take_renderer_changed();
         if renderer_changed {
@@ -5157,6 +5162,7 @@ impl App {
     /// Off: stop listening (dropping the listener stops it).
     fn stop_notify(&mut self) {
         self.notify = None;
+        self.pending_banner = None;
         self.st.recent_notifications.clear();
         self.dock_badges.clear();
         self.dock_badges_waiting = false;
@@ -5165,16 +5171,26 @@ impl App {
         self.st.notify_access = NotifyAccess::Unknown;
     }
 
+    fn move_presented_banner(&mut self) {
+        let Some((id, created)) = self.pending_banner.take() else { return };
+        if self.locked || self.display_off || self.game_pid.is_some() || self.fullscreen_hidden
+            || self.st.notify_access != NotifyAccess::Allowed
+            || !matches!(self.st.notice.as_ref().and_then(|n| n.action.as_ref()),
+                Some(NoticeAction::OpenNotification(key)) if *key == id) { return; }
+        if let Some((_, seen, _)) = self.st.recent_notifications.iter()
+            .find(|(key, row, _)| *key == id && row.created == created) {
+            services::notifications::banner::move_to_history(id, seen.clone());
+        }
+    }
+
     fn open_notification(&self, id: u32) {
         if let Some((_, seen, _)) = self.st.recent_notifications.iter().find(|entry| entry.0 == id) {
-            let ambiguous = self.st.recent_notifications.iter().any(|(other, row, _)|
-                *other != id && row.app == seen.app && row.lines == seen.lines);
-            if ambiguous { shell::open_app(&seen.app_id); }
-            else { services::notifications::open(id, seen.clone()); }
+            services::notifications::open(seen.clone(), self.sink.clone());
         }
     }
 
     fn forget_notice(&mut self, id: u32) {
+        if self.pending_banner.is_some_and(|(key, _)| key == id) { self.pending_banner = None; }
         let matches = |n: &Notice| matches!(n.action, Some(NoticeAction::OpenNotification(key)) if key == id);
         if self.st.notice.as_ref().is_some_and(matches) { self.st.notice = None; }
         if self.st.oyenza.held.as_ref().is_some_and(|(n, _)| matches(n)) { self.st.oyenza.held = None; }
@@ -5217,11 +5233,16 @@ impl App {
             return;
         }
         match ev {
+            NotifyEvent::OpenFailed => {
+                self.st.notify(crate::icons::Icon::Bell, palette::ORANGE, "Couldn't open notification",
+                    "Open the sending app to view it.", 4.0, None);
+            }
             NotifyEvent::Access(a) => {
                 if a == NotifyAccess::Allowed && self.st.notify_access != NotifyAccess::Allowed {
                     self.dock_badges_waiting = true;
                     self.dock_badges_touched.clear();
                 } else if a != NotifyAccess::Allowed && a != NotifyAccess::Asking {
+                    self.pending_banner = None;
                     self.st.recent_notifications.clear();
                     self.dock_badges.clear();
                     self.dock_badges_waiting = false;
@@ -5302,6 +5323,7 @@ impl App {
                 // still has them afterwards.
                 let in_game = self.game_pid.is_some();
                 if let Some(n) = pages::notifications::message_notice(id, &seen, &self.st.settings.notifications, self.st.accent, self.st.now).filter(|_| !in_game) {
+                    self.pending_banner = (!self.fullscreen_hidden).then_some((id, seen.created));
                     self.st.show_or_hold(n, self.fullscreen_hidden);
                 }
             }

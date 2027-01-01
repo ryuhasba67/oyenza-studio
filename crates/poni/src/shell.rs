@@ -117,6 +117,43 @@ pub fn open_app(app_id: &str) {
     });
 }
 
+/// Resolve a sender through the shell on an existing STA worker. A toast
+/// identifier is not necessarily a launchable Start entry. Never hand an
+/// unresolved AppsFolder string to explorer.exe (it can open Documents).
+pub(crate) fn registered_sender(id: &str) -> Option<windows::Win32::UI::Shell::IShellItem> {
+    use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    if !app_id_ok(id) { return None; }
+    let path = HSTRING::from(format!(r"shell:AppsFolder\{id}"));
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&path, None).ok()?;
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let valid = !name.is_null() && *name.0 != 0;
+        CoTaskMemFree(Some(name.0.cast()));
+        valid.then_some(item)
+    }
+}
+
+pub(crate) fn open_sender(id: &str) -> bool {
+    use windows::Win32::UI::Shell::{SHGetIDListFromObject, ShellExecuteExW, SEE_MASK_INVOKEIDLIST,
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    let Some(item) = registered_sender(id) else { return false };
+    unsafe {
+        let Ok(pidl) = SHGetIDListFromObject(&item) else { return false };
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            lpIDList: pidl.cast(),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let ok = ShellExecuteExW(&mut info).is_ok();
+        CoTaskMemFree(Some(pidl.cast()));
+        ok
+    }
+}
+
 pub(crate) fn system_powershell() -> Option<std::path::PathBuf> {
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buf = [0u16; 260];
@@ -233,24 +270,27 @@ pub fn reveal(path: &str) {
     }
     let path = path.to_string();
     run("reveal", move || {
-        if std::fs::metadata(&path).is_err() {
-            crate::pwarn!("reveal refused (not found): {}", for_log(&path));
-            return;
-        }
-        if external_folder_handler() {
-            let file = std::path::Path::new(&path);
-            let folder = if file.is_dir() { file } else { file.parent().unwrap_or(file) };
-            let target = HSTRING::from(folder.as_os_str());
-            let opened = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
-            if (opened.0 as isize) > 32 { return; }
-        }
-        // `classify` rejected quotes, so the path cannot end the argument early.
-        let args = HSTRING::from(format!("/select,\"{path}\""));
-        let r = unsafe { ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL) };
-        if (r.0 as isize) <= 32 {
-            crate::pwarn!("reveal failed ({}): {}", r.0 as isize, for_log(&path));
-        }
+        if !reveal_now(&path) { crate::pwarn!("reveal failed: {}", for_log(&path)); }
     });
+}
+
+/// Called only on an STA worker. A failed folder verb must never launch a
+/// second, unrelated file manager or open the download itself.
+pub(crate) fn reveal_now(path: &str) -> bool {
+    if classify(path) != Ok(Target::Path) { return false; }
+    let file = std::path::Path::new(path);
+    let Ok(meta) = file.metadata() else { return false };
+    if external_folder_handler() {
+        let folder = if meta.is_dir() { file } else { file.parent().unwrap_or(file) };
+        if !folder.is_dir() { return false; }
+        let target = HSTRING::from(folder.as_os_str());
+        let opened = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
+        return (opened.0 as isize) > 32;
+    }
+    // `classify` rejected quotes, so the path cannot end the argument early.
+    let args = HSTRING::from(format!("/select,\"{path}\""));
+    let r = unsafe { ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL) };
+    (r.0 as isize) > 32
 }
 
 /// Run `job` on a new "poni-shell" thread inside a single-threaded apartment.

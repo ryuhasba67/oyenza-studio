@@ -2,8 +2,8 @@
 //! notification listener (`Windows.UI.Notifications.Management`).
 //!
 //! Windows lets only an app with a package identity listen (the capability
-//! is in installer/msix/AppxManifest.xml), so the download from GitHub
-//! offers no Notifications (`AppState::notify_can`). In the Store copy it's
+//! is in installer/msix/AppxManifest.xml). Setup provides this identity,
+//! Portable does not (`AppState::notify_can`). In the packaged copy it's
 //! on by default: the page's Allow, or switching it back on in Settings'
 //! tabs row, asks Windows once (its question needs the UI thread); once
 //! it's allowed, the
@@ -25,6 +25,7 @@ use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, U
 /// What the listener tells the UI thread.
 #[derive(Debug)]
 pub enum NotifyEvent {
+    OpenFailed,
     /// What Windows allows now (the app passes it to [`Listener::follow`]).
     Access(NotifyAccess),
     /// The apps with notifications in Windows' list when listening began
@@ -244,9 +245,8 @@ fn access_of(s: UserNotificationListenerAccessStatus, asked: bool) -> NotifyAcce
 }
 
 mod activate;
-pub fn open(id: u32, seen: Seen) {
-    activate::open(id, seen);
-}
+pub(crate) mod banner;
+pub use activate::open;
 
 /// The app a notification came from: its AppUserModelID and name.
 fn app_of(n: &UserNotification) -> Result<(String, String)> {

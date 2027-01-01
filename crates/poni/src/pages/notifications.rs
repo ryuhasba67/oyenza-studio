@@ -56,7 +56,7 @@ const SETTINGS: Button = ("Windows settings", NotifyCmd::OpenWindowsSettings, fa
 fn access_look(access: NotifyAccess) -> (&'static str, Vec<Button>) {
     match access {
         NotifyAccess::Unknown => ("Checking with Windows\u{2026}", vec![]),
-        NotifyAccess::NoPackage => ("Windows lets only the Microsoft Store copy read notifications.", vec![]),
+        NotifyAccess::NoPackage => ("Install Oyenza Studio with Setup to read Windows notifications.", vec![]),
         NotifyAccess::Ask => ("Windows asks you once before the island can read notifications.", vec![("Allow", NotifyCmd::Ask, true)]),
         NotifyAccess::Asking => ("Answer Windows' question to go on.", vec![]),
         NotifyAccess::Unanswered => ("Windows got no answer. Ask again, or turn it on in Windows' settings.", vec![("Ask again", NotifyCmd::Ask, true), SETTINGS]),
