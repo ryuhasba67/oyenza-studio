@@ -2,9 +2,11 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.43 · đã đóng gói cục bộ.** Nhánh `fix/riot-app-identity-fullscreen` từ `6c8e905`, mã `9ca0ef4` đã nhập vào `latest`. [Setup, Portable và SHA-256](builds/0.2.43/) · [Ghi chú](docs/release-notes/v0.2.43.md). Đã đối chiếu và cập nhật EXE cùng ZIP trong `D:\Suihm\Products\Oyenza`. Chưa cài đè, đẩy mã, tạo tag hoặc đăng bản mới. Bản công khai vẫn là 0.2.42.
+**Windows x64 0.2.44 · Xem trước trên Taskbar.** Nhánh `fix/taskbar-preview-motion` từ `70ee45c`, mã `e9d8027` đã nhập vào `latest` cục bộ. [Gói Windows](builds/0.2.44/) · [Ghi chú](docs/release-notes/v0.2.44.md). Đã cập nhật EXE và ZIP tại `D:\Suihm\Products\Oyenza`. Chưa cài đè hoặc phát hành lên mạng.
 
-**Tiếp theo** thử trên desktop với Riot Client, sảnh League, trận đấu toàn màn hình, không viền, Alt+Tab và cửa sổ thường. Kiểm tra FPS trong trận và chạy lại bộ kiểm thử Windows ngoài sandbox khi có quyền.
+**Bản công khai [0.2.43](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.43).** Đã xác minh tag `v0.2.43` trỏ tới `9ca0ef4`, nhánh từ xa tại `70ee45c` và [ba tệp phát hành](builds/0.2.43/). [Ghi chú](docs/release-notes/v0.2.43.md).
+
+**Tiếp theo** thử chuột thật trên desktop, chuyển nhanh giữa preview của game, trình duyệt và nhóm nhiều cửa sổ. Thử lại chuyển sảnh, vào trận, Alt+Tab, FPS và bộ kiểm thử Windows ngoài sandbox.
 
 ### Bản công khai trước đó · 01/01/2027
 
@@ -21,7 +23,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.43
+## Lộ trình Windows 0.2.34–0.2.44
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -116,9 +118,29 @@
 - [x] Taskbar và Start đọc mô tả của EXE khi có. Ưu tiên icon riêng của shortcut, giữ tên shortcut, đích khởi chạy và tham số.
 - [x] Chỉ xét game khi cửa sổ đang được chọn phủ toàn màn hình của notch. Loại Riot Client và sảnh League kể cả khi chọn Any. Giữ nhận diện game toàn màn hình không viền.
 - [x] Kiểm thử logic, dữ liệu Riot cục bộ, kết xuất cửa sổ ẩn và đóng gói Windows x64. Đối chiếu Setup, Portable và bản chép trong Products.
+- [x] Xác minh nhánh `latest`, tag, bản ổn định 0.2.43 và SHA-256 của ba tệp tải công khai.
 - [ ] Thử trên màn hình thật khi vào và ra trận, chuyển chế độ hiển thị, đổi màn hình và đo FPS. Chạy lại 19 bài chưa đạt trong sandbox.
 
+### 0.2.44 · Xem trước trên Taskbar
+
+- [x] Khung theo theme, tiêu đề có icon, nút đóng có phản hồi, bố trí theo khoảng trống ở bốn cạnh, giữ tỷ lệ ảnh DWM.
+- [x] Trượt từ cạnh hoặc từ ứng dụng bên cạnh, dùng lại cửa sổ xem trước cùng kích thước và bố cục, ngừng yêu cầu khung hình khi ổn định.
+- [x] Kiểm tra cửa sổ ẩn, thao tác mô phỏng, giảm chuyển động, thay đổi DPI và tần số quét.
+- [x] Đóng gói Setup và Portable, kiểm tra chữ ký MSIX, thông tin phiên bản, SHA-256 và cập nhật Products.
+- [ ] Kiểm tra nội dung DWM thật, tốc độ phản hồi chuột và chuyển màn hình trên desktop. Đo CPU và RAM khi mở, đổi và đóng preview.
+
+## Nhật ký 02/01/2027 · Xem trước cửa sổ · 0.2.44
+
+- Self-test Windows x64 trên EXE 0.2.44 đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Dùng SDK cục bộ và NSIS như 0.2.43. Xác minh VerifyOnly, chữ ký MSIX tự ký, định danh, phiên bản 0.2.44.0 và quyền thông báo. Setup 3.886.118 byte, SHA-256 `cd36ad316faf0da78f5817610be9eab2778d0713ef48227357f2806b3845583e`. ZIP 3.628.195 byte, SHA-256 `86ce5dc13a1126374a1940c58d0594a23be1a3c864d014f4271b6c993b618245` khớp bản nguồn, bản lưu và Products. EXE 0.2.44 có cùng SHA-256 `081f18372e1e1491a7bd3a41a6046f2d3fa7f2067d4ecf94b13474e793a916dc` ở bản build, cả hai gói và bản chép.
+
+- Trước khi sửa, nhả chuột trên dấu × có thể gửi WM_CLOSE dù không bắt đầu nhấn tại đó. Đã kiểm tra nhấn và nhả cùng mục, hủy, chuyển trang, chuột giữa, chọn Alt+Tab và bố cục Start. Tái dùng HWND cùng bề mặt DirectWrite khi chuyển giữa hai ứng dụng cùng bố cục. Không có luồng hay bộ hẹn giờ mới.
+- Bài 30 cửa sổ trên vùng làm việc 1280×720, DPI 96, Taskbar dưới, rê từ tiêu đề sang ×. Vùng yêu cầu Windows vẽ lại từ 693.154 xuống 1.296 pixel, khung mới 608.880 pixel. Đây là diện tích yêu cầu cập nhật, chưa đo mức giảm CPU. Đo bằng GetUpdateRect của cửa sổ ẩn trả về 0 nên dùng trực tiếp RECT gửi đến InvalidateRect trước và sau. Nhật ký ở `target/044-red2-build.log` và `target/044-focus-build.log`.
+- Đạt 12/12 bài tập trung, gồm cửa sổ ẩn, bốn cạnh, màn hình có tọa độ âm, DPI 96/120/144/192, mô phỏng 60/120/144/240 Hz và tắt hiệu ứng. Đã xem khung Honey và Glass sáng ở `target/044-shots`. Ảnh chỉ có phần do ứng dụng vẽ, không thu được lớp DWM. Bộ kiểm thử workspace đạt 1.197, bỏ qua 35, cùng 19 lỗi sandbox như 0.2.43 khi đối chiếu tên trong `target/044-workspace.log` và `target/043-workspace.log`. Notices, tokens và kiểm tra khoảng trắng đạt.
+- Đề xuất sau rà mã, chưa thử trên desktop. Alt+Tab cần xác nhận cửa sổ đã đóng trước khi loại khỏi danh sách nếu người dùng hủy hộp thoại lưu. Nên tính thời gian chờ đổi preview từ lúc vào icon mới để rê nhẹ không khởi động lại 350 ms. Start nên làm mới được icon khi shortcut đổi hình nhưng giữ nguyên đường dẫn và tên.
+
 ## Nhật ký 02/01/2027 · Taskbar, Start và Game Mode · 0.2.43
+
+- Sau lần đầu gặp HTTP 401 trong sandbox, đã có bản công khai 0.2.43. Kiểm tra lại bằng Git và GitHub API không đăng nhập cho thấy tag trỏ tới `9ca0ef4`, `origin/latest` tại `70ee45c` và 0.2.43 là bản ổn định mới nhất. Đã tải lại Setup, Portable và SHA256SUMS.txt qua liên kết công khai, cả ba khớp SHA-256 cục bộ và digest GitHub.
 
 - Tái hiện tên LeagueClientUx và icon Riot trên ô League bằng EXE và shortcut thật. Hai shortcut cùng trỏ đến RiotClientServices.exe. Bản mới đọc FileDescription và IconLocation khi tạo mục. So sánh điểm ảnh khớp tệp ICO riêng của League. Khóa nhóm và đường dẫn mở không đổi. Không thêm luồng hoặc nhịp nền. Bỏ kiểm tra thư mục game, registry và engine khi cửa sổ thường được chọn.
 - 6/6 bài tập trung đạt, gồm hai bài dùng cài đặt League cục bộ và thao tác Start mô phỏng ở 100/125/150/200%. Đã xem ảnh kết xuất bằng cửa sổ ẩn với bố cục thử, shortcut thật và theme Honey tại 100/150% trong `target/043-shots`. Self-test EXE đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Không lấy được bố cục thật qua Export-StartLayout trong sandbox. Chưa đo FPS trong trận, RAM nghỉ hay thử nâng cấp.
