@@ -715,7 +715,7 @@ fn hidden_items_rapid_toggle_during_close() {
 
 #[test]
 #[ignore = "uses hidden Windows layered windows"]
-fn alt_enter_keeps_the_reveal_strip_on_the_monitor_edge() {
+fn fullscreen_blocks_edge_reveal_until_alt_enter_restores_the_window() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
     register_test_dock();
@@ -736,24 +736,31 @@ fn alt_enter_keeps_the_reveal_strip_on_the_monitor_edge() {
             d.animate_hover(false);
             assert!(d.tucked && !d.hidden);
             assert_eq!(d.work, monitor.work);
-            // Alt+Enter can clear IsZoomed before or after the shell signal.
-            d.apply_visibility(false, false, true, true);
-            d.apply_visibility(false, false, false, true);
-            d.animate_hover(false);
-            assert!(d.auto_hide && d.tucked && !d.hidden);
-            // Simulate losing topmost during the mode switch. Restoring it
-            // must not activate the bar or change its edge geometry.
+            // Tests normally skip ShowWindow. Start with a real, visible
+            // 3 px strip so a stale hit target would fail this check.
             unsafe {
-                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-                SetWindowPos(d.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags).unwrap();
-                let topmost = || GetWindowLongPtrW(d.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+                let _ = ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
+                assert!(IsWindowVisible(d.hwnd).as_bool());
+                SetWindowPos(d.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+                let hwnd = d.hwnd;
+                let topmost = || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+                // Alt+Enter can clear IsZoomed before or after the shell signal.
+                for zoomed in [true, false, true] {
+                    d.apply_visibility(false, false, zoomed, true);
+                    d.raise_edge_if_covered();
+                    assert!(d.hidden && !d.reveal());
+                    assert!(!IsWindowVisible(d.hwnd).as_bool() && !topmost());
+                }
+                d.apply_visibility(false, false, true, false);
+                d.animate_hover(false);
+                assert!(d.auto_hide && d.tucked && !d.hidden);
                 assert!(!topmost());
                 d.raise_edge_if_covered();
                 assert!(topmost() && GetForegroundWindow() != d.hwnd);
             }
             let mut strip = RECT::default();
             unsafe { GetWindowRect(d.hwnd, &mut strip).unwrap() };
-            let m = monitor.rect;
+            let m = monitor.work;
             let mut p = POINT { x: (strip.left + strip.right) / 2, y: (strip.top + strip.bottom) / 2 };
             match edge {
                 DockEdge::Top => p.y = m.top,
@@ -767,17 +774,24 @@ fn alt_enter_keeps_the_reveal_strip_on_the_monitor_edge() {
             d.animate_at(true, dt, dt);
             d.pointer_left();
             assert!(d.reveal());
-            d.apply_visibility(false, false, false, true);
+            d.apply_visibility(false, false, true, false);
             d.animate_hover(false);
             d.check_pointer(p, true);
             assert!(!d.tucked && !d.hidden && d.slide.value == 0.0);
+            // Enter fullscreen while hovering the revealed bar.
+            d.tracking = true;
+            d.apply_visibility(false, false, false, true);
+            assert!(d.hidden && !d.tracking && !d.reveal());
+            d.apply_visibility(false, false, true, false);
+            assert!(d.reveal());
+            d.animate_hover(false);
             d.check_pointer(POINT { x: -960, y: 440 }, true);
             d.animate_hover(false);
             assert!(d.tucked && !d.moving());
             d.apply_visibility(true, false, false, true);
             assert!(d.hidden && !d.reveal());
             d.apply_visibility(false, false, false, true);
-            assert!(d.reveal());
+            assert!(d.hidden && !d.reveal());
             d.apply_visibility(false, false, false, false);
             d.animate_hover(false);
             assert_eq!(d.work, monitor.work);
@@ -786,6 +800,8 @@ fn alt_enter_keeps_the_reveal_strip_on_the_monitor_edge() {
         d.options.hide_fullscreen = false;
         d.apply_visibility(false, false, false, true);
         assert!(!d.auto_hide && !d.hidden && !d.tucked);
+        d.apply_visibility(false, false, true, true);
+        assert!(d.reveal());
     }
 }
 
@@ -1059,7 +1075,7 @@ fn dock_interaction_and_rendering() {
     start_menu.capture("start-power.png");
     assert!(start_menu.dismiss_popup());
     start_menu.point(-1, -1);
-    if let Some((i, _)) = dock_start::snapshot()
+    if let Some((i, folder)) = dock_start::snapshot()
         .unwrap()
         .pinned
         .iter()
@@ -1074,12 +1090,13 @@ fn dock_interaction_and_rendering() {
         start_menu = d.menu.take().unwrap();
         start_menu.advance(false, time, dt);
         start_menu.capture("folder.png");
-        start_menu.step(true);
-        start_menu.step(true);
+        // The folder header also has focusable buttons. Target the app itself.
+        let (x, y) = start_menu.test_tile(&folder.children[0].label);
+        start_menu.point(x, y);
         start_menu.advance(false, time, dt);
         start_menu.capture("start-hover.png");
         d.menu = Some(start_menu);
-        let request = d.start_context(24, 64).unwrap();
+        let request = d.start_context(x, y).unwrap();
         request.check_commands();
         let commands = request.commands().unwrap();
         assert!(commands.entries.iter().any(|e| e.label.contains("Oyenza taskbar")));

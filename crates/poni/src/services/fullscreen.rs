@@ -118,10 +118,10 @@ struct Watch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Tracked {
     hwnd: HWND,
-    maximized: bool,
-    /// The foreground window can toggle fullscreen on a different monitor
-    /// without moving focus or changing the island's fullscreen verdict.
-    dock_monitor: Option<HMONITOR>,
+    /// Track these separately. Alt+Enter on another monitor can change the
+    /// bounds without changing IsZoomed, focus or the island's verdict.
+    maximized_on: Option<HMONITOR>,
+    fills_monitor: Option<HMONITOR>,
     /// A visible foreign app window whose rect contains the island's monitor.
     spans: bool,
     /// `spans`, and frameless and not maximized: full screen on its own.
@@ -131,7 +131,7 @@ struct Tracked {
 
 impl Tracked {
     const NONE: Tracked =
-        Tracked { hwnd: HWND(std::ptr::null_mut()), maximized: false, dock_monitor: None, spans: false, covers: false, on_island_monitor: false };
+        Tracked { hwnd: HWND(std::ptr::null_mut()), maximized_on: None, fills_monitor: None, spans: false, covers: false, on_island_monitor: false };
 }
 
 pub struct FullscreenWatcher {
@@ -355,7 +355,7 @@ unsafe extern "system" fn on_win_event(
         None if event == EVENT_SYSTEM_FOREGROUND => w.sink.send(AppEvent::Foreground),
         // A maximize/restore need not change the foreground or fullscreen verdict.
         // Filter out ordinary location changes, which arrive on every drag step.
-        None if before.maximized != w.fg.get().maximized || before.dock_monitor != w.fg.get().dock_monitor => {
+        None if before.maximized_on != w.fg.get().maximized_on || before.fills_monitor != w.fg.get().fills_monitor => {
             w.sink.send(AppEvent::Foreground);
         }
         None => {}
@@ -548,10 +548,11 @@ fn track(w: &Watch, hwnd: HWND, mon: HMONITOR, rect: Option<&RECT>) -> Tracked {
     let mut bounds = RECT::default();
     let valid = unsafe { GetWindowRect(hwnd, &mut bounds) }.is_ok();
     let fills = valid && if m == mon { rect == Some(&bounds) } else { monitor_rect(m) == Some(bounds) };
-    let dock_monitor = (maximized || fills).then_some(m);
+    let maximized_on = maximized.then_some(m);
+    let fills_monitor = fills.then_some(m);
     let spans = valid && rect.is_some_and(|r| contains(&bounds, r)) && visible_app(w, hwnd);
     let covers = spans && !is_ordinary_window(hwnd);
-    Tracked { hwnd, maximized, dock_monitor, spans, covers, on_island_monitor }
+    Tracked { hwnd, maximized_on, fills_monitor, spans, covers, on_island_monitor }
 }
 
 /// True when `hwnd` is a visible, foreign, non-shell window.
