@@ -1,6 +1,12 @@
 # Tiến độ fork Oyenza Studio
 
-## Bàn giao hiện tại · 01/01/2027
+## Bàn giao hiện tại · 02/01/2027
+
+**Windows x64 0.2.43 · đã đóng gói cục bộ.** Nhánh `fix/riot-app-identity-fullscreen` từ `6c8e905`, mã `9ca0ef4` đã nhập vào `latest`. [Setup, Portable và SHA-256](builds/0.2.43/) · [Ghi chú](docs/release-notes/v0.2.43.md). Đã đối chiếu và cập nhật EXE cùng ZIP trong `D:\Suihm\Products\Oyenza`. Chưa cài đè, đẩy mã, tạo tag hoặc đăng bản mới. Bản công khai vẫn là 0.2.42.
+
+**Tiếp theo** thử trên desktop với Riot Client, sảnh League, trận đấu toàn màn hình, không viền, Alt+Tab và cửa sổ thường. Kiểm tra FPS trong trận và chạy lại bộ kiểm thử Windows ngoài sandbox khi có quyền.
+
+### Bản công khai trước đó · 01/01/2027
 
 **Windows x64 0.2.42 · đã phát hành.** Nhánh `fix/notch-only-notifications` từ `latest` tại `e04831a`, mã `4372b1c`. [Setup, Portable và SHA-256](builds/0.2.42/) · [Ghi chú](docs/release-notes/v0.2.42.md).
 
@@ -15,7 +21,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.42
+## Lộ trình Windows 0.2.34–0.2.43
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -104,6 +110,20 @@
 - [x] Đã nâng cấp 0.2.41 lên 0.2.42, kiểm tra thông báo mẫu, thoát và mở lại trên Windows 11.
 - [x] Phát hành 0.2.42 trên GitHub cá nhân và đối chiếu cả ba tệp tải công khai.
 - [ ] Thử thông báo thật từ Telegram, NVIDIA và SuDM, app mới đăng ký lần đầu, game, khóa máy, đổi quyền và bật tắt nguồn khi đang dùng.
+
+### 0.2.43 · Tên ứng dụng, biểu tượng và Game Mode
+
+- [x] Taskbar và Start đọc mô tả của EXE khi có. Ưu tiên icon riêng của shortcut, giữ tên shortcut, đích khởi chạy và tham số.
+- [x] Chỉ xét game khi cửa sổ đang được chọn phủ toàn màn hình của notch. Loại Riot Client và sảnh League kể cả khi chọn Any. Giữ nhận diện game toàn màn hình không viền.
+- [x] Kiểm thử logic, dữ liệu Riot cục bộ, kết xuất cửa sổ ẩn và đóng gói Windows x64. Đối chiếu Setup, Portable và bản chép trong Products.
+- [ ] Thử trên màn hình thật khi vào và ra trận, chuyển chế độ hiển thị, đổi màn hình và đo FPS. Chạy lại 19 bài chưa đạt trong sandbox.
+
+## Nhật ký 02/01/2027 · Taskbar, Start và Game Mode · 0.2.43
+
+- Tái hiện tên LeagueClientUx và icon Riot trên ô League bằng EXE và shortcut thật. Hai shortcut cùng trỏ đến RiotClientServices.exe. Bản mới đọc FileDescription và IconLocation khi tạo mục. So sánh điểm ảnh khớp tệp ICO riêng của League. Khóa nhóm và đường dẫn mở không đổi. Không thêm luồng hoặc nhịp nền. Bỏ kiểm tra thư mục game, registry và engine khi cửa sổ thường được chọn.
+- 6/6 bài tập trung đạt, gồm hai bài dùng cài đặt League cục bộ và thao tác Start mô phỏng ở 100/125/150/200%. Đã xem ảnh kết xuất bằng cửa sổ ẩn với bố cục thử, shortcut thật và theme Honey tại 100/150% trong `target/043-shots`. Self-test EXE đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Không lấy được bố cục thật qua Export-StartLayout trong sandbox. Chưa đo FPS trong trận, RAM nghỉ hay thử nâng cấp.
+- `cargo test --workspace --locked --no-fail-fast` đạt 1.197, lỗi 19, bỏ qua 34. Bản gốc 0.2.42 tại `6c8e905` trong cùng sandbox đạt 1.195, lỗi đúng 19 bài đó, bỏ qua 32. Danh sách theo tên trong `target/043-workspace.log` và `target/043-baseline.log` gồm 14 bài PairDrop/PhoneDrop, 2 HTTP cache, 2 bảo vệ dữ liệu Windows và 1 registry thông báo. Chính sách phiên chặn chạy ngoài sandbox. Notices, tokens và git diff --check đạt.
+- Đóng gói bằng SDK cục bộ và NSIS như 0.2.42 vì thiếu Inno Setup và SDK ở đường dẫn chuẩn. Xác minh chữ ký tự ký của MSIX, phiên bản 0.2.43.0, quyền thông báo và payload qua VerifyOnly. Setup 3.883.710 byte, SHA-256 `46bd95a074ffc82dddef0e0a065dd3a509cbd38cf2ad8b7cad28ca132393d66e`. ZIP 3.627.522 byte, SHA-256 `8818754067e9855769d02eff980c273250cb3bc0ab807741f4ae638b5420491a` khớp bản lưu và bản chép. EXE 0.2.43 có cùng SHA-256 `7ef10d7dfffd062fb3197cfe727d5ca479540ac1607ff6d43ecd1227f47880d1` ở bản build, Setup, Portable và Products.
 
 ## Nhật ký 01/01/2027 · Chỉ hiện trên notch · 0.2.42
 
