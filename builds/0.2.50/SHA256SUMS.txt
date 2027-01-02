@@ -1,0 +1,2 @@
+f49d5d379f9cff319c2ffb272f12b8b0b0a4a8c166cd682b574500f7bdaa1b39  Oyenza-Studio-0.2.50-Setup.exe
+700b51b33dcf3142e487ba4add4a270f3b86619cfb5cdfbfa4a7a8de9f0cfcbb  Oyenza-Studio-0.2.50-Portable.zip
