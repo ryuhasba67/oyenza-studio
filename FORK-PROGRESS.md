@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.48 · Bản thử đồng bộ thông báo.** Nhánh `fix/windows-notifications-048` từ `feat/oyenza-c-047` tại `023b573`, mã `5929669`. [Hướng dẫn thử](docs/release-notes/v0.2.48.md). Có Setup, EXE, ZIP, SHA256SUMS.txt và Test-guide.txt trong `D:\Suihm\oyenza-studio\dist\0.2.48-preview`. Chưa cài, nhập vào `latest` hoặc đăng lên mạng. Products giữ 0.2.45.
+**Windows x64 0.2.48 · Đã đóng gói để phát hành.** Nhánh `latest` cục bộ, mã `5929669`, tag `v0.2.48` tại `ea45584` kèm [ghi chú](docs/release-notes/v0.2.48.md), [gói Windows](builds/0.2.48/) tại `dcdece8`. Chưa xác minh phát hành công khai. Khi chuẩn bị, GitHub và Products vẫn là 0.2.45.
 
-**Bước tiếp theo** thoát Oyenza và chạy Setup 0.2.48 từ tài khoản Windows đang dùng. Giữ nguyên bản cài cũ để nâng cấp. So sánh tab Noti, số trên Taskbar và Win+N sau khi mở một mục. Chỉ thử Clear all khi sẵn sàng xóa toàn bộ thông báo Windows. Đã bỏ Undo theo yêu cầu. Bản portable không có định danh MSIX để đọc và xóa thông báo.
+**Bước tiếp theo** kiểm tra trạng thái GitHub. Nếu chưa đăng, chạy `D:\Suihm\Publish-Oyenza-0.2.48.cmd` bằng tài khoản Windows đã đăng nhập GitHub. Sau khi xác minh các tệp tải về, chương trình cập nhật Products. Kiểm tra Noti và Win+N trên bản cài. Chỉ bấm Clear all khi sẵn sàng xóa toàn bộ thông báo Windows.
 
 ### Bản ổn định · 02/01/2027
 
@@ -172,6 +172,15 @@
 - [x] Bỏ Undo, bộ nhớ tạm và hẹn giờ 10 giây của 0.2.47. Các mục ẩn cũ chỉ hiện lại nếu còn trong Windows. Không tự gửi lệnh xóa khi nâng cấp.
 - [x] Kiểm thử logic, mô phỏng thao tác và kiểm tra hai gói Windows.
 - [ ] Thử MSIX trên tài khoản chính, mở từng mục, xóa ở hai chiều, kiểm tra số trên Taskbar và khởi động lại. Chưa đo tài nguyên lúc nghỉ.
+
+- [x] Nhập vào latest cục bộ và đóng gói lại phần giao diện Setup. Kiểm tra MSIX, EXE và SHA-256 của hai gói trong builds/0.2.48.
+- [ ] Đẩy latest và tag lên origin, đối chiếu tệp nháp, đánh dấu stable/latest, xác nhận bản tải xuống và Products.
+
+## Nhật ký 02/01/2027 · Chuẩn bị phát hành 0.2.48
+
+- Đã fetch origin/latest tại `8d00aac`, nhập các nhánh B, C và đồng bộ Win+N bằng fast-forward. Kiểm tra mã build không đổi giữa `5929669` và tag cục bộ `ea45584`. Không đổi upstream, main hoặc website.
+- Giữ nguyên MSIX, sửa lời dẫn NSIS và xác minh lại bằng `target/verify048stable.ps1`. Setup 3.905.160 byte `fd0fd88bdd85cc5557de9f14349c363ca24e51b263aea7795f604e10ef0250f0`. ZIP 3.650.054 byte `73807a0609e31360f3ea5e84905eeeb1ca621a9a13cf04a686af34ba1dc2ddbc`. SHA256SUMS.txt 199 byte `97fcb4ed0098a03503f39505006a4deb3a10202016b542510adb5c6adbc70418`. EXE 0.2.48 trong hai gói và bản release cùng SHA-256 `1977d54a98a5073c94d49b5199cb89df50d971b16694b2aba647cbbb10f01060`. Chưa cài thử và chưa thử xóa thông báo thật.
+- Tài khoản sandbox đọc được kho công khai nhưng GitHub CLI báo HTTP 401, git push --dry-run thiếu thông tin đăng nhập. Phiên không cho kiểm tra quyền bên ngoài sandbox. Trước khi thay Products phải xác nhận phát hành và kiểm tra lại tệp tải xuống.
 
 ## Nhật ký 02/01/2027 · Đồng bộ Win+N · 0.2.48
 
