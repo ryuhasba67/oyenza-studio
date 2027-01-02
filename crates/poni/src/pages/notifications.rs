@@ -83,21 +83,6 @@ pub fn height(st: &AppState) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    let undo = !st.notification_undo.is_empty() && st.now < st.notification_undo_until;
-    if undo {
-        let empty = st.recent_notifications.is_empty();
-        let button = if empty {
-            let label = format!("Cleared {} in Oyenza", st.notification_undo.len());
-            ui.c.text(&label, Rect::new(area.x, area.y + 10.0, area.w, 26.0), &TextStyle::body().center());
-            Rect::new(area.center().x - 44.0, area.y + 46.0, 88.0, PILL_SMALL)
-        } else {
-            Rect::new(area.right() - 168.0, area.y, 88.0, PILL_SMALL)
-        };
-        let response = ui.pill(wid("noti.undo"), button, "Undo", Some(Icon::Undo), PillStyle::Utility);
-        if response.hovered { super::action_tip(ui, button, "Restore the last cleared notifications"); }
-        if response.clicked { st.cmd(Command::Notify(NotifyCmd::UndoClear)); }
-        if empty { return; }
-    }
     if st.recent_notifications.is_empty() {
         let hint = if !st.notify_can { "Install the Notifications edition (MSIX) to receive messages." }
             else if st.notify_access != NotifyAccess::Allowed { "Allow access in Advanced settings → Notifications." }
@@ -109,11 +94,11 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         return;
     }
     let count = st.recent_notifications.len();
-    let clear = Rect::new(area.right() - 74.0, area.y, 74.0, PILL_SMALL);
-    ui.c.text(&format!("Notifications  ·  {count}"), Rect::new(area.x + 4.0, area.y, area.w - if undo { 178.0 } else { 84.0 }, clear.h),
+    let clear = Rect::new(area.right() - 96.0, area.y, 96.0, PILL_SMALL);
+    ui.c.text(&format!("Notifications  ·  {count}"), Rect::new(area.x + 4.0, area.y, area.w - clear.w - 10.0, clear.h),
         &TextStyle::body().weight(Weight::Semibold));
-    let resp = ui.pill(wid("noti.clear"), clear, "Clear", Some(Icon::Trash), PillStyle::Utility);
-    if resp.hovered { super::action_tip(ui, clear, "Clear only in Oyenza"); }
+    let resp = ui.pill(wid("noti.clear"), clear, "Clear all", Some(Icon::Trash), PillStyle::Utility);
+    if resp.hovered { super::action_tip(ui, clear, "Clear all in Oyenza and Windows (Win+N)"); }
     if resp.clicked {
         st.cmd(Command::Notify(NotifyCmd::Clear));
     }
@@ -247,22 +232,47 @@ pub fn draw_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Dismiss;
 
     #[test]
-    fn undo_only_restores_the_latest_live_batch_without_replacing_new_messages() {
+    fn opening_one_dismisses_only_that_notification_and_keeps_newer_ids() {
         let mut st = AppState::new(Default::default(), Default::default());
-        let entry = |id, created| (id, Seen { created, app_id: "Test".into(), app: "Test".into(), lines: vec![] }, None);
-        st.recent_notifications = vec![entry(1, 3), entry(2, 2), entry(3, 1)];
-        st.clear_recent();
-        st.notification_undo.retain(|n| n.0 != 3); // dismissed externally
-        st.recent_notifications = vec![entry(4, 5), entry(2, 4)];
-        assert_eq!(st.undo_clear(), [(1, "Test".into(), "Test".into())]);
-        assert_eq!(st.recent_notifications.iter().map(|n| n.0).collect::<Vec<_>>(), [4, 2, 1]);
-        assert!(!st.settings.notifications.cleared.contains(&(1, 3)));
-        assert!(st.undo_clear().is_empty());
-        st.clear_recent();
-        st.now += 10.0;
-        assert!(st.undo_clear().is_empty() && st.recent_notifications.is_empty());
+        st.notify_access = NotifyAccess::Allowed;
+        for (id, created) in [(4, 12), (7, 9), (8, 6)] {
+            st.recent_notifications.push((id, Seen { created, app_id: "Test".into(), app: "Test".into(), lines: vec![] }, None));
+        }
+        let target = Dismiss::One { id: 7, created: 9 };
+        assert!(!st.dismiss_recent(Dismiss::One { id: 7, created: 5 }, |_| panic!("stale click")));
+        assert!(st.dismiss_recent(target, |request| request == target));
+        assert_eq!(st.recent_notifications.iter().map(|n| n.0).collect::<Vec<_>>(), [4, 8]);
+        assert!(!st.dismiss_recent(target, |_| panic!("duplicate click")));
+    }
+
+    #[test]
+    fn failed_or_denied_dismissal_keeps_history_and_scroll() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.recent_notifications.push((7, Seen { created: 42, app_id: "Test".into(), app: "Test".into(), lines: vec![] }, None));
+        st.ui.notification_scroll = 48.0;
+        st.notify_access = NotifyAccess::Denied;
+        assert!(!st.dismiss_recent(Dismiss::All, |_| panic!("denied")));
+        st.notify_access = NotifyAccess::Allowed;
+        for target in [Dismiss::All, Dismiss::One { id: 7, created: 42 }] {
+            assert!(!st.dismiss_recent(target, |_| false));
+            assert_eq!(st.recent_notifications.len(), 1);
+            assert_eq!(st.ui.notification_scroll, 48.0);
+        }
+    }
+
+    #[test]
+    fn clearing_windows_history_does_not_hide_future_toasts_in_settings() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.recent_notifications.push((7, Seen { created: 42, app_id: "Test".into(), app: "Test".into(), lines: vec![] }, None));
+        st.ui.notification_scroll = 48.0;
+        st.notify_access = NotifyAccess::Allowed;
+        assert!(st.dismiss_recent(Dismiss::All, |target| target == Dismiss::All));
+        assert!(st.recent_notifications.is_empty());
+        assert_eq!(st.ui.notification_scroll, 0.0);
+        assert!(st.settings.notifications.cleared.is_empty());
     }
 
     #[test]

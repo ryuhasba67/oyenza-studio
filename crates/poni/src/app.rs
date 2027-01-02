@@ -17,7 +17,7 @@ use crate::dock_host;
 use crate::settings_host::{self, SettingsWindow};
 use crate::settings_window::Section;
 use crate::state::{
-    AppState, FpsAccess, HudKind, InlineAction, LyricsState, LyricsStatus, Notice, NoticeAction, NotifyAccess, OyenzaLink, PairedPhone, PhoneAsk,
+    AppState, Dismiss, FpsAccess, HudKind, InlineAction, LyricsState, LyricsStatus, Notice, NoticeAction, NotifyAccess, OyenzaLink, PairedPhone, PhoneAsk,
     PhoneDrop, PhoneTransfer, PhoneView,
 };
 use crate::tray::{self, Tray};
@@ -4372,9 +4372,6 @@ impl App {
     }
 
     fn tick(&mut self) {
-        if self.locked || self.st.now >= self.st.notification_undo_until {
-            self.st.notification_undo.clear();
-        }
         if !self.font_busy && !self.locked && !self.display_off && self.font_due.is_some_and(|t| self.st.now >= t) {
             self.font_due = None;
             let name = crate::fonts::choice(&self.st.settings.app_font, 0);
@@ -4979,7 +4976,6 @@ impl App {
                 consider(t + 0.005);
             }
         }
-        if !self.st.notification_undo.is_empty() { consider(self.st.notification_undo_until); }
         if next == self.wake_at { return; }
         if let Some(t) = next {
             let ms = (((t - now) * 1000.0).ceil() as u32).clamp(10, 3_600_000);
@@ -5253,7 +5249,6 @@ impl App {
         self.sync_banners(false);
         self.pending_banner = None;
         self.st.recent_notifications.clear();
-        self.st.notification_undo.clear();
         self.dock_badges.clear();
         self.dock_badges_waiting = false;
         self.dock_badges_touched.clear();
@@ -5282,15 +5277,45 @@ impl App {
         }
     }
 
-    fn open_notification(&self, id: u32) {
+    fn open_notification(&mut self, id: u32) {
         if let Some((_, seen, _)) = self.st.recent_notifications.iter().find(|entry| entry.0 == id) {
-            services::notifications::open(seen.clone(), self.sink.clone());
+            let seen = seen.clone();
+            self.dismiss_notifications(Dismiss::One { id, created: seen.created });
+            services::notifications::open(seen, self.sink.clone());
         }
     }
 
-    fn forget_notice(&mut self, id: u32) {
-        if self.pending_banner.is_some_and(|(key, _)| key == id) { self.pending_banner = None; }
-        let matches = |n: &Notice| matches!(n.action, Some(NoticeAction::OpenNotification(key)) if key == id);
+    fn dismiss_notifications(&mut self, target: Dismiss) {
+        let listener = self.notify.as_ref();
+        if !self.st.dismiss_recent(target, |request| listener.is_some_and(|l| l.dismiss(request))) {
+            self.st.notify(crate::icons::Icon::Bell, palette::ORANGE, "Couldn't dismiss in Windows",
+                "Check notification access and try again.", 4.0, None);
+            self.request_frame();
+            return;
+        }
+        match target {
+            Dismiss::One { id, .. } => {
+                if self.dock_badges_waiting { self.dock_badges_touched.insert(id); }
+                self.dock_badges.remove(&id);
+                self.forget_notice(Some(id));
+            }
+            Dismiss::All => {
+                // Ignore a startup snapshot taken before Clear. New live
+                // events still arrive through the normal listener.
+                self.dock_badges_waiting = false;
+                self.dock_badges_touched.clear();
+                self.dock_badges.clear();
+                self.forget_notice(None);
+            }
+        }
+        self.update_dock_badges();
+        self.request_frame();
+    }
+
+    fn forget_notice(&mut self, id: Option<u32>) {
+        let selected = |key| id.is_none_or(|target| target == key);
+        if self.pending_banner.is_some_and(|(key, _)| selected(key)) { self.pending_banner = None; }
+        let matches = |n: &Notice| matches!(n.action, Some(NoticeAction::OpenNotification(key)) if selected(key));
         if self.st.notice.as_ref().is_some_and(matches) { self.st.notice = None; }
         if self.st.oyenza.held.as_ref().is_some_and(|(n, _)| matches(n)) { self.st.oyenza.held = None; }
     }
@@ -5312,26 +5337,7 @@ impl App {
                 self.collapse();
                 self.open_notification(id);
             }
-            NotifyCmd::Clear => {
-                self.st.clear_recent();
-                for i in 0..self.st.notification_undo.len() {
-                    let id = self.st.notification_undo[i].0;
-                    if self.dock_badges_waiting { self.dock_badges_touched.insert(id); }
-                    self.dock_badges.remove(&id);
-                    self.forget_notice(id);
-                }
-                self.update_dock_badges();
-                self.save_settings();
-                self.request_frame();
-            }
-            NotifyCmd::UndoClear => {
-                for (id, app_id, name) in self.st.undo_clear() {
-                    self.dock_badges.insert(id, (app_id, name));
-                }
-                self.update_dock_badges();
-                self.save_settings();
-                self.request_frame();
-            }
+            NotifyCmd::Clear => self.dismiss_notifications(Dismiss::All),
         }
     }
 
@@ -5351,7 +5357,6 @@ impl App {
                 } else if a != NotifyAccess::Allowed && a != NotifyAccess::Asking {
                     self.pending_banner = None;
                     self.st.recent_notifications.clear();
-                    self.st.notification_undo.clear();
                     self.dock_badges.clear();
                     self.dock_badges_waiting = false;
                     self.dock_badges_touched.clear();
@@ -5378,9 +5383,8 @@ impl App {
                 if let Some(app) = app { self.dock_badges.insert(id, app); }
                 else {
                     self.dock_badges.remove(&id);
-                    self.st.notification_undo.retain(|entry| entry.0 != id);
                     self.st.recent_notifications.retain(|entry| entry.0 != id);
-                    self.forget_notice(id);
+                    self.forget_notice(Some(id));
                 }
                 self.update_dock_badges();
             }
@@ -5395,30 +5399,23 @@ impl App {
             }
             NotifyEvent::Recent(entries) => {
                 if !self.dock_badges_waiting { return; }
-                let cleared = &mut self.st.settings.notifications.cleared;
-                let previous = cleared.len();
-                cleared.retain(|key| entries.iter().any(|(id, seen, _)| (*id, seen.created) == *key));
-                if cleared.len() != previous { self.st.cmd(Command::SaveSettings); }
-                for (id, seen, image) in entries {
-                    if self.dock_badges_touched.contains(&id) { continue; }
-                    if self.st.settings.notifications.cleared.contains(&(id, seen.created)) {
-                        self.dock_badges_touched.insert(id);
-                    } else {
-                        self.st.recent_notifications.push((id, seen, image));
+                // Pre-0.2.48 local clears never removed anything from Windows.
+                // Import the live history without replaying old delete requests.
+                if !self.st.settings.notifications.cleared.is_empty() {
+                    self.st.settings.notifications.cleared.clear();
+                    self.st.cmd(Command::SaveSettings);
+                }
+                for entry in entries {
+                    if !self.dock_badges_touched.contains(&entry.0) {
+                        self.st.recent_notifications.push(entry);
                     }
                 }
             }
             NotifyEvent::Seen(id, seen, image) => {
                 if self.st.notify_access != NotifyAccess::Allowed || !self.dock_badges.contains_key(&id) { return; }
-                if self.st.settings.notifications.cleared.contains(&(id, seen.created)) {
-                    self.dock_badges.remove(&id);
-                    self.update_dock_badges();
-                    return;
-                }
                 self.st.recent_notifications.retain(|entry| entry.0 != id);
                 let image = image.or_else(|| crate::services::search::shortcut(&seen.app)
                     .and_then(|target| crate::dock_host::app_icon(&target)));
-                self.st.notification_undo.retain(|entry| entry.0 != id);
                 self.st.recent_notifications.insert(0, (id, seen.clone(), image));
                 self.st.ui.notification_scroll = 0.0;
                 self.st.ui.notification_motion = Default::default();

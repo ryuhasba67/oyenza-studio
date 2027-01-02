@@ -55,7 +55,7 @@ pub struct AppChoice {
 pub struct NotificationSettings {
     /// While the island can display messages, keep Windows banners in history.
     pub notch_only: bool,
-    /// Local dismissals. Never persist a sender or message body here.
+    /// Legacy local dismissals. Read for compatibility, never replay against Windows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cleared: Vec<(u32, i64)>,
     /// Show who a message is from. Off: the app's name, and Show for the rest.

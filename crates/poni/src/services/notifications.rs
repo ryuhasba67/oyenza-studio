@@ -11,11 +11,11 @@
 //! thread of Windows' own, and its app and words go to the UI thread as
 //! `AppEvent::Notify`. Every answer from Windows reaches the UI thread as
 //! `NotifyEvent::Access`, which the app hands back to [`Listener::follow`]. Nothing polls and no thread of ours waits, so it
-//! costs nothing at rest. Local dismissals retain only ids and timestamps
+//! costs nothing at rest. Explicit dismissals update Windows history
 //! (`poni_core::notifications` decides what the notice says).
 
 use crate::events::{AppEvent, EventSink};
-use crate::state::NotifyAccess;
+use crate::state::{Dismiss, NotifyAccess};
 use poni_core::notifications::Seen;
 use windows::core::Result;
 use windows::Foundation::{AsyncOperationCompletedHandler, AsyncStatus, EventRegistrationToken, TypedEventHandler};
@@ -135,6 +135,26 @@ impl Listener {
     }
 
     pub(crate) fn listening(&self) -> bool { self.token.is_some() }
+
+    /// Only explicit clicks reach here. Check access again because Windows
+    /// can silently ignore listener operations after permission is revoked.
+    pub fn dismiss(&self, target: Dismiss) -> bool {
+        if self.access() != NotifyAccess::Allowed { return false; }
+        let result = match target {
+            Dismiss::All => self.listener.ClearNotifications(),
+            Dismiss::One { id, created } => {
+                // Do not remove a replacement that reused the clicked ID.
+                let live = self.listener.GetNotification(id).and_then(|n| n.CreationTime());
+                if !live.is_ok_and(|time| time.UniversalTime == created) { return false; }
+                self.listener.RemoveNotification(id)
+            }
+        };
+        if let Err(e) = result {
+            crate::pwarn!("notifications: Windows dismissal failed: {e}");
+            return false;
+        }
+        true
+    }
 
     /// Listen and load the existing Windows history on a worker.
     fn listen(&mut self) {
