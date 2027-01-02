@@ -1,8 +1,8 @@
 # Tiến độ fork Oyenza Studio
 
-## Bàn giao hiện tại · 02/01/2027
+## Bàn giao hiện tại · 03/01/2027
 
-**Windows x64 0.2.50 · Đã đóng gói và bàn giao tại máy.** Nhánh `fix/tray-empty-slot` từ `bdba49e`, mã `654fc31` đã nhập vào `latest` cục bộ. [Gói Windows](builds/0.2.50/) tại `78e31e0` và [ghi chú](docs/release-notes/v0.2.50.md). Đã cập nhật EXE và ZIP trong Products. MSIX đang chạy vẫn là 0.2.49. Chưa đẩy hoặc đăng lên mạng.
+**Windows x64 [0.2.50](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.50) · Đã phát hành ổn định.** Nhánh `fix/tray-empty-slot` từ `bdba49e`, mã `654fc31` đã nhập vào `latest`. [Gói Windows](builds/0.2.50/) tại `78e31e0` và [ghi chú](docs/release-notes/v0.2.50.md). Đã kiểm tra bản tải lại và EXE, ZIP trong Products. Giữ nguyên MSIX đang chạy.
 
 **Tiếp theo** thử nâng cấp MSIX, kéo thả sau khi Discord thoát rồi mở lại, menu ứng dụng bên ngoài và phím tắt vật lý trên nhiều màn hình.
 
@@ -195,12 +195,18 @@
 - [x] Đẩy latest và tag lên origin, xác minh bản nháp, phát hành stable/latest, tải lại ba tệp và kiểm tra bản chép vào Products.
 - [ ] Thử MSIX, menu tự vẽ và ứng dụng phản hồi chậm, chuột và Esc thật trên nhiều màn hình. Chưa đo tài nguyên khi nghỉ.
 
-### 0.2.50 · Dồn biểu tượng Hidden items · bản cục bộ
+### 0.2.50 · Dồn biểu tượng Hidden items · đã phát hành
 
 - [x] Bỏ ô giữ chỗ trên màn hình, giữ thứ tự trong cấu hình và ánh xạ vị trí kéo về đúng mục. Thử ẩn, mở lại, kéo, ghim, nhấp phải và mở đóng nhanh.
 - [x] Rà lệnh Task Manager, thử cả hai kiểu gọi với chuyển hướng Argus hiện có trên Windows.
 - [x] Kiểm tra gói và bàn giao EXE, ZIP tại máy. Giữ nguyên MSIX đang chạy.
-- [ ] Thử thao tác tay và cài đè MSIX. Chưa phát hành trực tuyến.
+- [x] Đẩy latest và tag v0.2.50, xác minh bản nháp, đánh dấu Latest và tải lại đủ ba tệp.
+- [ ] Thử thao tác tay và cài đè MSIX.
+
+## Nhật ký 03/01/2027 · Phát hành 0.2.50
+
+- Đẩy latest tại 69d08bc và tag chú thích v0.2.50 trỏ tới 654fc31 trên kho cá nhân. GitHub Releases và API công khai trả đúng bản stable mới nhất. Đã đối chiếu dung lượng, SHA-256 trên bản nháp và kiểm tra ba tệp tải lại trong target/050-verified-downloads với builds/0.2.50. Setup và ZIP khớp nhật ký 02/01. SHA256SUMS.txt khớp 35d9db5cd2599df557ba0956c70ea0a1168ecdd404d90aac9d01fd24b1ba4f3e.
+- Đạt 5 bài poni-core update và 6 tình huống test-portable-update trên thư mục tạm. Chưa thử cài trực tiếp. [CI của tag](https://github.com/ryuhasba67/oyenza-studio/actions/runs/53329209760) đang chạy khi ghi nhật ký.
 
 ## Nhật ký 02/01/2027 · Hidden items và Argus 0.2.50
 
