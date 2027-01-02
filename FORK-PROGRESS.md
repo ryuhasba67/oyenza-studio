@@ -2,6 +2,10 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
+**Windows x64 0.2.49 · Bản thử Hidden items.** Nhánh `fix/hidden-items-context` từ `latest` tại `d97b2b7`, mã `c0af1c1`. [Ghi chú](docs/release-notes/v0.2.49.md). Setup, ZIP, EXE và hướng dẫn thử nằm ở `D:\Suihm\oyenza-studio\dist\0.2.49-preview`. Chưa nhập vào latest, chưa thay bản đang chạy hoặc Products, chưa phát hành.
+
+**Thử tiếp** menu và menu con của Discord, Vanguard bằng chuột thật, Esc khi menu có tiêu điểm, tự ẩn và nhiều màn hình. Bản ổn định gần nhất là 0.2.48.
+
 **Windows x64 0.2.48 · Đã đóng gói để phát hành.** Nhánh `latest` cục bộ, mã `5929669`, tag `v0.2.48` tại `ea45584` kèm [ghi chú](docs/release-notes/v0.2.48.md), [gói Windows](builds/0.2.48/) tại `dcdece8`. Chưa xác minh phát hành công khai. Khi chuẩn bị, GitHub và Products vẫn là 0.2.45.
 
 **Bước tiếp theo** kiểm tra trạng thái GitHub. Nếu chưa đăng, chạy `D:\Suihm\Publish-Oyenza-0.2.48.cmd` bằng tài khoản Windows đã đăng nhập GitHub. Sau khi xác minh các tệp tải về, chương trình cập nhật Products. Kiểm tra Noti và Win+N trên bản cài. Chỉ bấm Clear all khi sẵn sàng xóa toàn bộ thông báo Windows.
@@ -35,7 +39,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.48
+## Lộ trình Windows 0.2.34–0.2.49
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -175,6 +179,20 @@
 
 - [x] Nhập vào latest cục bộ và đóng gói lại phần giao diện Setup. Kiểm tra MSIX, EXE và SHA-256 của hai gói trong builds/0.2.48.
 - [ ] Đẩy latest và tag lên origin, đối chiếu tệp nháp, đánh dấu stable/latest, xác nhận bản tải xuống và Products.
+
+### 0.2.49 · Menu của Hidden items · bản thử
+
+- [x] Giữ khay khi nhấp phải và di chuột sang menu. Nhường Esc cho menu. Bỏ qua nhấp phải vào ô trống và giữ cú nhấp trái khi chuột nhích trong cùng biểu tượng.
+- [x] Kiểm tra callback Windows, menu Win32, mô phỏng thao tác ở bốn cạnh và bốn DPI, kiểm tra các gói Windows x64.
+- [ ] Thử MSIX, menu tự vẽ và ứng dụng phản hồi chậm, chuột và Esc thật trên nhiều màn hình. Chưa đo tài nguyên khi nghỉ.
+
+## Nhật ký 02/01/2027 · Hidden items 0.2.49
+
+- Tái hiện lỗi đóng khi gửi callback, đóng khi rời khay, mất cú nhấp lệch 6 px và mở nhầm menu Taskbar trong `target/049-red.log` và `target/049-red2.log`. Giữ khay khi chờ menu, kiểm tra trạng thái menu mỗi 300 ms trong phiên chuột phải. Không tạo luồng mới. Khi kết thúc, kiểm tra lại vị trí con trỏ rồi áp dụng tự ẩn. Menu tự vẽ được nhận diện qua cửa sổ nổi mới của cùng tiến trình.
+- Windows GNU, `cargo test --workspace --locked --target x86_64-pc-windows-gnu --no-fail-fast` đạt 1.226, bỏ qua 38, không lỗi. Chạy riêng 20/20 bài trong số đó tại `target/049-ui.log`, `049-more-ui.log`, `049-guid.log`. Có thử phục hồi GUID với Explorer, gửi callback cho cửa sổ thử và nhận diện menu thật bằng TrackPopupMenu. Mô phỏng chuột ở dưới 100%, trên 125%, trái 150%, phải 200%. Bản test tắt đăng ký Esc toàn hệ thống. Đã xem ảnh khay, kéo thả, Start, menu sáng và tối, preview trong `target/049-shots`. Notices, tokens, diff --check đạt. Build release còn cảnh báo Rust.
+- Dùng `target/package049.ps1`, `target/049-templates` và `target/verify049.ps1` theo quy trình bản thử trước. VerifyOnly, chữ ký MSIX tự ký, JatevoLabs.OyenzaStudio 0.2.49.0 và userNotificationListener đạt. Setup 3.905.959 byte (+799 so với 0.2.48), SHA-256 `0fa1def53bfe8aab0ce88900c686c2f47b7408d1ccb566fc0fc8689aac0ad4ac`. ZIP 3.650.595 byte (+541), `043a65a87e5bb5f15d232a98e7f4572c0ba9075533880faec73324c7b673502e`. EXE 0.2.49 trong cả hai gói và bản build cùng mã `9cd3afba8c631f8f7881a4f725edcec9f3d1a3370ed59b7f47c621b6eaa4d819`. Ba bản chép ở dist khớp nguồn.
+
+- EXE giải nén từ ZIP tự kiểm tra đạt 73/73 trên Honey GPU 100% và 73/73 trên Pill phần mềm 125%, cả hai thoát mã 0. Đã xem ảnh Advanced settings → Taskbar của cả hai. Xem `target/qa-049.log` và hai thư mục báo cáo tương ứng.
 
 ## Nhật ký 02/01/2027 · Chuẩn bị phát hành 0.2.48
 
