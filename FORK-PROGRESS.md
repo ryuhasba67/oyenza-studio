@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.47 · Bản thử C đã đóng gói.** Nhánh `feat/oyenza-c-047` tiếp nối bản B tại `a4679b2`, mã `dea490b`. [Hướng dẫn thử](docs/release-notes/v0.2.47.md). Thư mục `D:\Suihm\oyenza-studio\dist\0.2.47-C` có Setup, EXE, ZIP, SHA256SUMS.txt và Test-guide.txt. Chưa cài C cho tài khoản chính, chưa nhập vào `latest` hoặc đăng lên mạng. Products giữ 0.2.45.
+**Windows x64 0.2.48 · Bản thử đồng bộ thông báo.** Nhánh `fix/windows-notifications-048` từ `feat/oyenza-c-047` tại `023b573`, mã `5929669`. [Hướng dẫn thử](docs/release-notes/v0.2.48.md). Có Setup, EXE, ZIP, SHA256SUMS.txt và Test-guide.txt trong `D:\Suihm\oyenza-studio\dist\0.2.48-preview`. Chưa cài, nhập vào `latest` hoặc đăng lên mạng. Products giữ 0.2.45.
 
-**Bước tiếp theo** thoát Oyenza và chạy Setup 0.2.47 từ tài khoản Windows đang dùng, giữ nguyên bản cài cũ để nâng cấp. Kiểm tra About, Hidden items, Start, Settings, menu chuột phải và Undo với thông báo thật theo hướng dẫn. Bản portable không có định danh MSIX để đọc thông báo Windows.
+**Bước tiếp theo** thoát Oyenza và chạy Setup 0.2.48 từ tài khoản Windows đang dùng. Giữ nguyên bản cài cũ để nâng cấp. So sánh tab Noti, số trên Taskbar và Win+N sau khi mở một mục. Chỉ thử Clear all khi sẵn sàng xóa toàn bộ thông báo Windows. Đã bỏ Undo theo yêu cầu. Bản portable không có định danh MSIX để đọc và xóa thông báo.
 
 ### Bản ổn định · 02/01/2027
 
@@ -35,7 +35,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.47
+## Lộ trình Windows 0.2.34–0.2.48
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -165,6 +165,20 @@
 - [x] Chuyển các nhãn còn sót và bộ cài thử sang tiếng Anh. Giữ ngôn ngữ gốc của nội dung, tên người dùng đặt và lệnh do Windows cung cấp.
 - [x] Kiểm tra gói, chữ ký MSIX, sao lưu với dữ liệu mẫu và ảnh mô phỏng. Đã có danh sách thao tác thử trong Test-guide.txt.
 - [ ] Nâng cấp trên tài khoản chính, thử thông báo thật, khóa phiên, kiểm tra Vanguard và Discord sau đăng nhập lại, thao tác chuột và bàn phím trên nhiều màn hình. Chưa đo tài nguyên lúc nghỉ.
+
+### 0.2.48 · Đồng bộ thao tác xóa với Windows · bản thử
+
+- [x] Clear all gọi ClearNotifications. Khi mở từ tab, thông báo nổi hoặc nút Open, kiểm tra ID và thời điểm tạo trước khi gọi RemoveNotification. Cập nhật số trên Taskbar, giữ danh sách khi Windows báo lỗi. Không thêm tác vụ nền.
+- [x] Bỏ Undo, bộ nhớ tạm và hẹn giờ 10 giây của 0.2.47. Các mục ẩn cũ chỉ hiện lại nếu còn trong Windows. Không tự gửi lệnh xóa khi nâng cấp.
+- [x] Kiểm thử logic, mô phỏng thao tác và kiểm tra hai gói Windows.
+- [ ] Thử MSIX trên tài khoản chính, mở từng mục, xóa ở hai chiều, kiểm tra số trên Taskbar và khởi động lại. Chưa đo tài nguyên lúc nghỉ.
+
+## Nhật ký 02/01/2027 · Đồng bộ Win+N · 0.2.48
+
+- Mã `5929669`. Tái hiện hành vi lưu ID cục bộ trước khi sửa trong `target/048-red.log`. Sau sửa đạt 9/9 trong `target/048-focus-final.log`, gồm bấm từng mục và Clear all ở 100/125/150/200%, từ chối truy cập, ID dùng lại, mở tải SuDM và khớp banner. Chưa xóa thông báo thật hoặc kiểm tra quyền của bản đã cài.
+- `target/048-workspace.log` đạt 1.207, bỏ qua 37, lỗi 19. Danh sách bài lỗi trùng `target/046-recheck.log` trong sandbox, liên quan socket, HTTP, DTLS, DPAPI và Registry. Bài preference_round_trip_and_user_changes bị từ chối tạo khóa thử với mã 0x80070005. Build release Windows GNU, notices, tokens và diff --check đạt. Còn cảnh báo Rust.
+- Self-test đạt 73/73 trạng thái ở Honey GPU 100% và Pill phần mềm 125%. Đã xem ảnh trang thông báo trên hai cấu hình. Cả hai trả mã 1 do riêng phone-drop-server bị chặn socket 10013. Xem `target/qa-048-honey` và `target/qa-048-pill`.
+- Dùng `target/package048.ps1`, `target/048-templates` và `target/verify048.ps1` cục bộ. VerifyOnly, chữ ký MSIX tự ký, JatevoLabs.OyenzaStudio 0.2.48.0, quyền userNotificationListener và thử sao lưu bốn JSON mẫu đạt. SHA-256 của nguồn và dist khớp. Setup 3.905.156 byte `8ed13cfa74fab71751f0b4bd3c3ceb9654b413ec39078b659af1cfd7275c07a6`. ZIP 3.650.054 byte `73807a0609e31360f3ea5e84905eeeb1ca621a9a13cf04a686af34ba1dc2ddbc`. EXE 0.2.48 giống nhau trong hai gói, bản build và dist, SHA-256 `1977d54a98a5073c94d49b5199cb89df50d971b16694b2aba647cbbb10f01060`.
 
 ## Nhật ký 02/01/2027 · Bản thử C · 0.2.47
 
