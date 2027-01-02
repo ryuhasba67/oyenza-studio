@@ -83,10 +83,6 @@ struct Item {
 
 
 impl Item {
-    fn cell(icon: &Option<crate::dock_tray::host::Icon>, old: &[Item]) -> Self {
-        icon.as_ref().map_or_else(|| Item::button(Button::Tray, ""), |t| Item::tray(t, old))
-    }
-
     fn tray(icon: &crate::dock_tray::host::Icon, old: &[Item]) -> Self {
         let previous = old.iter().find(|item| item.tray.as_ref().is_some_and(|t| t.id == icon.id));
         let last_image = previous.and_then(|item| item.icon.clone());
@@ -233,7 +229,7 @@ pub struct DockWindow {
     items: Vec<Item>,
     pins: Vec<String>,
     tray_shown: Vec<crate::dock_tray::host::Icon>,
-    tray_more: Vec<Option<crate::dock_tray::host::Icon>>,
+    tray_more: Vec<crate::dock_tray::host::Icon>,
     tray_expanded: bool,
     tray_reveal: Slide,
     tray_cache: Vec<Item>,
@@ -1074,7 +1070,7 @@ impl DockWindow {
         let tray_start = items.len();
         items.extend(self.tray_shown.iter().map(|t| Item::tray(t, &old)));
         if self.tray_expanded {
-            items.extend(self.tray_more.iter().map(|t| Item::cell(t, &old)));
+            items.extend(self.tray_more.iter().map(|t| Item::tray(t, &old)));
         }
         let insert_at = tray_start + self.tray_shown.len();
         items.insert(insert_at, Item::button(Button::Desktop, "Show desktop"));
@@ -1379,7 +1375,7 @@ impl DockWindow {
     pub fn item_at(&self, x: i32, y: i32) -> Option<usize> {
         let p = poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale());
         let count = if self.tray_open() { self.items.len() } else { self.bar_count() };
-        (0..count).find(|&i| !self.items[i].motion.closing && (self.items[i].button != Button::Tray || self.items[i].tray.is_some()) && self.tile(i).contains(p))
+        (0..count).find(|&i| !self.items[i].motion.closing && self.tile(i).contains(p))
     }
 
     fn start_index(&self) -> Option<usize> {
@@ -1631,7 +1627,7 @@ impl DockWindow {
         debug_assert!(self.pressed.is_none() && expanded != self.tray_expanded);
         if expanded {
             if self.tray_cache.is_empty() {
-                self.items.extend(self.tray_more.iter().map(|icon| Item::cell(icon, &[])));
+                self.items.extend(self.tray_more.iter().map(|icon| Item::tray(icon, &[])));
             } else {
                 self.items.append(&mut self.tray_cache);
             }
@@ -2070,7 +2066,7 @@ impl DockWindow {
             Button::TrayOverflow => {
                 if !self.tray_more.is_empty() {
                     if !self.tray_open() {
-                        let icons = std::mem::take(&mut self.tray_more).into_iter().flatten().collect();
+                        let icons = std::mem::take(&mut self.tray_more);
                         self.tray_more = crate::dock_tray::grid_icons(icons, &mut self.options.tray_slots);
                     }
                     self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
@@ -2152,7 +2148,7 @@ impl DockWindow {
             pins.retain(|k| k != &key);
             if pin { pins.push(key.clone()); }
             let mut order = self.options.tray_order.clone();
-            for icon in self.tray_shown.iter().chain(self.tray_more.iter().flatten()) {
+            for icon in self.tray_shown.iter().chain(self.tray_more.iter()) {
                 let entry = order_key(icon);
                 if !order.contains(&entry) { order.push(entry); }
             }
@@ -2164,16 +2160,19 @@ impl DockWindow {
             }
             let mut slots = self.options.tray_slots.clone();
             let bar = self.bar_count();
-            if from_index >= bar && from_index - bar < slots.len() {
-                let index = from_index - bar;
-                if !pin && to.tray.is_none() && to_index >= bar && to_index - bar < slots.len() {
-                    slots.swap(index, to_index - bar);
-                    return Action::TrayOrder(order, pins, slots);
-                }
+            // Grid indices skip absent apps. Match occurrences in order so
+            // two windows sharing the same program and uid stay distinct.
+            let mut saved = slots.iter().enumerate();
+            let live: Vec<_> = self.tray_more.iter().map(|icon| {
+                let key = order_key(icon);
+                saved.find(|(_, k)| **k == key).map(|(i, _)| i)
+            }).collect();
+            let slot = |i: usize| i.checked_sub(bar).and_then(|n| live.get(n).copied().flatten());
+            if let Some(index) = slot(from_index) {
                 slots.remove(index);
             }
             if !pin {
-                let index = to_index.checked_sub(bar).unwrap_or(slots.len()).min(slots.len());
+                let index = slot(to_index).unwrap_or(slots.len()).min(slots.len());
                 slots.insert(index, order_key(source));
             }
             return Action::TrayOrder(order, pins, slots);
@@ -2335,14 +2334,13 @@ impl DockWindow {
     }
 
     // Preview the same insertion the drop will commit, leaving hit tests
-    // on the original cells. A vacant destination is a swap, not a shift.
+    // on the original cells.
     fn preview_drag(&self, tiles: &mut [Rect]) -> Option<(usize, Rect, Rect)> {
         let (from, to, p) = (self.pressed?, self.drag_target?, self.drag_point?);
         let dest = *tiles.get(to)?;
         let src = *tiles.get(from)?;
         let bar = self.bar_count();
-        if (from < bar) == (to < bar) && self.items[from].button == self.items[to].button
-            && (self.items[to].button != Button::Tray || self.items[to].tray.is_some()) {
+        if (from < bar) == (to < bar) && self.items[from].button == self.items[to].button {
             if from < to { tiles[from..=to].rotate_right(1); }
             if from > to { tiles[to..=from].rotate_left(1); }
         }
@@ -2562,7 +2560,6 @@ impl DockWindow {
                     };
                     c.fill_rect(line, Color::white(0.26));
                 }
-                if item.button == Button::Tray && item.tray.is_none() { continue; }
                 let hovered = Some(i) == self.hover && self.drag_target.is_none();
                 let motion = &item.motion;
                 let presence = (motion.presence.value * 0.01).clamp(0.0, 1.0) * if i >= bar_count { reveal } else { 1.0 };

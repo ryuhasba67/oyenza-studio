@@ -1478,9 +1478,9 @@ fn live_close_to_tray(d: &mut DockWindow) {
     assert!(!host.snapshot().iter().any(|t| t.id == id));
     drop(host);
     d.update_tray(&hidden);
-    assert!(!d.tray_more.iter().flatten().any(|t| t.id == id));
+    assert!(!d.tray_more.iter().any(|t| t.id == id));
     d.update_tray(&visible);
-    let app = d.tray_more.iter().flatten().find(|t| t.id == id).unwrap();
+    let app = d.tray_more.iter().find(|t| t.id == id).unwrap();
     d.options.tray_pins.push(crate::dock_tray::order_key(app));
     d.update_tray(&visible);
     let image = |dock: &DockWindow| {
@@ -1583,7 +1583,7 @@ fn hidden_items_context_keeps_grid_until_pointer_leaves_menu() {
 
 #[test]
 #[ignore = "requires a Windows desktop, exercises the grid on a hidden window"]
-fn hidden_items_preserve_slots_and_cancel_outside() {
+fn hidden_items_compact_slots_and_cancel_outside() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
     register_test_dock();
@@ -1629,23 +1629,26 @@ fn hidden_items_preserve_slots_and_cancel_outside() {
     d.animate_hover(false);
     d.update_tray(&tray[1..]);
     let third = d.items.iter().position(|it| it.tray.as_ref().is_some_and(|t| t.uid == 3)).unwrap();
-    assert_eq!(d.tile(third), before);
-    assert!(d.item_at(xy.x as i32, xy.y as i32).is_none());
-    d.menu_at(xy.x as i32, xy.y as i32);
-    assert!(d.menu.is_none() && d.tray_open(), "empty slot opened the taskbar menu");
+    assert_eq!(third, first + 1);
+    assert_eq!(d.item_at(xy.x as i32, xy.y as i32), Some(first));
+    assert_eq!(d.items[first].tray.as_ref().unwrap().uid, 2);
     let Action::TrayOrder(order, pins, slots) = d.reorder(third, first) else { panic!() };
     d.sync_tray_order(&order, &pins, &slots);
     d.options = serde_json::from_str(&serde_json::to_string(&d.options).unwrap()).unwrap();
-    d.update_tray(&tray);
+    d.update_tray(&tray[1..]);
     assert_eq!(d.items[first].tray.as_ref().unwrap().uid, 3);
-    assert_eq!(d.items[first + 2].tray.as_ref().unwrap().uid, 1);
+    d.update_tray(&tray);
+    assert_eq!(d.items[first].tray.as_ref().unwrap().uid, 1);
+    assert_eq!(d.items[first + 1].tray.as_ref().unwrap().uid, 3);
+    d.update_tray(&tray[1..]);
     let Action::TrayOrder(order, pins, slots) = d.reorder(first, first + 4) else { panic!() };
     d.sync_tray_order(&order, &pins, &slots);
-    d.update_tray(&tray);
+    d.update_tray(&tray[1..]);
     assert_eq!(d.items[first + 4].tray.as_ref().unwrap().uid, 3);
     let Action::TrayOrder(order, pins, slots) = d.reorder(first + 4, arrow) else { panic!() };
     d.sync_tray_order(&order, &pins, &slots);
     d.update_tray(&tray);
     assert_eq!(d.tray_shown[0].uid, 3);
     assert_eq!(d.tray_more.len(), 8);
+    assert!(!slots.contains(&crate::dock_tray::order_key(&tray[2])));
 }

@@ -78,9 +78,9 @@ pub fn stable_key(mut key: String) -> String {
     key
 }
 
-// Leave holes for absent apps. Discard stale entries only when there
-// are more than two rows of them, to bound growth after uninstalls.
-pub fn grid_icons<I>(icons: Vec<store::TrayIcon<I>>, slots: &mut Vec<String>) -> Vec<Option<store::TrayIcon<I>>> {
+// Keep absent apps in the saved order, never in the visible grid.
+// Bound stale entries to two rows after uninstalls.
+pub fn grid_icons<I>(icons: Vec<store::TrayIcon<I>>, slots: &mut Vec<String>) -> Vec<store::TrayIcon<I>> {
     let keys: Vec<_> = icons.iter().map(order_key).collect();
     if !keys.is_empty() && slots.len() > keys.len() + 12 {
         slots.retain(|k| keys.contains(k));
@@ -94,8 +94,7 @@ pub fn grid_icons<I>(icons: Vec<store::TrayIcon<I>>, slots: &mut Vec<String>) ->
             cells.push(Some(icon));
         }
     }
-    while cells.last().is_some_and(Option::is_none) { cells.pop(); }
-    cells
+    cells.into_iter().flatten().collect()
 }
 
 /// What an icon is known by in the order the person dragged the icons into:
@@ -152,6 +151,20 @@ mod tests {
             version: 0,
             exe: String::new(),
         }
+    }
+
+    #[test]
+    fn hidden_grid_compacts_missing_icons_and_restores_their_order() {
+        let mut slots = vec!["|9".into(), "|2".into(), "|1".into(), "|3".into(), "|7".into()];
+        let mut grid = |ids: &[u32]| {
+            let icons = ids.iter().map(|&uid| icon(uid, false)).collect();
+            let cells = grid_icons(icons, &mut slots);
+            assert_eq!(cells.len(), ids.len());
+            cells.into_iter().map(|t| t.uid).collect::<Vec<_>>()
+        };
+        assert_eq!(grid(&[3, 2, 4]), [2, 3, 4]);
+        assert!(grid(&[]).is_empty());
+        assert_eq!(grid(&[4, 3, 2, 1]), [2, 1, 3, 4]);
     }
 
     #[test]
