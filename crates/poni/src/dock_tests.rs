@@ -2,6 +2,14 @@ use super::*;
 use crate::dock_tray::{host, parse::TrayId};
 
 unsafe extern "system" fn test_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    if msg == WM_INITMENUPOPUP {
+        // Observe the real Windows menu loop and dismiss before the menu is drawn.
+        unsafe {
+            let active = crate::dock_tray::click::menu_active(hwnd, GetForegroundWindow());
+            let _ = PostMessageW(hwnd, WM_APP + 14, WPARAM(active as usize), LPARAM(0));
+            let _ = EndMenu();
+        }
+    }
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
@@ -1503,6 +1511,77 @@ fn live_close_to_tray(d: &mut DockWindow) {
 }
 
 #[test]
+#[ignore = "requires a Windows desktop, sends callbacks only to a hidden test window"]
+fn hidden_items_context_keeps_grid_until_pointer_leaves_menu() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+    register_test_dock();
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    for (edge, dpi) in [(DockEdge::Bottom, 96), (DockEdge::Top, 120), (DockEdge::Left, 144), (DockEdge::Right, 192)] {
+        monitor.dpi = dpi;
+        let opts = DockOptions {
+            edge, tray: DockTray::All, glass_blur: false, reserve_space: false,
+            pins: Some(vec![]), ..Default::default()
+        };
+        let mut d = DockWindow::new(monitor, false, &opts).unwrap();
+        d.apply_visibility(false, true, false, false);
+        let hwnd = d.hwnd.0 as usize as u32;
+        let tray: Vec<_> = (1..=8).map(|uid| host::Icon {
+            id: TrayId::Window(hwnd, uid), hwnd, uid, callback: WM_APP + 13, icon: None,
+            tip: format!("Test {uid}"), hidden: false, version: 4, exe: format!("Test{uid}.exe"),
+        }).collect();
+        d.update_tray(&tray);
+        d.animate_hover(false);
+        let arrow = d.items.iter().position(|it| it.button == Button::TrayOverflow).unwrap();
+        d.open(arrow);
+        d.animate_hover(false);
+        let first = d.bar_count();
+        let tile = d.tile(first);
+        let x = (tile.center().x * d.scale()).round() as i32;
+        let y = (tile.center().y * d.scale()).round() as i32;
+        d.hover_changed(Some(first), false);
+        d.menu_at(x, y);
+        for event in [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU] {
+            let mut msg = MSG::default();
+            assert!(unsafe { PeekMessageW(&mut msg, d.hwnd, WM_APP + 13, WM_APP + 13, PM_REMOVE) }.as_bool());
+            assert_eq!(msg.lParam.0 as u32 & 0xffff, event);
+        }
+        d.animate_hover(false);
+        assert!(d.tray_open(), "right click collapsed the grid");
+        assert_eq!(d.item_at(x, y), Some(first));
+        assert!(d.hover.is_none(), "tooltip left over the context menu");
+        if dpi == 96 {
+            unsafe {
+                let popup = CreatePopupMenu().unwrap();
+                AppendMenuW(popup, MF_STRING, 1, w!("Test")).unwrap();
+                let _ = PostMessageW(d.hwnd, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+                let _ = TrackPopupMenu(popup, TPM_RETURNCMD, 0, 0, 0, d.hwnd, None);
+                DestroyMenu(popup).unwrap();
+                let mut msg = MSG::default();
+                assert!(PeekMessageW(&mut msg, d.hwnd, WM_APP + 14, WM_APP + 14, PM_REMOVE).as_bool());
+                assert_eq!(msg.wParam.0, 1, "did not detect the native menu loop");
+            }
+            assert!(!crate::dock_tray::click::menu_active(d.hwnd, unsafe { GetForegroundWindow() }));
+        }
+        d.auto_hide = true;
+        d.check_pointer(POINT { x: d.at.0 - 50, y: d.at.1 - 50 }, false);
+        assert!(d.tray_open() && !d.tucked, "crossing to the menu hid the dock");
+        d.end_tray_menu();
+        assert!(d.tray_open());
+        d.begin_press(x, y);
+        d.finish_press(x, y);
+        assert!(!d.tray_open(), "normal activation still dismisses the grid");
+        d.animate_hover(false);
+        d.open(arrow);
+        d.animate_hover(false);
+        d.menu_at(x, y);
+        d.end_tray_menu();
+        d.check_pointer(POINT { x: d.at.0 - 50, y: d.at.1 - 50 }, false);
+        assert!(!d.tray_open() && d.tucked, "leaving after dismissal must hide the dock");
+    }
+}
+
+#[test]
 #[ignore = "requires a Windows desktop, exercises the grid on a hidden window"]
 fn hidden_items_preserve_slots_and_cancel_outside() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -1529,6 +1608,9 @@ fn hidden_items_preserve_slots_and_cancel_outside() {
     let first = d.bar_count();
     let xy = d.tile(first).center();
     d.begin_press(xy.x as i32, xy.y as i32);
+    assert!(matches!(d.finish_press(xy.x as i32 + 6, xy.y as i32), Action::CheckTray),
+        "small movement inside the same icon swallowed the click");
+    d.begin_press(xy.x as i32, xy.y as i32);
     assert!(matches!(d.finish_press(-300, -300), Action::None), "outside drop pinned an icon");
     let before = d.tile(first+2);
     d.begin_press(xy.x as i32, xy.y as i32);
@@ -1549,6 +1631,8 @@ fn hidden_items_preserve_slots_and_cancel_outside() {
     let third = d.items.iter().position(|it| it.tray.as_ref().is_some_and(|t| t.uid == 3)).unwrap();
     assert_eq!(d.tile(third), before);
     assert!(d.item_at(xy.x as i32, xy.y as i32).is_none());
+    d.menu_at(xy.x as i32, xy.y as i32);
+    assert!(d.menu.is_none() && d.tray_open(), "empty slot opened the taskbar menu");
     let Action::TrayOrder(order, pins, slots) = d.reorder(third, first) else { panic!() };
     d.sync_tray_order(&order, &pins, &slots);
     d.options = serde_json::from_str(&serde_json::to_string(&d.options).unwrap()).unwrap();

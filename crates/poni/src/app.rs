@@ -2233,6 +2233,11 @@ impl App {
                 self.request_frame();
                 return Some(LRESULT(0));
             }
+            WM_TIMER if wp.0 == dock_host::TRAY_MENU_TIMER => {
+                d.check_tray_menu(!self.locked && !self.display_off && !self.st.power.saver);
+                if d.moving() { self.request_dock_frame(); }
+                return Some(LRESULT(0));
+            }
             WM_TIMER if wp.0 == 2 => {
                 unsafe { let _ = KillTimer(hwnd, 2); }
                 if !self.locked && !self.display_off && !self.st.power.saver {
@@ -2364,7 +2369,7 @@ impl App {
             WM_RBUTTONUP => {
                 if let Some(tray) = &self.dock_tray { tray.ensure_first(); }
                 let (x, y) = xy(lp);
-                let result = d.menu(d.item_at(x, y));
+                let result = d.menu_at(x, y);
                 if d.menu.as_ref().is_some_and(|m| m.is_bin()) {
                     if let Some(bin) = &mut self.dock_bin { bin.refresh(self.sink.clone()); }
                 }

@@ -27,6 +27,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: PCWSTR = w!("Studio.Dock");
+pub const TRAY_MENU_TIMER: usize = 4;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
 const LABEL_ZONE: f32 = 40.0;
@@ -278,6 +279,8 @@ pub struct DockWindow {
     drag_point: Option<poni_core::geom::Point>,
     drag_dirty: bool,
     tray_escape: bool,
+    // Callback window and the foreground window before posting the right click.
+    tray_menu: Option<(HWND, HWND)>,
     positions: Vec<(f32, f32)>,
     tile_cache: Vec<Rect>,
     cat: Cat,
@@ -839,6 +842,7 @@ impl DockWindow {
             drag_point: None,
             drag_dirty: false,
             tray_escape: false,
+            tray_menu: None,
             positions: Vec::new(),
             tile_cache: Vec::new(),
             cat: Cat::default(),
@@ -875,7 +879,7 @@ impl DockWindow {
 
     // A covered auto-hide strip receives no WM_MOUSEMOVE.
     pub fn raise_edge_if_covered(&self) {
-        if self.hidden || !self.auto_hide || self.menu.is_some() || self.preview.is_some() {
+        if self.hidden || !self.auto_hide || self.menu.is_some() || self.preview.is_some() || self.tray_menu.is_some() {
             return;
         }
         let topmost = unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0;
@@ -900,7 +904,7 @@ impl DockWindow {
         let auto = self.options.hide == DockHide::Maximized && !desktop && maximized;
         if auto != self.auto_hide || (!auto && self.tucked) {
             self.auto_hide = auto;
-            self.slide_to(auto && !self.tracking && self.preview.is_none());
+            self.slide_to(auto && !self.tracking && self.preview.is_none() && self.tray_menu.is_none());
         }
     }
 
@@ -923,7 +927,7 @@ impl DockWindow {
     }
 
     pub fn pointer_left(&mut self) {
-        if self.pressed.is_some() || self.menu.is_some() { return; }
+        if self.pressed.is_some() || self.menu.is_some() || self.tray_menu.is_some() { return; }
         self.dismiss_tray();
         if self.auto_hide && !self.tucked {
             self.slide_to(true);
@@ -941,7 +945,7 @@ impl DockWindow {
         if self.pressed.is_some() { return; }
         // This flag describes the layout in items/positions. A press freezes
         // those arrays, even if the close animation finishes before mouse-up.
-        if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); self.sync_escape(); }
+        if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); self.end_tray_menu(); }
         self.tray_expanded = self.tray_reveal.target > 0.0 || !self.tray_reveal.is_settled();
         if self.tray_expanded { self.tray_cache.clear(); }
         let hovered = self.hover.and_then(|i| self.items.get(i))
@@ -1391,12 +1395,13 @@ impl DockWindow {
     }
 
     pub fn begin_press(&mut self, x: i32, y: i32) {
+        if self.tray_menu.is_some() { self.end_tray_menu(); }
         self.pressed = self.item_at(x, y);
         if self.tray_open() && !self.pressing_overflow()
             && !self.pressed.is_some_and(|i| self.items[i].button == Button::Tray)
             && !self.panel().contains(poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale())) {
             self.tray_reveal.set_target(0.0);
-            self.sync_escape();
+            self.end_tray_menu();
         }
         if self.pressed != self.hover || !self.pressed.is_some_and(|i| self.items[i].windows.len() > 1) {
             self.preview = None;
@@ -1414,9 +1419,10 @@ impl DockWindow {
 
     pub fn drag(&mut self, x: i32, y: i32) {
         let Some(from) = self.pressed else { return };
-        // A small upward motion while releasing a group click still hits the
-        // same tile. Do not turn that into a no-op reorder onto itself.
-        if self.drag_target.is_none() && self.items[from].windows.len() > 1 && self.item_at(x, y) == Some(from) {
+        // Slight movement within a group or tray icon is still a click.
+        // Once dragging, returning to the source cancels the reorder.
+        if self.drag_target.is_none() && (self.items[from].windows.len() > 1 || self.items[from].button == Button::Tray)
+            && self.item_at(x, y) == Some(from) {
             return;
         }
         if self.drag_target.is_none() && (x - self.press_origin.0).abs().max((y - self.press_origin.1).abs()) < unsafe { GetSystemMetrics(SM_CXDRAG) }.max(3) {
@@ -1568,10 +1574,10 @@ impl DockWindow {
     pub fn tray_expanded(&self) -> bool { self.tray_expanded }
 
     // This non-activating popup should not take focus from another app.
-    // Only reserve Escape while it is actually open.
+    // Leave Escape to the application's menu until control returns to the grid.
     fn sync_escape(&mut self) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE};
-        let active = self.tray_open() && !self.hidden && !cfg!(test);
+        let active = self.tray_open() && self.tray_menu.is_none() && !self.hidden && !cfg!(test);
         if active != self.tray_escape {
             unsafe {
                 if active {
@@ -1587,7 +1593,21 @@ impl DockWindow {
     pub fn dismiss_tray(&mut self) {
         if self.pressed.is_some() { self.cancel_press(); }
         self.tray_reveal.set_target(0.0);
+        self.end_tray_menu();
+    }
+
+    fn end_tray_menu(&mut self) {
+        if self.tray_menu.take().is_some() {
+            unsafe { let _ = KillTimer(self.hwnd, TRAY_MENU_TIMER); }
+        }
         self.sync_escape();
+    }
+
+    pub fn check_tray_menu(&mut self, allow_hover: bool) {
+        let Some((owner, previous)) = self.tray_menu else { return };
+        if allow_hover && crate::dock_tray::click::menu_active(owner, previous) { return; }
+        self.end_tray_menu();
+        self.close_preview_if_outside(allow_hover);
     }
 
     fn tray_open(&self) -> bool {
@@ -2012,6 +2032,7 @@ impl DockWindow {
     }
 
     fn tray_click(&mut self, i: usize, click: crate::dock_tray::click::TrayClick) -> Action {
+        use crate::dock_tray::click::{post_click, TrayClick};
         if let Some(icon) = self.items.get(i).and_then(|item| item.tray.as_ref()) {
             let t = self.tile(i).center();
             let s = self.scale();
@@ -2020,9 +2041,22 @@ impl DockWindow {
             } else if icon.callback == 0 {
                 return Action::CheckTray;
             } else {
-                crate::dock_tray::click::post_click(icon, click, (self.at.0 + (t.x * s) as i32, self.at.1 + (t.y * s) as i32));
+                let context = click == TrayClick::Right && i >= self.bar_count() && self.tray_open();
+                let previous = context.then(|| unsafe { GetForegroundWindow() });
+                let anchor = (self.at.0 + (t.x * s) as i32, self.at.1 + (t.y * s) as i32);
+                let posted = post_click(icon, click, anchor);
+                if let Some(previous) = previous.filter(|_| posted) {
+                    // The callback is asynchronous. Give the app time to open its menu,
+                    // then check only while it owns Escape and the pointer can leave the grid.
+                    if unsafe { SetTimer(self.hwnd, TRAY_MENU_TIMER, 300, None) } != 0 {
+                        let owner = HWND(crate::dock_tray::wide_handle(icon.hwnd) as *mut _);
+                        self.tray_menu = Some((owner, previous));
+                        self.sync_escape();
+                        self.hover_changed(None, true);
+                    }
+                    return Action::None;
+                }
             }
-            // Return Escape to the application's own context menu.
             self.dismiss_tray();
         }
         Action::None
@@ -2040,7 +2074,7 @@ impl DockWindow {
                         self.tray_more = crate::dock_tray::grid_icons(icons, &mut self.options.tray_slots);
                     }
                     self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
-                    self.sync_escape();
+                    self.end_tray_menu();
                     return Action::ToggleTray;
                 }
                 return Action::CheckTray;
@@ -2218,11 +2252,21 @@ impl DockWindow {
         self.hover = None;
         self.reset_lens();
         self.tray_reveal.snap(0.0);
-        self.sync_escape();
+        self.end_tray_menu();
         if self.tray_close_ready() { self.set_tray_layout(false); }
         self.slide.snap(0.0);
         unsafe { let _ = KillTimer(self.hwnd, 2); }
         self.paint();
+    }
+
+    pub fn menu_at(&mut self, x: i32, y: i32) -> Action {
+        let hit = self.item_at(x, y);
+        if hit.is_none() && self.tray_expanded && self.panel().contains(poni_core::geom::Point::new(
+            x as f32 / self.scale(), y as f32 / self.scale(),
+        )) {
+            return Action::None;
+        }
+        self.menu(hit)
     }
 
     pub fn menu(&mut self, i: Option<usize>) -> Action {

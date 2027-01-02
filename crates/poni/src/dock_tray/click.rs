@@ -54,6 +54,32 @@ pub fn callback_messages(version: u32, click: TrayClick, uid: u32, x: i16, y: i1
         .collect()
 }
 
+/// Native menus can run on the callback thread or on a separate UI thread.
+/// Some apps instead give focus to a custom borderless popup.
+pub fn menu_active(owner: HWND, previous: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GUITHREADINFO,
+        GUI_INMENUMODE, GUI_POPUPMENUMODE, GWL_STYLE, WS_CAPTION, WS_POPUP, WS_VISIBLE,
+    };
+    unsafe {
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(owner, Some(&mut pid));
+        if thread == 0 { return false; }
+        let in_menu = |tid| {
+            let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            GetGUIThreadInfo(tid, &mut info).is_ok() && (info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)).0 != 0
+        };
+        if in_menu(thread) { return true; }
+        let fg = GetForegroundWindow();
+        let mut fg_pid = 0;
+        let fg_thread = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        if fg_pid != pid { return false; }
+        let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+        (fg_thread != thread && in_menu(fg_thread))
+            || (fg != previous && style & (WS_POPUP | WS_VISIBLE | WS_CAPTION).0 == (WS_POPUP | WS_VISIBLE).0)
+    }
+}
+
 /// Sends `click` to the icon's app; false when its window is gone (the
 /// icon should go too).
 pub fn post_click(icon: &Icon, click: TrayClick, anchor: (i32, i32)) -> bool {
