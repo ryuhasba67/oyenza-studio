@@ -2,6 +2,12 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
+**Windows x64 0.2.50 · Đã đóng gói và bàn giao tại máy.** Nhánh `fix/tray-empty-slot` từ `bdba49e`, mã `654fc31` đã nhập vào `latest` cục bộ. [Gói Windows](builds/0.2.50/) tại `78e31e0` và [ghi chú](docs/release-notes/v0.2.50.md). Đã cập nhật EXE và ZIP trong Products. MSIX đang chạy vẫn là 0.2.49. Chưa đẩy hoặc đăng lên mạng.
+
+**Tiếp theo** thử nâng cấp MSIX, kéo thả sau khi Discord thoát rồi mở lại, menu ứng dụng bên ngoài và phím tắt vật lý trên nhiều màn hình.
+
+### Bản đã phát hành trước đó
+
 **Windows x64 [0.2.49](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.49) · Đã phát hành ổn định.** Đã nhập `fix/hidden-items-context` vào `latest`. Mã sửa `c0af1c1`, tag `v0.2.49` tại `342ebea`, [gói Windows](builds/0.2.49/) tại `b9c8a9f`. [Ghi chú](docs/release-notes/v0.2.49.md). Đã cập nhật EXE và ZIP trong `D:\Suihm\Products\Oyenza`. Giữ nguyên bản MSIX đang chạy.
 
 **Thử tiếp** nâng cấp MSIX, menu và menu con của Discord, Vanguard bằng chuột thật, Esc khi menu có tiêu điểm, tự ẩn và nhiều màn hình.
@@ -41,7 +47,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.49
+## Lộ trình Windows 0.2.34–0.2.50
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -188,6 +194,20 @@
 - [x] Kiểm tra callback Windows, menu Win32, mô phỏng thao tác ở bốn cạnh và bốn DPI, kiểm tra các gói Windows x64.
 - [x] Đẩy latest và tag lên origin, xác minh bản nháp, phát hành stable/latest, tải lại ba tệp và kiểm tra bản chép vào Products.
 - [ ] Thử MSIX, menu tự vẽ và ứng dụng phản hồi chậm, chuột và Esc thật trên nhiều màn hình. Chưa đo tài nguyên khi nghỉ.
+
+### 0.2.50 · Dồn biểu tượng Hidden items · bản cục bộ
+
+- [x] Bỏ ô giữ chỗ trên màn hình, giữ thứ tự trong cấu hình và ánh xạ vị trí kéo về đúng mục. Thử ẩn, mở lại, kéo, ghim, nhấp phải và mở đóng nhanh.
+- [x] Rà lệnh Task Manager, thử cả hai kiểu gọi với chuyển hướng Argus hiện có trên Windows.
+- [x] Kiểm tra gói và bàn giao EXE, ZIP tại máy. Giữ nguyên MSIX đang chạy.
+- [ ] Thử thao tác tay và cài đè MSIX. Chưa phát hành trực tuyến.
+
+## Nhật ký 02/01/2027 · Hidden items và Argus 0.2.50
+
+- Kho cá nhân trùng origin/latest tại bdba49e trước khi sửa. Giữ các thay đổi có sẵn của nhật ký. Ca hồi quy ban đầu trả 6 ô cho 3 biểu tượng. Lưới mới chỉ dựng ô có biểu tượng, vẫn giữ khóa ứng dụng vắng mặt. Không thêm luồng, bộ hẹn giờ hoặc thao tác nền lúc nghỉ. Chưa đo RAM.
+- Start chuột phải dùng Tool::Program và ShellExecuteW với System32, chuột phải Taskbar dùng Command::new("taskmgr.exe"). Ctrl+Shift+Esc là nhãn gợi ý do Windows xử lý. Không thấy điểm gọi riêng khác. IFEO taskmgr.exe đang trỏ đến argus-taskmgr-launcher.exe --task-manager. Thử hai kiểu gọi trên máy đều tạo launcher rồi hiện cùng cửa sổ Argus. Không sửa registry, không gắn cứng Argus. Chưa tự bấm chuột trên MSIX hoặc thử tổ hợp phím thật.
+- cargo test --workspace --locked --no-fail-fast đạt 1.227, bỏ qua 38. Chạy riêng Hidden items 3/3 trên cửa sổ ẩn. Bộ dock_host lần đầu thiếu biến PONI_TEST_LEAGUE_UX ở riot_taskbar_shows_the_game_name. Chạy lại với đường dẫn thật đạt 12/12. Self-test EXE đạt 73/73 Honey GPU 100% và 73/73 Pill phần mềm 125%. Notices, tokens và diff --check đạt.
+- Windows GNU release và SDK cục bộ với NSIS theo quy trình 0.2.49. VerifyOnly, chữ ký MSIX tự ký, định danh JatevoLabs.OyenzaStudio 0.2.50.0, quyền thông báo đạt. SHA-256 nguồn và builds khớp. Setup 3.910.402 byte f49d5d379f9cff319c2ffb272f12b8b0b0a4a8c166cd682b574500f7bdaa1b39. ZIP 3.653.728 byte 700b51b33dcf3142e487ba4add4a270f3b86619cfb5cdfbfa4a7a8de9f0cfcbb khớp D:\Suihm\Products\Oyenza. EXE 0.2.50 bản release, MSIX, ZIP và Products cùng SHA-256 3f7c74e6acd81ecae05d48a9913fc32c381521f8ab6404a2ef9cdaf4b95c89e2. Bản portable cũ lưu ở D:\Suihm\HH3D-review-20270102\tv19\previous.
 
 ## Nhật ký 02/01/2027 · Phát hành 0.2.49
 
