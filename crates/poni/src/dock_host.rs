@@ -82,6 +82,10 @@ struct Item {
 
 
 impl Item {
+    fn cell(icon: &Option<crate::dock_tray::host::Icon>, old: &[Item]) -> Self {
+        icon.as_ref().map_or_else(|| Item::button(Button::Tray, ""), |t| Item::tray(t, old))
+    }
+
     fn tray(icon: &crate::dock_tray::host::Icon, old: &[Item]) -> Self {
         let previous = old.iter().find(|item| item.tray.as_ref().is_some_and(|t| t.id == icon.id));
         let last_image = previous.and_then(|item| item.icon.clone());
@@ -93,7 +97,7 @@ impl Item {
             .or_else(|| (!icon.exe.is_empty()).then(|| app_icon(&icon.exe)).flatten());
         Self {
             button: Button::Tray,
-            name: if icon.tip.is_empty() {
+            name: if icon.tip.trim().is_empty() {
                 name_of(&icon.exe)
             } else {
                 icon.tip.clone()
@@ -167,7 +171,7 @@ pub enum Action {
     Quit,
     Pins(Vec<String>),
     StartFiles(Vec<String>),
-    TrayOrder(Vec<String>, Vec<String>),
+    TrayOrder(Vec<String>, Vec<String>, Vec<String>),
     CheckTray,
     ToggleTray,
     LoadStart,
@@ -228,7 +232,7 @@ pub struct DockWindow {
     items: Vec<Item>,
     pins: Vec<String>,
     tray_shown: Vec<crate::dock_tray::host::Icon>,
-    tray_more: Vec<crate::dock_tray::host::Icon>,
+    tray_more: Vec<Option<crate::dock_tray::host::Icon>>,
     tray_expanded: bool,
     tray_reveal: Slide,
     tray_cache: Vec<Item>,
@@ -271,6 +275,9 @@ pub struct DockWindow {
     reduce_motion: bool,
     press_origin: (i32, i32),
     drag_target: Option<usize>,
+    drag_point: Option<poni_core::geom::Point>,
+    drag_dirty: bool,
+    tray_escape: bool,
     positions: Vec<(f32, f32)>,
     tile_cache: Vec<Rect>,
     cat: Cat,
@@ -829,6 +836,9 @@ impl DockWindow {
             reduce_motion: crate::settings_host::animations_off(),
             press_origin: (0, 0),
             drag_target: None,
+            drag_point: None,
+            drag_dirty: false,
+            tray_escape: false,
             positions: Vec::new(),
             tile_cache: Vec::new(),
             cat: Cat::default(),
@@ -914,7 +924,7 @@ impl DockWindow {
 
     pub fn pointer_left(&mut self) {
         if self.pressed.is_some() || self.menu.is_some() { return; }
-        self.tray_reveal.set_target(0.0);
+        self.dismiss_tray();
         if self.auto_hide && !self.tucked {
             self.slide_to(true);
         }
@@ -931,7 +941,7 @@ impl DockWindow {
         if self.pressed.is_some() { return; }
         // This flag describes the layout in items/positions. A press freezes
         // those arrays, even if the close animation finishes before mouse-up.
-        if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); }
+        if self.tray_more.is_empty() { self.tray_reveal.snap(0.0); self.sync_escape(); }
         self.tray_expanded = self.tray_reveal.target > 0.0 || !self.tray_reveal.is_settled();
         if self.tray_expanded { self.tray_cache.clear(); }
         let hovered = self.hover.and_then(|i| self.items.get(i))
@@ -1055,15 +1065,12 @@ impl DockWindow {
         bin.icon=self.bin_icon.clone();
         items.push(bin);
         if self.tray_available {
-            items.push(Item::button(Button::TrayOverflow, "Hidden items · drag to pin"));
+            items.push(Item::button(Button::TrayOverflow, "Biểu tượng ẩn · Kéo để sắp xếp"));
         }
         let tray_start = items.len();
-        for icon in self
-            .tray_shown
-            .iter()
-            .chain(if self.tray_expanded { self.tray_more.iter() } else { [].iter() })
-        {
-            items.push(Item::tray(icon, &old));
+        items.extend(self.tray_shown.iter().map(|t| Item::tray(t, &old)));
+        if self.tray_expanded {
+            items.extend(self.tray_more.iter().map(|t| Item::cell(t, &old)));
         }
         let insert_at = tray_start + self.tray_shown.len();
         items.insert(insert_at, Item::button(Button::Desktop, "Show desktop"));
@@ -1368,7 +1375,7 @@ impl DockWindow {
     pub fn item_at(&self, x: i32, y: i32) -> Option<usize> {
         let p = poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale());
         let count = if self.tray_open() { self.items.len() } else { self.bar_count() };
-        (0..count).find(|&i| !self.items[i].motion.closing && self.tile(i).contains(p))
+        (0..count).find(|&i| !self.items[i].motion.closing && (self.items[i].button != Button::Tray || self.items[i].tray.is_some()) && self.tile(i).contains(p))
     }
 
     fn start_index(&self) -> Option<usize> {
@@ -1385,6 +1392,12 @@ impl DockWindow {
 
     pub fn begin_press(&mut self, x: i32, y: i32) {
         self.pressed = self.item_at(x, y);
+        if self.tray_open() && !self.pressing_overflow()
+            && !self.pressed.is_some_and(|i| self.items[i].button == Button::Tray)
+            && !self.panel().contains(poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale())) {
+            self.tray_reveal.set_target(0.0);
+            self.sync_escape();
+        }
         if self.pressed != self.hover || !self.pressed.is_some_and(|i| self.items[i].windows.len() > 1) {
             self.preview = None;
         }
@@ -1413,21 +1426,23 @@ impl DockWindow {
         let source = &self.items[from];
         let p = poni_core::geom::Point::new(x as f32 / self.scale(), y as f32 / self.scale());
         let over_grid = self.tray_expanded && self.panel().contains(p);
+        let over_bar = self.card().contains(p);
         let target = (0..self.items.len()).filter(|&i| {
             let item = &self.items[i];
             match source.button {
-                Button::App => item.button == Button::App && item.pinned == source.pinned,
+                Button::App => over_bar && !item.motion.closing && item.button == Button::App && item.pinned == source.pinned,
                 Button::Tray if over_grid => i >= self.bar_count(),
-                Button::Tray => i < self.bar_count() && item.support() && item.button != Button::Trash,
+                Button::Tray => over_bar && i < self.bar_count() && matches!(item.button, Button::Tray | Button::TrayOverflow) && self.tile(i).contains(p),
                 _ => false,
             }
         }).min_by_key(|&i| {
             let c = self.tile(i).center();
             ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)) as u32
         });
-        if self.drag_target != target {
+        if self.drag_target != target || target.is_some() {
             self.drag_target = target;
-            self.paint();
+            self.drag_point = target.map(|_| p);
+            self.drag_dirty = true;
         }
     }
 
@@ -1435,6 +1450,8 @@ impl DockWindow {
         self.drag(x, y);
         let Some(from) = self.pressed.take() else { return Action::None };
         let target = self.drag_target.take();
+        self.drag_point = None;
+        self.drag_dirty = false;
         let clicked = target.is_none() && self.item_at(x, y) == Some(from);
         if self.items[from].button == Button::TrayOverflow && clicked {
             return self.open(from);
@@ -1469,6 +1486,8 @@ impl DockWindow {
             self.items[i].motion.press.set(false, false, self.reduce_motion);
         }
         self.drag_target = None;
+        self.drag_point = None;
+        self.drag_dirty = false;
         self.paint();
     }
 
@@ -1538,7 +1557,7 @@ impl DockWindow {
     }
 
     pub fn moving(&self) -> bool {
-        (!self.tray_reveal.is_settled() && (self.tray_expanded || self.pressed.is_none()))
+        self.drag_dirty || (!self.tray_reveal.is_settled() && (self.tray_expanded || self.pressed.is_none()))
             || self.cat.wiggle > 0.0 || !self.rim_x.is_settled() || !self.rim_height.is_settled() || !self.slide.is_settled() || self.items.iter().any(|i| i.motion.moving() || (i.motion.closing && self.pressed.is_none()))
     }
 
@@ -1547,6 +1566,29 @@ impl DockWindow {
     }
 
     pub fn tray_expanded(&self) -> bool { self.tray_expanded }
+
+    // This non-activating popup should not take focus from another app.
+    // Only reserve Escape while it is actually open.
+    fn sync_escape(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE};
+        let active = self.tray_open() && !self.hidden && !cfg!(test);
+        if active != self.tray_escape {
+            unsafe {
+                if active {
+                    self.tray_escape = RegisterHotKey(self.hwnd, 1, MOD_NOREPEAT, VK_ESCAPE.0 as u32).is_ok();
+                } else {
+                    let _ = UnregisterHotKey(self.hwnd, 1);
+                    self.tray_escape = false;
+                }
+            }
+        }
+    }
+
+    pub fn dismiss_tray(&mut self) {
+        if self.pressed.is_some() { self.cancel_press(); }
+        self.tray_reveal.set_target(0.0);
+        self.sync_escape();
+    }
 
     fn tray_open(&self) -> bool {
         self.tray_reveal.target > 0.0
@@ -1569,7 +1611,7 @@ impl DockWindow {
         debug_assert!(self.pressed.is_none() && expanded != self.tray_expanded);
         if expanded {
             if self.tray_cache.is_empty() {
-                self.items.extend(self.tray_more.iter().map(|icon| Item::tray(icon, &[])));
+                self.items.extend(self.tray_more.iter().map(|icon| Item::cell(icon, &[])));
             } else {
                 self.items.append(&mut self.tray_cache);
             }
@@ -1612,7 +1654,7 @@ impl DockWindow {
             .clamp(0.0, 0.05) as f32 * speed;
         // Measure the affected span before stepping. The final frame still
         // has to erase the previous spring position, even when now settled.
-        let span = if self.rim_x.is_settled() && self.rim_height.is_settled() && self.slide.is_settled() && !self.tucked && !self.tray_expanded && !self.hidden {
+        let span = if !std::mem::take(&mut self.drag_dirty) && self.rim_x.is_settled() && self.rim_height.is_settled() && self.slide.is_settled() && !self.tucked && !self.tray_expanded && !self.hidden {
             let shifting = self.items.iter().any(|it| !it.motion.zoom.is_settled());
             let mut lo = f32::INFINITY;
             let mut hi = f32::NEG_INFINITY;
@@ -1873,7 +1915,7 @@ impl DockWindow {
         if hidden {
             // A fullscreen or lock transition can interrupt a press. Hiding
             // a window alone doesn't cancel a pending reorder or mouse capture.
-            if self.pressed.is_some() { self.cancel_press(); }
+            self.dismiss_tray();
             unsafe {
                 if GetCapture() == self.hwnd { let _ = ReleaseCapture(); }
                 let _ = KillTimer(self.hwnd, 2);
@@ -1899,9 +1941,14 @@ impl DockWindow {
         }
     }
 
-    pub fn sync_tray_order(&mut self, order: &[String], pins: &[String]) {
+    pub fn sync_tray_order(&mut self, order: &[String], pins: &[String], slots: &[String]) {
         self.options.tray_order = order.to_vec();
         self.options.tray_pins = pins.to_vec();
+        self.options.tray_slots = slots.to_vec();
+    }
+
+    pub fn open_slots(&self) -> Option<&[String]> {
+        self.tray_open().then_some(&self.options.tray_slots)
     }
 
     pub fn update_bin(&mut self, bin:&dock_bin::Bin) {
@@ -1929,12 +1976,13 @@ impl DockWindow {
         self.tray_cache.clear();
         self.tray_available = self.tray_enabled();
         if self.tray_available {
-            let (shown, more): (Vec<_>, Vec<_>) = icons.iter()
-                .filter(|icon| !icon.hidden && crate::dock_tray::windows_sign(icon.id) != Some(crate::dock_tray::Sign::Replaced))
-                .cloned()
-                .partition(|icon| self.options.tray_pins.contains(&crate::dock_tray::order_key(icon)));
-            self.tray_shown = crate::dock_tray::in_order(shown, &self.options.tray_order);
-            self.tray_more = crate::dock_tray::in_order(more, &self.options.tray_order);
+            use crate::dock_tray::{grid_icons, in_order, order_key, split_icons};
+            let (shown, more) = split_icons(icons, |icon| self.options.tray_pins.contains(&order_key(icon)));
+            self.tray_shown = in_order(shown, &self.options.tray_order);
+            let mut slots = self.options.tray_slots.clone();
+            self.tray_more = grid_icons(in_order(more, &self.options.tray_order), &mut slots);
+            // Don't save a partial snapshot while apps are still starting.
+            if self.tray_open() { self.options.tray_slots = slots; }
         } else {
             self.tray_shown.clear();
             self.tray_more.clear();
@@ -1963,26 +2011,36 @@ impl DockWindow {
             .collect()
     }
 
-    fn tray_click(&self, i: usize, click: crate::dock_tray::click::TrayClick) {
+    fn tray_click(&mut self, i: usize, click: crate::dock_tray::click::TrayClick) -> Action {
         if let Some(icon) = self.items.get(i).and_then(|item| item.tray.as_ref()) {
             let t = self.tile(i).center();
             let s = self.scale();
             if let Some(uri) = crate::dock_tray::sign_page(icon.id) {
                 let _ = std::process::Command::new("explorer.exe").arg(uri).spawn();
+            } else if icon.callback == 0 {
+                return Action::CheckTray;
             } else {
                 crate::dock_tray::click::post_click(icon, click, (self.at.0 + (t.x * s) as i32, self.at.1 + (t.y * s) as i32));
             }
+            // Return Escape to the application's own context menu.
+            self.dismiss_tray();
         }
+        Action::None
     }
 
     pub fn open(&mut self, i: usize) -> Action {
         let Some(item) = self.items.get_mut(i) else { return Action::None };
         if item.motion.closing { return Action::None; }
         match item.button {
-            Button::Tray => self.tray_click(i, crate::dock_tray::click::TrayClick::Left),
+            Button::Tray => return self.tray_click(i, crate::dock_tray::click::TrayClick::Left),
             Button::TrayOverflow => {
                 if !self.tray_more.is_empty() {
+                    if !self.tray_open() {
+                        let icons = std::mem::take(&mut self.tray_more).into_iter().flatten().collect();
+                        self.tray_more = crate::dock_tray::grid_icons(icons, &mut self.options.tray_slots);
+                    }
                     self.tray_reveal.set_target(100.0 - self.tray_reveal.target);
+                    self.sync_escape();
                     return Action::ToggleTray;
                 }
                 return Action::CheckTray;
@@ -2052,12 +2110,15 @@ impl DockWindow {
         if let Some(source) = &from.tray {
             use crate::dock_tray::order_key;
             let key = order_key(source);
+            if crate::dock_tray::windows_sign(source.id) == Some(crate::dock_tray::Sign::Privacy) {
+                return Action::None;
+            }
             let pin = to_index < self.bar_count() && (to.button != Button::TrayOverflow || from_index >= self.bar_count());
             let mut pins = self.options.tray_pins.clone();
             pins.retain(|k| k != &key);
             if pin { pins.push(key.clone()); }
             let mut order = self.options.tray_order.clone();
-            for icon in self.tray_shown.iter().chain(&self.tray_more) {
+            for icon in self.tray_shown.iter().chain(self.tray_more.iter().flatten()) {
                 let entry = order_key(icon);
                 if !order.contains(&entry) { order.push(entry); }
             }
@@ -2067,7 +2128,21 @@ impl DockWindow {
                     order.insert(index.min(order.len()), key);
                 }
             }
-            return Action::TrayOrder(order, pins);
+            let mut slots = self.options.tray_slots.clone();
+            let bar = self.bar_count();
+            if from_index >= bar && from_index - bar < slots.len() {
+                let index = from_index - bar;
+                if !pin && to.tray.is_none() && to_index >= bar && to_index - bar < slots.len() {
+                    slots.swap(index, to_index - bar);
+                    return Action::TrayOrder(order, pins, slots);
+                }
+                slots.remove(index);
+            }
+            if !pin {
+                let index = to_index.checked_sub(bar).unwrap_or(slots.len()).min(slots.len());
+                slots.insert(index, order_key(source));
+            }
+            return Action::TrayOrder(order, pins, slots);
         }
         let is_status = |item: &Item| {
             matches!(
@@ -2143,6 +2218,7 @@ impl DockWindow {
         self.hover = None;
         self.reset_lens();
         self.tray_reveal.snap(0.0);
+        self.sync_escape();
         if self.tray_close_ready() { self.set_tray_layout(false); }
         self.slide.snap(0.0);
         unsafe { let _ = KillTimer(self.hwnd, 2); }
@@ -2152,8 +2228,7 @@ impl DockWindow {
     pub fn menu(&mut self, i: Option<usize>) -> Action {
 
         if let Some(i) = i.filter(|i| self.items.get(*i).is_some_and(|item| item.button == Button::Tray)) {
-            self.tray_click(i, crate::dock_tray::click::TrayClick::Right);
-            return Action::None;
+            return self.tray_click(i, crate::dock_tray::click::TrayClick::Right);
         }
         self.prepare_menu();
         self.menu = dock_menu::Menu::new(self, i).map_err(|e| crate::pwarn!("taskbar menu: {e}")).ok();
@@ -2213,6 +2288,22 @@ impl DockWindow {
             offset += delta;
         }
         trim
+    }
+
+    // Preview the same insertion the drop will commit, leaving hit tests
+    // on the original cells. A vacant destination is a swap, not a shift.
+    fn preview_drag(&self, tiles: &mut [Rect]) -> Option<(usize, Rect, Rect)> {
+        let (from, to, p) = (self.pressed?, self.drag_target?, self.drag_point?);
+        let dest = *tiles.get(to)?;
+        let src = *tiles.get(from)?;
+        let bar = self.bar_count();
+        if (from < bar) == (to < bar) && self.items[from].button == self.items[to].button
+            && (self.items[to].button != Button::Tray || self.items[to].tray.is_some()) {
+            if from < to { tiles[from..=to].rotate_right(1); }
+            if from > to { tiles[to..=from].rotate_left(1); }
+        }
+        let side = if self.items[from].button == Button::Tray { 20.0 } else { src.w * 0.76 };
+        Some((from, dest, Rect::from_center(p, side, side)))
     }
 
     fn render(&mut self, cat_only: bool, span: Option<(f32, f32)>) {
@@ -2300,7 +2391,8 @@ impl DockWindow {
         let mut tiles = std::mem::take(&mut self.tile_cache);
         tiles.clear();
         tiles.extend((0..tile_count).map(|i| self.tile(i)));
-        let trim = self.magnify(&mut tiles);
+        let trim = if self.drag_target.is_some() { 0.0 } else { self.magnify(&mut tiles) };
+        let drag = self.preview_drag(&mut tiles);
         let dirty = if cat_only {
             let t = tiles[first];
             RECT { left: (t.x*s).floor() as i32, top: (t.y*s).floor() as i32, right: (t.right()*s).ceil() as i32, bottom: (t.bottom()*s).ceil() as i32 }
@@ -2405,7 +2497,12 @@ impl DockWindow {
                 c.stroke_rrect(panel, 14.0, self.accent.with_alpha(0.26), 1.0);
                 c.set_alpha(1.0);
             }
+            if let Some((_, dest, _)) = drag {
+                c.fill_rrect(dest, 8.0, self.accent.with_alpha(0.24));
+                c.stroke_rrect(dest, 8.0, self.accent, 1.5);
+            }
             for (i, item) in self.items.iter().take(tile_count).enumerate().skip(first) {
+                if drag.is_some_and(|(from,_,_)| i == from) { continue; }
                 let t = if i >= bar_count { tiles[i].offset(tx, ty) } else { tiles[i] };
                 if let Some((a,b)) = span {
                     let center = if vertical { t.center().y } else { t.center().x };
@@ -2421,10 +2518,7 @@ impl DockWindow {
                     };
                     c.fill_rect(line, Color::white(0.26));
                 }
-                if self.drag_target == Some(i) {
-                    c.fill_rrect(t, 8.0, self.accent.with_alpha(0.24));
-                    c.stroke_rrect(t, 8.0, self.accent, 1.5);
-                }
+                if item.button == Button::Tray && item.tray.is_none() { continue; }
                 let hovered = Some(i) == self.hover && self.drag_target.is_none();
                 let motion = &item.motion;
                 let presence = (motion.presence.value * 0.01).clamp(0.0, 1.0) * if i >= bar_count { reveal } else { 1.0 };
@@ -2586,8 +2680,13 @@ impl DockWindow {
                     }
                 }
                 if !cat_only && hovered && motion.hop == 0.0 && self.slide.value < 1.0 && self.preview.is_none() && (panel.is_none() || i >= bar_count) {
-                    let raw = if item.button == Button::Tray && !item.exe.is_empty() { name_of(&item.exe) } else { item.name.clone() };
-                    let name = clean_label(raw.lines().next().unwrap_or_default());
+                    let raw = item.name.lines().map(str::trim).filter(|s| !s.is_empty()).take(2).collect::<Vec<_>>().join(" · ");
+                    let name = clean_label(&raw);
+                    let pending;
+                    let name = if item.tray.as_ref().is_some_and(|icon| icon.callback == 0 && crate::dock_tray::sign_page(icon.id).is_none()) {
+                        pending = format!("{name} · Chờ ứng dụng");
+                        pending.as_str()
+                    } else { name };
                     let group;
                     let name = if grouped {
                         group = format!("{}  ·  {} windows", name, item.windows.len());
@@ -2609,6 +2708,10 @@ impl DockWindow {
                         c.text(name, label.inset(7.0,0.0), &style);
                     });
                 }
+            }
+            if let Some((from, _, r)) = drag {
+                if let Some(icon) = &self.items[from].icon { c.image(icon, r, 0.0); }
+                else { c.icon(Icon::App, r, self.accent); }
             }
             if dirty != full { c.unclip(); }
         }

@@ -63,13 +63,48 @@ pub fn windows_sign(id: parse::TrayId) -> Option<Sign> {
     }
 }
 
+// A package upgrade changes only the version in its installation path.
+pub fn stable_key(mut key: String) -> String {
+    if let Some((_, tail)) = key.split_once(r"\windowsapps\") {
+        if let Some((name, rest)) = tail.split_once('_') {
+            if let Some((version, _)) = rest.split_once('_') {
+                if version.split('.').count() == 4 && version.split('.').all(|s| s.parse::<u16>().is_ok()) {
+                    let at = key.len() - tail.len() + name.len() + 1;
+                    key.replace_range(at..at + version.len() + 1, "");
+                }
+            }
+        }
+    }
+    key
+}
+
+// Leave holes for absent apps. Discard stale entries only when there
+// are more than two rows of them, to bound growth after uninstalls.
+pub fn grid_icons<I>(icons: Vec<store::TrayIcon<I>>, slots: &mut Vec<String>) -> Vec<Option<store::TrayIcon<I>>> {
+    let keys: Vec<_> = icons.iter().map(order_key).collect();
+    if !keys.is_empty() && slots.len() > keys.len() + 12 {
+        slots.retain(|k| keys.contains(k));
+    }
+    let mut cells: Vec<_> = (0..slots.len()).map(|_| None).collect();
+    for (key, icon) in keys.into_iter().zip(icons) {
+        if let Some(i) = slots.iter().enumerate().position(|(i,k)| *k == key && cells[i].is_none()) {
+            cells[i] = Some(icon);
+        } else {
+            slots.push(key);
+            cells.push(Some(icon));
+        }
+    }
+    while cells.last().is_some_and(Option::is_none) { cells.pop(); }
+    cells
+}
+
 /// What an icon is known by in the order the person dragged the icons into:
 /// its GUID, or else its program and number (its window changes each time
 /// the app starts).
 pub fn order_key<I>(icon: &store::TrayIcon<I>) -> String {
     match icon.id {
         parse::TrayId::Guid(g) => format!("{{{g:032x}}}"),
-        parse::TrayId::Window(..) => format!("{}|{}", icon.exe.to_lowercase(), icon.uid),
+        parse::TrayId::Window(..) => stable_key(format!("{}|{}", icon.exe.to_lowercase(), icon.uid)),
     }
 }
 
@@ -77,7 +112,10 @@ pub fn order_key<I>(icon: &store::TrayIcon<I>) -> String {
 pub fn in_order<I>(icons: Vec<store::TrayIcon<I>>, order: &[String]) -> Vec<store::TrayIcon<I>> {
     let mut keyed: Vec<(usize, store::TrayIcon<I>)> = icons
         .into_iter()
-        .map(|i| (order.iter().position(|k| *k == order_key(&i)).unwrap_or(usize::MAX), i))
+        .map(|i| {
+            let key = order_key(&i);
+            (order.iter().position(|k| *k == key).unwrap_or(usize::MAX), i)
+        })
         .collect();
     keyed.sort_by_key(|(at, _)| *at);
     keyed.into_iter().map(|(_, i)| i).collect()
@@ -136,6 +174,15 @@ mod tests {
             ..by_app
         };
         assert_eq!(order_key(&by_guid), "{000000000000000000000000000000ab}");
+    }
+
+    #[test]
+    fn package_update_preserves_identity() {
+        let key = |version| order_key(&TrayIcon {
+            exe: format!(r"C:\Program Files\WindowsApps\JatevoLabs.OyenzaStudio_{version}_x64__2mmxvfyz6dc4y\poni.exe"),
+            ..icon(1, false)
+        });
+        assert_eq!(key("0.2.45.0"), key("0.2.46.0"));
     }
 
     #[test]

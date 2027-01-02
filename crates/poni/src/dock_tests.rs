@@ -1382,7 +1382,7 @@ fn dock_interaction_and_rendering() {
         }
         d.begin_press(t.x as i32, t.y as i32);
         let dest = d.tile(arrow + 1).center();
-        assert!(matches!(d.finish_press(dest.x as i32,dest.y as i32), Action::TrayOrder(_,pins) if pins.len()==2));
+        assert!(matches!(d.finish_press(dest.x as i32,dest.y as i32), Action::TrayOrder(_,pins,_) if pins.len()==2));
         d.open(arrow);
         d.animate_hover(false);
         assert!(!d.tray_expanded);
@@ -1465,9 +1465,9 @@ fn live_close_to_tray(d: &mut DockWindow) {
     assert!(!host.snapshot().iter().any(|t| t.id == id));
     drop(host);
     d.update_tray(&hidden);
-    assert!(!d.tray_more.iter().any(|t| t.id == id));
+    assert!(!d.tray_more.iter().flatten().any(|t| t.id == id));
     d.update_tray(&visible);
-    let app = d.tray_more.iter().find(|t| t.id == id).unwrap();
+    let app = d.tray_more.iter().flatten().find(|t| t.id == id).unwrap();
     d.options.tray_pins.push(crate::dock_tray::order_key(app));
     d.update_tray(&visible);
     let image = |dock: &DockWindow| {
@@ -1495,4 +1495,68 @@ fn live_close_to_tray(d: &mut DockWindow) {
     }
     d.update_tray(&updated);
     assert_ne!(before.pixels, image(d).pixels);
+}
+
+#[test]
+#[ignore = "requires a Windows desktop, exercises the grid on a hidden window"]
+fn hidden_items_preserve_slots_and_cancel_outside() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+    register_test_dock();
+    let mut monitor = crate::window::pick_monitor(poni_core::settings::MonitorChoice::Primary);
+    monitor.dpi = 96;
+    let opts = DockOptions {
+        edge: DockEdge::Bottom, tray: DockTray::All, glass_blur: false,
+        reserve_space: false, pins: Some(vec![]), ..Default::default()
+    };
+    let mut d = DockWindow::new(monitor, false, &opts).unwrap();
+    d.apply_visibility(false, true, false, false);
+    let tray: Vec<_> = (1..=9).map(|uid| host::Icon {
+        id: TrayId::Window(7, uid), hwnd: 7, uid, callback: 0, icon: None,
+        tip: "Test".into(), hidden: false, version: 0, exe: format!("Test{uid}.exe"),
+    }).collect();
+    d.update_tray(&tray);
+    d.animate_hover(false);
+    let arrow = d.items.iter().position(|it| it.button == Button::TrayOverflow).unwrap();
+
+    d.open(arrow);
+    d.animate_hover(false);
+    let first = d.bar_count();
+    let xy = d.tile(first).center();
+    d.begin_press(xy.x as i32, xy.y as i32);
+    assert!(matches!(d.finish_press(-300, -300), Action::None), "outside drop pinned an icon");
+    let before = d.tile(first+2);
+    d.begin_press(xy.x as i32, xy.y as i32);
+    d.drag(before.center().x as i32, before.center().y as i32);
+    let mut rects: Vec<_> = (0..d.items.len()).map(|i| d.tile(i)).collect();
+    let (from, target, _) = d.preview_drag(&mut rects).unwrap();
+    assert_eq!((from, target), (first, before));
+    assert_eq!(rects[first + 1], d.tile(first));
+    assert_eq!(d.tile(first+2), before);
+    d.animate_hover(false);
+    shot(&mut d, "drag-tray.png");
+    d.dismiss_tray();
+    d.animate_hover(false);
+    assert!(!d.tray_expanded && d.pressed.is_none() && !d.moving());
+    d.open(arrow);
+    d.animate_hover(false);
+    d.update_tray(&tray[1..]);
+    let third = d.items.iter().position(|it| it.tray.as_ref().is_some_and(|t| t.uid == 3)).unwrap();
+    assert_eq!(d.tile(third), before);
+    assert!(d.item_at(xy.x as i32, xy.y as i32).is_none());
+    let Action::TrayOrder(order, pins, slots) = d.reorder(third, first) else { panic!() };
+    d.sync_tray_order(&order, &pins, &slots);
+    d.options = serde_json::from_str(&serde_json::to_string(&d.options).unwrap()).unwrap();
+    d.update_tray(&tray);
+    assert_eq!(d.items[first].tray.as_ref().unwrap().uid, 3);
+    assert_eq!(d.items[first + 2].tray.as_ref().unwrap().uid, 1);
+    let Action::TrayOrder(order, pins, slots) = d.reorder(first, first + 4) else { panic!() };
+    d.sync_tray_order(&order, &pins, &slots);
+    d.update_tray(&tray);
+    assert_eq!(d.items[first + 4].tray.as_ref().unwrap().uid, 3);
+    let Action::TrayOrder(order, pins, slots) = d.reorder(first + 4, arrow) else { panic!() };
+    d.sync_tray_order(&order, &pins, &slots);
+    d.update_tray(&tray);
+    assert_eq!(d.tray_shown[0].uid, 3);
+    assert_eq!(d.tray_more.len(), 8);
 }

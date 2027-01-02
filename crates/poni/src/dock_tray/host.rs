@@ -291,10 +291,14 @@ fn adopt_missing(shared: &Shared) {
 /// Takes the icons only Explorer holds; how many.
 fn adopt_from(shared: &Shared, explorer: HWND) -> usize {
     // Not under the lock: Explorer may be slow, and apps may be adding.
+    let adopted = lock(&shared.store).adopted();
+    let gone: Vec<_> = adopted.into_iter().map(|(id,_,_)| id)
+        .filter(|&id| held::explorer_has(explorer, id) == Some(false)).collect();
+    let removed = !gone.is_empty() && lock(&shared.store).drop_adopted(&gone);
     let known: Vec<TrayId> = lock(&shared.store).icons().iter().map(|i| i.id).collect();
     let found = held::missing_icons(&settings::read_settings(), explorer, &known);
     let added = found.into_iter().filter(|i| lock(&shared.store).adopt(i.clone())).count();
-    if added > 0 {
+    if removed || added > 0 {
         crate::pinfo!("tray: {added} icon(s) taken from Windows' taskbar");
         shared.tx.send(AppEvent::DockTrayChanged);
     }

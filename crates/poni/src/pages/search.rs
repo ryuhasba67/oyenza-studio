@@ -13,6 +13,28 @@ const ROW_H: f32 = 34.0;
 const GAP: f32 = 8.0;
 const MAX_ROWS: usize = 10;
 
+// Show the end of long directories first so two files with a common
+// ancestor remain distinguishable even in the compact results list.
+fn folder_hint(entry: &search::Entry, hits: &[search::Entry]) -> Option<String> {
+    if entry.kind != Kind::File || !hits.iter().any(|other| other.kind == Kind::File
+        && other.name.eq_ignore_ascii_case(&entry.name) && other.target != entry.target) {
+        return None;
+    }
+    let dir = std::path::Path::new(&entry.target).parent()?.to_str()?;
+    Some(match dir.char_indices().rev().nth(35) {
+        Some((at, _)) if at > 0 => format!("…{}", &dir[at..]),
+        _ => dir.to_string(),
+    })
+}
+
+#[test]
+fn matching_filenames_show_parent_folders() {
+    let file = |path: &str| search::Entry { name: "test.txt".into(), kind: Kind::File, target: path.into() };
+    let hits = [file(r"C:\A\test.txt"), file(r"D:\B\test.txt")];
+    assert!(folder_hint(&hits[0], &hits[..1]).is_none());
+    assert_eq!(folder_hint(&hits[1], &hits).as_deref(), Some(r"D:\B"));
+}
+
 pub fn height(st: &AppState) -> f32 {
     let rows = search::query(&st.ui.search_input, MAX_ROWS).len().max(1) as f32;
     INPUT_H + GAP + rows * ROW_H
@@ -74,7 +96,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         let (resp, fx) = ui.action(wid_n("search.row", wid(&e.target) ^ e.kind as u64), row);
         if selected == Some(i) {
             ui.c.fill_rrect(row, 8.0, accent.with_alpha(0.18 + 0.08 * fx.depth));
-            ui.c.stroke_rrect(row.inset(0.5, 0.5), 8.0, accent.with_alpha(0.6), 1.0);
+            ui.c.stroke_rrect(row.inset(0.5, 0.5), 8.0, accent.with_alpha(0.9), 1.5);
         } else if fx.hot > 0.0 {
             ui.c.fill_rrect(fx.surface(row), 8.0, palette::SURFACE_HOVER.mul_alpha(fx.hot));
         }
@@ -86,11 +108,20 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             ui.c.icon(icon, fx.icon(Rect::new(row.x + 10.0, row.center().y - 8.0, 16.0, 16.0)), palette::TEXT_DIM);
         }
         let right = if matches!(e.kind, Kind::File | Kind::Setting) { 70.0 } else { 10.0 };
-        ui.c.text(&e.name, Rect::new(row.x + 34.0, row.y, row.w - 34.0 - right, row.h), &TextStyle::footnote().weight(Weight::Semibold));
+        let folder = folder_hint(e, &hits);
+        let busy = e.kind == Kind::ThisPc && search::finding_files(&st.ui.search_input);
+        let width = row.w - 34.0 - right;
+        let label = Rect::new(row.x + 34.0, row.y, width, if folder.is_some() || busy { 17.0 } else { row.h });
+        ui.c.text(&e.name, label, &TextStyle::footnote().weight(Weight::Semibold));
+        let detail = folder.as_deref().or_else(|| busy.then_some("Đang tìm tệp…"));
+        if let Some(detail) = detail {
+            ui.c.text(detail, Rect::new(label.x, label.bottom(), width, row.h - label.h),
+                &TextStyle::caption().color(palette::TEXT_DIM));
+        }
         if e.kind == Kind::File {
-            ui.c.text("File", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_FAINT).right());
+            ui.c.text("File", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_DIM).right());
         } else if e.kind == Kind::Setting {
-            ui.c.text("Settings", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_FAINT).right());
+            ui.c.text("Settings", Rect::new(row.right() - 66.0, row.y, 58.0, row.h), &TextStyle::caption().color(palette::TEXT_DIM).right());
         }
         if resp.clicked {
             open(st, e);

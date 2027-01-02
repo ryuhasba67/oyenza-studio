@@ -87,6 +87,7 @@ mod tests {
                 let (x,y) = match edge { Left => (-1220,340), Right => (-100,340), Top => (-660,60), _ => (-660,620) };
                 let anchor = RECT { left:x, top:y, right:x+40, bottom:y+40 };
                 let mut p = Preview::new(&[source; 30],anchor,work,edge,dpi,None).unwrap().unwrap();
+                assert_eq!(p.title_tips.as_ref().unwrap().text.len(), p.thumbs.len());
                 let first = p.thumbs[0].bounds;
                 p.point(first.left+5, first.top+5);
                 let dirty = p.point(first.right-5, first.top+5).unwrap();
@@ -340,10 +341,52 @@ impl Drop for Thumbnail {
 }
 
 
+// The live DWM thumbnails sit above the client surface. Native tooltips
+// can wrap a full title without covering it with a mirrored window.
+struct TitleTips {
+    hwnd: HWND,
+    text: Vec<Vec<u16>>,
+}
+
+impl Drop for TitleTips {
+    fn drop(&mut self) {
+        unsafe { let _ = DestroyWindow(self.hwnd); }
+    }
+}
+
+impl TitleTips {
+    fn new(owner: HWND, thumbs: &[Thumbnail], header: i32, dpi: u32) -> Result<Self> {
+        use windows::Win32::UI::Controls::*;
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        unsafe {
+            let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, None,
+                WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX), 0,0,0,0, owner, None, None, None)?;
+            let mut tips = Self { hwnd, text: Vec::new() };
+            SendMessageW(hwnd, TTM_SETMAXTIPWIDTH, WPARAM(0), LPARAM((420 * dpi / 96) as isize));
+            for (i, t) in thumbs.iter().enumerate() {
+                let r = t.bounds;
+                let rect = RECT { right: r.right - header, bottom: r.top + header, ..r };
+                let mut text: Vec<u16> = t.title.encode_utf16().chain([0]).collect();
+                let info = TTTOOLINFOW {
+                    // This app also runs with comctl32 v5 (no v6 manifest).
+                    cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+                    uFlags: TTF_SUBCLASS | TTF_TRANSPARENT, hwnd: owner, rect, uId: i + 1,
+                    lpszText: windows::core::PWSTR(text.as_mut_ptr()), ..Default::default()
+                };
+                if SendMessageW(hwnd, TTM_ADDTOOLW, WPARAM(0), LPARAM(&info as *const _ as isize)).0 != 0 {
+                    tips.text.push(text);
+                }
+            }
+            Ok(tips)
+        }
+    }
+}
+
 pub struct Preview {
     pub hwnd: HWND,
     pub bounds: RECT,
     thumbs: Vec<Thumbnail>,
+    title_tips: Option<TitleTips>,
     sources: Vec<HWND>,
     unfiltered: Vec<HWND>,
     page: usize,
@@ -374,6 +417,7 @@ pub struct Preview {
 
 impl Drop for Preview {
     fn drop(&mut self) {
+        self.title_tips = None;
         self.thumbs.clear();
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -519,7 +563,7 @@ impl Preview {
         let mut preview = Self {
             hwnd,
             bounds,
-            thumbs: Vec::new(),
+            thumbs: Vec::new(), title_tips: None,
             sources: valid, unfiltered: Vec::new(), page: 0, columns, capacity, pad, tile_w, tile_h, header, hot: None, pressed: None,
             tracking: false, dwell_target: None, switch, filter: String::new(), pointer: Default::default(),
             chrome: None, dpi, accent: Color::hex(0x87CEFA), tool: None, searching: false,
@@ -736,6 +780,7 @@ impl Preview {
     // Only the visible page holds DWM subscriptions. A protected source can
     // deny a thumbnail, but its title and activation target remain available.
     fn populate(&mut self) {
+        self.title_tips = None;
         self.thumbs.clear();
         self.hot = None;
         self.pressed = None;
@@ -785,6 +830,9 @@ impl Preview {
                 }
             }
             self.thumbs.push(thumb);
+        }
+        if !self.switch && !self.thumbs.is_empty() {
+            self.title_tips = TitleTips::new(self.hwnd, &self.thumbs, self.header, self.dpi).ok();
         }
         unsafe { let _ = InvalidateRect(self.hwnd,None,false); }
     }
@@ -884,12 +932,12 @@ impl Preview {
         if self.hot.is_some() {
             let mark = Rect::new(self.mark[0].value / s, self.mark[1].value / s, self.tile_w as f32 / s, self.tile_h as f32 / s);
             c.fill_rrect(mark.inset(-5.0, -5.0), 21.0, accent.with_alpha(0.10));
-            c.stroke_rrect(mark.inset(-2.5, -2.5), 18.5, accent.with_alpha(0.95), 2.2);
+            c.stroke_rrect(mark.inset(-3.0, -3.0), 19.0, Color::lerp(accent, Color::white(1.0), 0.22), 3.0);
         }
         for (i, t) in self.thumbs.iter().enumerate() {
             let hot = self.hot.is_some_and(|(slot,_)| slot == i);
             let r = Rect::new(t.bounds.left as f32 / s, t.bounds.top as f32 / s, self.tile_w as f32 / s, self.tile_h as f32 / s);
-            let card = Color::lerp(base, if hot { accent } else { Color::white(1.0) }, if hot { 0.155 } else { 0.068 });
+            let card = Color::lerp(base, if hot { accent } else { Color::white(1.0) }, if hot { 0.23 } else { 0.068 });
             c.fill_rrect(r, 16.0, card);
             c.stroke_rrect(r.inset(0.5, 0.5), 15.5, Color::white(0.08), 1.0);
             let head = self.header as f32 / s;
@@ -900,8 +948,10 @@ impl Preview {
             c.text(&t.title, title, &TextStyle::new(13.0).weight(Weight::Semibold)
                 .color(Color::white(if hot { 1.0 } else { 0.8 })));
             let close = Point::new(r.right() - head * 0.5, r.y + head * 0.5);
-            if self.hot == Some((i,true)) { c.fill_circle(close, 11.5, Color::hex(0xC34057)); }
-            c.icon(Icon::Close, Rect::from_center(close, 16.0, 16.0), Color::white(if hot { 1.0 } else { 0.58 }));
+            let danger = self.hot == Some((i,true));
+            if hot { c.fill_circle(close, 12.5, if danger { Color::hex(0xBD3346) } else { Color::white(0.14) }); }
+            let size = if danger { 18.0 } else { 16.0 };
+            c.icon(Icon::Close, Rect::from_center(close, size, size), Color::white(if hot { 1.0 } else { 0.75 }));
             let well = Rect::new(r.x + 7.0, r.y + head - 3.0, r.w - 14.0, r.h - head - 4.0);
             c.fill_rrect(well, 10.0, Color::black(0.29));
         }

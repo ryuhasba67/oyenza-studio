@@ -2226,6 +2226,13 @@ impl App {
         } else { match msg {
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSELEAVE
                 if d.hidden() => return Some(LRESULT(0)),
+            WM_HOTKEY if wp.0 == 1 => {
+                d.dismiss_tray();
+                unsafe { if GetCapture() == hwnd { let _ = ReleaseCapture(); } }
+                self.dock_tray_dirty |= d.tray_update_pending;
+                self.request_frame();
+                return Some(LRESULT(0));
+            }
             WM_TIMER if wp.0 == 2 => {
                 unsafe { let _ = KillTimer(hwnd, 2); }
                 if !self.locked && !self.display_off && !self.st.power.saver {
@@ -2281,7 +2288,11 @@ impl App {
                 }
                 unsafe { let _ = KillTimer(hwnd, 3); }
                 if d.menu.is_some() { return Some(LRESULT(0)); }
-                if d.pressed.is_some() { d.drag(x, y); return Some(LRESULT(0)); }
+                if d.pressed.is_some() {
+                    d.drag(x, y);
+                    if d.moving() { self.request_dock_frame(); }
+                    return Some(LRESULT(0));
+                }
                 let changed = at != d.hover;
                 if changed {
                     d.preview = None;
@@ -2378,6 +2389,7 @@ impl App {
                 self.request_dock_frame();
             }
             dock_host::Action::ToggleTray => {
+                self.save_open_slots();
                 if self.dock_tray_dirty { self.request_frame(); }
                 self.request_dock_frame();
             }
@@ -2395,11 +2407,12 @@ impl App {
             dock_host::Action::Quit => self.quit(0),
             dock_host::Action::Disable => { self.st.settings.dock = false; self.save_settings(); self.request_frame(); }
             dock_host::Action::Pins(pins) => { self.st.settings.dock_options.pins = Some(pins); self.save_settings(); self.request_frame(); }
-            dock_host::Action::TrayOrder(order, pins) => {
+            dock_host::Action::TrayOrder(order, pins, slots) => {
                 for dock in &mut self.dock_windows {
-                    dock.sync_tray_order(&order, &pins);
+                    dock.sync_tray_order(&order, &pins, &slots);
                 }
                 self.dock_tray_dirty = true;
+                self.st.settings.dock_options.tray_slots = slots;
                 self.st.settings.dock_options.tray_order = order;
                 self.st.settings.dock_options.tray_pins = pins;
                 self.save_settings();
@@ -2428,6 +2441,18 @@ impl App {
             self.focus_text();
         }
         self.request_frame();
+    }
+
+    // Only write on first expansion or a change in the set of icons.
+    fn save_open_slots(&mut self) {
+        let options = &mut self.st.settings.dock_options;
+        let Some(slots) = self.dock_windows.iter().filter_map(|d| d.open_slots())
+            .find(|s| *s != options.tray_slots) else { return };
+        options.tray_slots = slots.to_vec();
+        for dock in &mut self.dock_windows {
+            dock.sync_tray_order(&options.tray_order, &options.tray_pins, &options.tray_slots);
+        }
+        self.save_settings();
     }
 
     /// Only create the dock when enabled. Recreate on display or settings
@@ -2462,6 +2487,16 @@ impl App {
                     options.windows_pins = Some(windows);
                     self.save_settings();
                 }
+            }
+        }
+        if self.dock_windows.is_empty() {
+            let opts = &mut self.st.settings.dock_options;
+            for list in [&mut opts.tray_order, &mut opts.tray_pins] {
+                let mut seen = std::collections::HashSet::new();
+                list.retain_mut(|key| {
+                    *key = crate::dock_tray::stable_key(std::mem::take(key));
+                    seen.insert(key.clone())
+                });
             }
         }
         let options = &self.st.settings.dock_options;
@@ -2552,6 +2587,7 @@ impl App {
                 let icons = tray.snapshot();
                 for d in &mut self.dock_windows { d.update_tray(&icons); }
                 tray.set_rects(self.dock_windows.iter().flat_map(|d| d.tray_rects()).collect());
+                self.save_open_slots();
             }
         }
         let playing = !self.reduce_motion && !self.locked && !self.display_off && !self.st.saving_effects() && self.st.media.as_ref().is_some_and(|m| m.is_playing());

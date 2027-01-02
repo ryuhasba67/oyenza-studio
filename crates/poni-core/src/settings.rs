@@ -289,6 +289,7 @@ pub struct DockOptions {
     pub tray_pins: Vec<String>,
     pub height: u32,
     pub tray_order: Vec<String>,
+    pub tray_slots: Vec<String>,
     pub status_order: Vec<String>,
     pub badges: bool,
     pub desktop: bool,
@@ -335,7 +336,7 @@ impl Default for DockOptions {
     fn default() -> Self {
         Self {
             edge: DockEdge::Bottom, monitors: DockMonitors::All, hide: DockHide::Maximized, monitor_apps: false, apps: DockApps::All, floating: true,
-            full_width: false, zoom: true, speed: DockSpeed::Normal, vertical_align: DockAlign::Centre, hide_fullscreen: true, replace_windows: false, tray: DockTray::Primary, tray_pins: Vec::new(), height: 0, tray_order: Vec::new(), status_order: Vec::new(),
+            full_width: false, zoom: true, speed: DockSpeed::Normal, vertical_align: DockAlign::Centre, hide_fullscreen: true, replace_windows: false, tray: DockTray::Primary, tray_pins: Vec::new(), height: 0, tray_order: Vec::new(), tray_slots: Vec::new(), status_order: Vec::new(),
             badges: true, desktop: false, desktop_line: true, mic: true,
             network: true, net_speed: false, quick: DockQuick::Auto, battery: DockBattery::Control,
             language: true, start_cat: true, start_logo: DockStartLogo::Accent, wheel_volume: false,

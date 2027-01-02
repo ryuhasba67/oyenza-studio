@@ -47,11 +47,10 @@ pub struct Owner {
     pub image: String,
 }
 
-/// The windows that may own the icon of `s`: those of its program. Icons
-/// known by GUID only can't be asked about this way.
+/// Candidate windows for requesting a fresh registration from the owner.
 pub fn candidates<'a>(s: &IconSetting, windows: &'a [Owner]) -> Vec<&'a Owner> {
     let file = s.exe.rsplit(['\\', '/']).next().unwrap_or_default();
-    if s.uid.is_none() || file.is_empty() {
+    if (s.uid.is_none() && s.guid.is_none()) || file.is_empty() {
         return Vec::new();
     }
     windows.iter().filter(|w| w.image.eq_ignore_ascii_case(file)).collect()
@@ -80,6 +79,23 @@ fn find_missing(settings: &[IconSetting], explorer: HWND, known: &[TrayId]) -> V
     let windows = all_windows();
     let mut out: Vec<Icon> = Vec::new();
     for s in settings {
+        if let Some(guid) = s.guid {
+            let id = TrayId::Guid(guid);
+            if known.contains(&id) || out.iter().any(|i| i.id == id) || super::windows_sign(id).is_some() {
+                continue;
+            }
+            // A window of this process lets us request re-registration. Only
+            // the app can provide its real callback and destination window.
+            if let Some(w) = candidates(s, &windows).first() {
+                if explorer_has(explorer, id) == Some(true) {
+                    let mut icon = held_icon(s, w, s.uid.unwrap_or_default());
+                    icon.id = id;
+                    icon.callback = 0;
+                    out.push(icon);
+                }
+            }
+            continue;
+        }
         let Some(uid) = s.uid else { continue };
         for w in candidates(s, &windows) {
             let id = TrayId::Window(w.hwnd, uid);
@@ -168,7 +184,7 @@ fn decode(png: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
         )?;
         let (mut w, mut h) = (0u32, 0u32);
         conv.GetSize(&mut w, &mut h)?;
-        if w.max(h) > MAX_PICTURE {
+        if w == 0 || h == 0 || w.max(h) > MAX_PICTURE {
             return Err(E_INVALIDARG.into());
         }
         let mut px = vec![0u8; (w * h * 4) as usize];
@@ -227,7 +243,15 @@ fn holds(explorer: HWND, hwnd: u32, uid: u32) -> bool {
 
 /// The same; None when Explorer didn't answer.
 pub fn still_holds(explorer: HWND, hwnd: u32, uid: u32) -> Option<bool> {
-    let q = icon_query(QUERY_SIZE, hwnd, uid);
+    explorer_has(explorer, TrayId::Window(hwnd, uid))
+}
+
+pub fn explorer_has(explorer: HWND, id: TrayId) -> Option<bool> {
+    let (hwnd, uid) = match id { TrayId::Window(h,u) => (h,u), TrayId::Guid(_) => (0,0) };
+    let mut q = icon_query(QUERY_SIZE, hwnd, uid);
+    if let TrayId::Guid(guid) = id {
+        q[24..40].copy_from_slice(&guid.to_le_bytes());
+    }
     let cds = COPYDATASTRUCT {
         dwData: DATA_ICON_RECT,
         cbData: q.len() as u32,
@@ -294,6 +318,28 @@ mod tests {
         assert_eq!(hwnds(&setting(Some(1), r"C:\Tools\fan.exe")), vec![1, 3]);
         assert!(hwnds(&setting(None, r"C:\Tools\fan.exe")).is_empty());
         assert!(hwnds(&setting(Some(1), "")).is_empty());
+    }
+
+    #[test]
+    fn guid_only_icons_have_owner_candidates() {
+        let wins = [owner(1, "Fan.EXE"), owner(2, "otherfan.exe")];
+        let mut app = setting(None, r"C:\Tools\fan.exe");
+        app.guid = Some(55);
+        assert_eq!(candidates(&app, &wins), vec![&wins[0]]);
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows session with active GUID-only tray apps"]
+    fn live_guid_tray_recovery() {
+        let explorer = crate::dock_taskbar::main_tray().unwrap();
+        let settings = super::super::settings::read_settings();
+        let icons = missing_icons(&settings, explorer, &[]);
+        let ids: Vec<_> = icons.iter().map(|i| i.id).collect();
+        assert!(ids.iter().any(|id| matches!(id, TrayId::Guid(_))));
+        for icon in &icons {
+            println!("{} {:?}", std::path::Path::new(&icon.exe).file_name().unwrap().to_string_lossy(), icon.id);
+        }
+        assert!(missing_icons(&settings, explorer, &ids).is_empty());
     }
 
     #[test]

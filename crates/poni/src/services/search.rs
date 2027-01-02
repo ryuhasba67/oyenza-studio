@@ -232,6 +232,12 @@ pub fn query(text: &str, limit: usize) -> Vec<Entry> {
     entries
 }
 
+pub fn finding_files(text: &str) -> bool {
+    let text = text.trim().trim_matches('"');
+    text.chars().nth(1).is_some() && !Path::new(text).is_absolute()
+        && FILES.lock().is_ok_and(|s| s.working)
+}
+
 /// Ask the Windows Search index for files, off the UI thread. At most one
 /// query worker exists; while it runs, later keystrokes replace its pending
 /// query. No recursive file scan or polling while the page is closed.
