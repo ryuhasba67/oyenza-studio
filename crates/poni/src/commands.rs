@@ -80,6 +80,7 @@ pub enum OyenzaCmd {
 pub enum NotifyCmd {
     Open(u32),
     Clear,
+    UndoClear,
     /// Ask Windows to let the island read notifications (its question).
     Ask,
     /// Look again at what Windows allows: the page opened, and the person

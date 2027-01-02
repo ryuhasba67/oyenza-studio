@@ -919,7 +919,7 @@ impl Preview {
                 }
             }
             if self.sources.len() > self.capacity {
-                let label = format!("‹     {} / {}    ·    Cuộn để xem thêm     ›", self.page + 1, self.sources.len().div_ceil(self.capacity));
+                let label = format!("‹     {} / {}    ·    Scroll for more     ›", self.page + 1, self.sources.len().div_ceil(self.capacity));
                 c.text(&label, Rect::new(0.0, b.h - head, b.w, head), &style.center());
             }
             drop(c);
@@ -1021,7 +1021,7 @@ impl Preview {
             if !self.switch && self.sources.len()>self.capacity {
                 let h=self.bounds.bottom-self.bounds.top;
                 let mut r=RECT {left:0,top:h-self.header,right:self.bounds.right-self.bounds.left,bottom:h};
-                let mut label:Vec<_>=format!("‹     {} / {}    ·    Cuộn để xem thêm     ›",self.page+1,self.sources.len().div_ceil(self.capacity)).encode_utf16().collect();
+                let mut label:Vec<_>=format!("‹     {} / {}    ·    Scroll for more     ›",self.page+1,self.sources.len().div_ceil(self.capacity)).encode_utf16().collect();
                 DrawTextW(dc,&mut label,&mut r,flags|DT_CENTER);
             }
             SelectObject(dc,old);

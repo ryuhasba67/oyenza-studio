@@ -113,7 +113,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         let width = row.w - 34.0 - right;
         let label = Rect::new(row.x + 34.0, row.y, width, if folder.is_some() || busy { 17.0 } else { row.h });
         ui.c.text(&e.name, label, &TextStyle::footnote().weight(Weight::Semibold));
-        let detail = folder.as_deref().or_else(|| busy.then_some("Đang tìm tệp…"));
+        let detail = folder.as_deref().or_else(|| busy.then_some("Searching for files…"));
         if let Some(detail) = detail {
             ui.c.text(detail, Rect::new(label.x, label.bottom(), width, row.h - label.h),
                 &TextStyle::caption().color(palette::TEXT_DIM));

@@ -593,7 +593,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let hint = match st.ui.font_status {
                 Status::Loading => "Loading font… Using Outfit for now",
                 Status::Failed => "Font unavailable. Using Outfit",
-                _ => "Mèo nhỏ đón nắng  ·  10:08  ·  26°",
+                _ => "A kitten in the sun  ·  10:08  ·  26°",
             };
             let mut appearance = vec![item(Key::AppFont, "App font", Some(hint), Ctl::Stepper(crate::fonts::choice(&s.app_font, 0).into()))];
             let pack = match st.ui.font_status {
@@ -868,10 +868,39 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
     }
 }
 
+// Also accept common Vietnamese search terms without changing the English UI.
+fn search_terms(key: Key) -> &'static str {
+    match key {
+        Key::Autostart => "khoi dong cung windows startup",
+        Key::Clock24 => "dong ho gio",
+        Key::Sounds | Key::DockSound | Key::HudVolume => "am thanh am luong loa",
+        Key::DockAutoHide => "tu an thanh tac vu autohide",
+        Key::DockTray => "khay he thong bieu tuong an hidden items system tray icons",
+        Key::DockEdge => "vi tri thanh tac vu",
+        Key::DockHeight => "chieu cao thanh tac vu",
+        Key::DockSize | Key::DockIconScale => "kich thuoc bieu tuong",
+        Key::DockOpacity => "do trong suot",
+        Key::DockPreviews => "xem truoc cua so preview",
+        Key::DockSearch => "tim kiem alt space",
+        Key::GameStats => "tro choi hieu nang fps",
+        Key::AutoPowerSaving => "tiet kiem pin dien nang",
+        Key::AppFont => "phong chu font",
+        Key::Glow => "den vien mau sac",
+        Key::WinV => "phim tat bang tam",
+        Key::AltTab => "phim tat chuyen cua so",
+        Key::ExportSettings => "sao luu cai dat",
+        Key::RestoreSettings => "khoi phuc cai dat",
+        Key::CheckUpdates => "cap nhat",
+        Key::Lyrics => "loi bai hat nhac",
+        Key::Display => "man hinh",
+        _ => "",
+    }
+}
+
 fn search_blocks(st: &AppState, query: &str) -> Vec<Block> {
-    let query = query.to_lowercase();
+    let query = crate::services::search::search_key(query);
     let matches = |text: &str| {
-        let text = text.to_lowercase();
+        let text = crate::services::search::search_key(text);
         query.split_whitespace().all(|word| text.contains(word))
     };
     let mut hits = Vec::new();
@@ -887,18 +916,18 @@ fn search_blocks(st: &AppState, query: &str) -> Vec<Block> {
                             Ctl::Stepper(value) => value.clone(),
                             _ => String::new(),
                         };
-                        matches(&format!("{name} {group} {} {} {choices}", item.label, item.sub.as_deref().unwrap_or("")))
+                        matches(&format!("{name} {group} {} {} {} {choices}", search_terms(item.key), item.label, item.sub.as_deref().unwrap_or("")))
                     });
                     if !rows.is_empty() { hits.push(Block::Group(title.or(Some(name)), rows)); }
                 }
-                Block::Themes if THEMES.iter().any(|(_, name, _)| matches(&format!("Appearance themes {name}"))) => hits.push(b),
-                Block::Notifications if matches("General notifications senders") => hits.push(b),
+                Block::Themes if THEMES.iter().any(|(_, name, _)| matches(&format!("Appearance themes giao dien chu de {name}"))) => hits.push(b),
+                Block::Notifications if matches("General notifications senders thong bao") => hits.push(b),
                 Block::Version if section == Section::About && matches("About version updates") => hits.push(b),
                 _ => {}
             }
         }
     }
-    if hits.is_empty() { hits.push(Block::Note("No matching settings")); }
+    if hits.is_empty() { hits.push(Block::Note("No matching settings. Try “tray”, “font” or “power”.")); }
     hits
 }
 
@@ -1276,6 +1305,7 @@ struct Scroll {
     content_h: f32,
     /// A trackpad's points since the last frame.
     pending: f32,
+    reset: Option<usize>,
 }
 
 impl View {
@@ -1297,7 +1327,12 @@ impl View {
         self.dirty = true;
     }
 
+    pub fn cancel_reset(&mut self) -> bool {
+        self.scroll.reset.take().is_some()
+    }
+
     pub fn focus_search(&mut self) {
+        self.cancel_reset();
         self.input.focused = Some(wid("settingswin.search"));
         self.input.caret = self.query.chars().count();
     }
@@ -1338,6 +1373,11 @@ impl View {
         self.input.just_pressed = true;
         self.input.press_pos = Some(p);
         self.input.pressed_id = self.hit_at(p).map(|h| h.id);
+        if let Some(id) = self.scroll.reset {
+            if self.input.pressed_id != Some(wid_n("settingswin.confirm", id as u64)) {
+                self.cancel_reset();
+            }
+        }
     }
 
     /// The button came up at `p`: a click when it's still on what it went
@@ -1635,8 +1675,19 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
     ui.c.clip(view);
     let mut y = view.y - sc.at;
     let x = content.x;
+    if wheel != 0.0 { sc.reset = None; }
     let results = if searching { search_blocks(st, query) } else { blocks(section, st) };
     for (bi, b) in results.into_iter().enumerate() {
+        if !searching {
+            if let Some(group) = ResetGroup::for_block(&b) {
+                let header = Rect::new(x, y, content.w, 24.0);
+                if header.y >= view.y && header.bottom() <= view.bottom() {
+                    draw_reset(ui, st, bi, group, header, &mut sc.reset);
+                }
+                // Named groups and the theme picker already reserve a heading.
+                y += if matches!(b, Block::Group(Some(_), _) | Block::Themes) { 0.0 } else { 32.0 };
+            }
+        }
         y = draw_block(ui, st, &b, bi, Rect::new(x, y, content.w, 0.0), view, &sf, m);
     }
     ui.c.unclip();
@@ -1747,6 +1798,104 @@ fn row_h(it: &Item) -> f32 {
         ROW_H_SUB
     } else {
         ROW_H
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ResetGroup {
+    Theme,
+    Notifications,
+    Rows(Key),
+}
+
+impl ResetGroup {
+    fn for_block(block: &Block) -> Option<Self> {
+        match block {
+            Block::Themes => Some(Self::Theme),
+            Block::Notifications => Some(Self::Notifications),
+            Block::Group(_, rows) => match rows.first()?.key {
+                Key::ExportSettings | Key::SettingsFile => None,
+                key => Some(Self::Rows(key)),
+            },
+            _ => None,
+        }
+    }
+
+    // Copy just the controls in this card. Never reset Windows startup, pins,
+    // Start folders, notification history, sender preferences or tray positions.
+    fn apply(self, st: &mut AppState) {
+        let s = &mut st.settings;
+        let defaults = poni_core::settings::Settings::default();
+        macro_rules! reset {
+            ($($field:ident $(.$part:ident)?),+) => {{
+                $(s.$field$(.$part)? = defaults.$field$(.$part)?;)+
+            }}
+        }
+        macro_rules! dock {
+            ($($field:ident),+) => { reset!($(dock_options.$field),+) }
+        }
+        match self {
+            Self::Theme => reset!(theme),
+            Self::Notifications => reset!(notifications.notch_only, notifications.who, notifications.text),
+            Self::Rows(key) => match key {
+                Key::Autostart => reset!(sounds, use_24h),
+                Key::Lyrics => reset!(lyrics, lyrics_pronunciation, lyrics_offset_ms),
+                Key::MediaActivity => reset!(show_media_activity),
+                Key::HudVolume => reset!(hud_volume, hud_power, hud_bluetooth),
+                Key::FocusMin => reset!(pomodoro.focus_min, pomodoro.short_break_min, pomodoro.long_break_min, pomodoro.long_every),
+                Key::AutoBreaks => reset!(pomodoro.auto_start_breaks, pomodoro.auto_start_focus),
+                Key::AppFont => reset!(app_font, idle_style),
+                Key::Glow => reset!(glow, glow_color, aura_color, aura_rgb, glow_speed, glow_width),
+                Key::HoverDelay => reset!(hover_delay_ms, collapse_delay_ms, expanded_width),
+                Key::Display => reset!(monitor, hide_in_fullscreen, game_stats, game_fps, game_temp, game_gpu, game_cpu, game_cpu_temp, game_ram, game_detect),
+                Key::RememberPage => reset!(remember_page, start_page),
+                Key::Tab(_) => reset!(hidden_tabs),
+                Key::AutoPowerSaving => reset!(auto_power_saving, system_history),
+                Key::WinV => dock!(win_v, alt_tab, number_keys),
+                Key::Dock => reset!(dock, dock_options.replace_windows, dock_options.monitors, dock_options.monitor_apps),
+                Key::DockEdge => dock!(edge, vertical_align, hide, hide_fullscreen, reserve_space),
+                Key::DockFloating => dock!(floating, full_width, height, size, gap, icon_scale),
+                Key::DockGlass => dock!(glass_blur, opacity, follow_theme, zoom, speed),
+                Key::DockSyncPins => dock!(sync_windows_pins, apps, previews, badges),
+                Key::DockStart => dock!(start, start_cat, start_logo, search),
+                Key::DockTray => dock!(tray, sound, wheel_volume),
+                Key::CheckUpdates => reset!(check_updates, download_updates),
+                _ => return,
+            },
+        }
+        st.cmd(Command::SaveSettings);
+    }
+}
+
+fn draw_reset(ui: &mut Ui, st: &mut AppState, bi: usize, group: ResetGroup, r: Rect, pending: &mut Option<usize>) {
+    let id = bi as u64;
+    let label = match group {
+        ResetGroup::Notifications => "Notification display",
+        ResetGroup::Rows(Key::Autostart) => "Sound & clock",
+        ResetGroup::Rows(Key::AppFont) => "Font & idle look",
+        ResetGroup::Rows(Key::AutoPowerSaving) => "Power & history",
+        ResetGroup::Rows(Key::CheckUpdates) => "Updates",
+        _ => "",
+    };
+    if !label.is_empty() {
+        ui.c.text(label, Rect::new(r.x + 2.0, r.y, r.w - 200.0, r.h),
+            &TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM));
+    }
+    let right = Rect::new(r.right() - 80.0, r.y, 80.0, 23.0);
+    if *pending == Some(bi) {
+        let confirm = Rect::new(right.x - 120.0, r.y, 114.0, 23.0);
+        if ui.pill(wid_n("settingswin.confirm", id), confirm, "Reset group", Some(Icon::Reset), PillStyle::Utility).clicked {
+            group.apply(st);
+            *pending = None;
+            ui.request_repaint();
+        }
+        if ui.pill(wid_n("settingswin.cancel", id), right, "Cancel", None, PillStyle::Utility).clicked {
+            *pending = None;
+            ui.request_repaint();
+        }
+    } else if ui.pill(wid_n("settingswin.reset", id), right, "Reset", Some(Icon::Reset), PillStyle::Utility).clicked {
+        *pending = Some(bi);
+        ui.request_repaint();
     }
 }
 
@@ -2395,13 +2544,61 @@ mod tests {
             click(&mut view, nav_id(&st, Section::Backup).unwrap());
             paint(&mut view, &mut st, 0.5);
             assert_eq!(view.section, Section::Backup);
+            view.show_section(Section::Performance);
+            paint(&mut view, &mut st, 0.6);
+            click(&mut view, wid_n("settingswin.reset", 0));
+            paint(&mut view, &mut st, 0.7);
+            paint(&mut view, &mut st, 0.71);
+            assert!(st.settings.auto_power_saving);
+            click(&mut view, wid_n("settingswin.cancel", 0));
+            paint(&mut view, &mut st, 0.8);
+            assert!(view.scroll.reset.is_none() && st.settings.auto_power_saving);
+            click(&mut view, wid_n("settingswin.reset", 0));
+            paint(&mut view, &mut st, 0.9);
+            paint(&mut view, &mut st, 0.91);
+            click(&mut view, wid_n("settingswin.confirm", 0));
+            paint(&mut view, &mut st, 1.0);
+            assert_eq!(st.settings.auto_power_saving, Settings::default().auto_power_saving);
+            assert!(view.scroll.reset.is_none());
         }
+    }
+
+    #[test]
+    fn every_visible_reset_saves_once() {
+        let mut st = state();
+        for section in Section::ALL {
+            for block in blocks(section, &st) {
+                if let Some(reset) = ResetGroup::for_block(&block) {
+                    reset.apply(&mut st);
+                    assert_eq!(st.cmds, [Command::SaveSettings], "{section:?} {block:?}");
+                    st.cmds.clear();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reset_keeps_personal_layout_and_other_groups() {
+        let mut st = state();
+        st.settings.dock_options.tray_slots = vec!["app".into()];
+        st.settings.dock_options.pins = Some(vec!["test".into()]);
+        st.settings.dock_options.size = 71;
+        st.settings.dock_options.opacity = 31;
+        st.settings.notifications.cleared.push((42, 10));
+        ResetGroup::Rows(Key::DockFloating).apply(&mut st);
+        assert_eq!(st.settings.dock_options.size, Settings::default().dock_options.size);
+        assert_eq!(st.settings.dock_options.opacity, 31);
+        ResetGroup::Rows(Key::DockTray).apply(&mut st);
+        ResetGroup::Notifications.apply(&mut st);
+        assert_eq!(st.settings.dock_options.tray_slots, ["app"]);
+        assert_eq!(st.settings.dock_options.pins.unwrap(), ["test"]);
+        assert_eq!(st.settings.notifications.cleared, [(42, 10)]);
     }
 
     #[test]
     fn settings_search_matches_words_across_groups_and_keeps_the_control() {
         let st = state();
-        for (word, key) in [("POWER automatic", Key::AutoPowerSaving), ("clipboard shortcuts", Key::WinV), ("backup JSON", Key::ExportSettings), ("Taskbar opacity", Key::DockOpacity)] {
+        for (word, key) in [("POWER automatic", Key::AutoPowerSaving), ("clipboard shortcuts", Key::WinV), ("backup JSON", Key::ExportSettings), ("Taskbar opacity", Key::DockOpacity), ("hidden items", Key::DockTray), ("tự ẩn", Key::DockAutoHide), ("phong chu", Key::AppFont)] {
             assert!(search_blocks(&st, word).iter().any(|b| matches!(b, Block::Group(_, rows) if rows.iter().any(|it| it.key == key))), "{word}");
         }
         assert!(matches!(search_blocks(&st, "xyzzy").as_slice(), [Block::Note(_)]));

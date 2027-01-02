@@ -852,8 +852,11 @@ pub struct AppState {
     pub downloader_offered: bool,
     /// The recorder's recording, as it last told the island.
     pub rec: RecView,
+    pub recent_notifications: Vec<RecentNotification>,
+    // One in-memory batch only. Never serialize message bodies into settings.
+    pub notification_undo: Vec<RecentNotification>,
+    pub notification_undo_until: f64,
     /// Whether Windows lets the island read notifications.
-    pub recent_notifications: Vec<(u32, poni_core::notifications::Seen, Option<crate::gfx::Image>)>,
     pub notify_access: NotifyAccess,
     /// This copy can read other apps' notifications: Windows lets only an app
     /// with a package identity, the Microsoft Store copy, do it. The download
@@ -870,7 +873,33 @@ pub struct AppState {
     pub cmds: Vec<Command>,
 }
 
+pub type RecentNotification = (u32, poni_core::notifications::Seen, Option<crate::gfx::Image>);
+
 impl AppState {
+    pub fn clear_recent(&mut self) {
+        if self.recent_notifications.is_empty() { return; }
+        self.notification_undo = std::mem::take(&mut self.recent_notifications);
+        self.notification_undo_until = self.now + 10.0;
+        self.settings.notifications.cleared.extend(self.notification_undo.iter().map(|(id, n, _)| (*id, n.created)));
+        self.ui.notification_scroll = 0.0;
+        self.ui.notification_motion = Default::default();
+    }
+
+    pub fn undo_clear(&mut self) -> Vec<(u32, String, String)> {
+        let mut badges = Vec::new();
+        let batch = std::mem::take(&mut self.notification_undo);
+        if self.now >= self.notification_undo_until { return badges; }
+        for (id, seen, image) in batch {
+            let cleared = &mut self.settings.notifications.cleared;
+            let Some(index) = cleared.iter().position(|key| *key == (id, seen.created)) else { continue };
+            if self.recent_notifications.iter().any(|entry| entry.0 == id) { continue; }
+            cleared.swap_remove(index);
+            badges.push((id, seen.app_id.clone(), seen.app.clone()));
+            self.recent_notifications.push((id, seen, image));
+        }
+        badges
+    }
+
     /// The Shelf's phone panel keeps the open island from closing, only
     /// while the Shelf is the page on screen.
     pub fn phone_holds_island(&self) -> bool {
@@ -946,6 +975,8 @@ impl AppState {
             downloader_offered: false,
             rec: RecView::default(),
             recent_notifications: Vec::new(),
+            notification_undo: Vec::new(),
+            notification_undo_until: 0.0,
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),

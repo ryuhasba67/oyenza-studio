@@ -38,7 +38,39 @@ pub(super) fn slot_at(rows: &[Row], i: usize) -> usize {
     rows[..i].iter().filter_map(pinned).count()
 }
 
+// Map each painted cell back to its original tile. Hit testing and the
+// persisted order still use the original rows until mouse-up.
+#[derive(Clone, Copy)]
+pub(super) struct Shift { from: usize, to: usize }
+
+impl Shift {
+    pub(super) fn source(self, cell: usize) -> Option<usize> {
+        if cell == self.to { None }
+        else if (self.from..self.to).contains(&cell) { Some(cell + 1) }
+        else if self.to < cell && cell <= self.from { Some(cell - 1) }
+        else { Some(cell) }
+    }
+}
+
+#[test]
+fn shift_previews_both_directions_and_keeps_other_cells() {
+    let order = |from, to| (0..5).map(|i| Shift { from, to }.source(i)).collect::<Vec<_>>();
+    assert_eq!(order(1, 3), [Some(0), Some(2), Some(3), None, Some(4)]);
+    assert_eq!(order(3, 1), [Some(0), None, Some(1), Some(2), Some(4)]);
+}
+
 impl Start {
+    pub(super) fn shift(&self, rows: &[Row], b: Rect, scroll: f32) -> Option<Shift> {
+        let d = self.drag.as_ref().filter(|d| d.moved)?;
+        pinned(rows.get(d.row)?)?;
+        let to = match self.drop_target(rows, b, scroll)? {
+            Target::Insert(i) => i - usize::from(i > d.row),
+            Target::Child(i) => i,
+            _ => return None,
+        };
+        (to != d.row).then_some(Shift { from: d.row, to })
+    }
+
     fn drop_target(&self, rows: &[Row], b: Rect, scroll: f32) -> Option<Target> {
         let d = self.drag.as_ref()?;
         let p = d.at;
@@ -49,6 +81,15 @@ impl Start {
             return rows.iter().position(|r| pinned(r).is_some() && r.rect.contains(p)).map(Target::Child);
         }
         if p.y >= b.h - FOOTER { return None; }
+        // A recent app can already be pinned in a folder. Don't promise a
+        // drop that would be rejected on release.
+        if rows[d.row].divider {
+            let Choice::Tile(source) = &rows[d.row].choice else { return None };
+            if rows.iter().filter_map(pinned).any(|t| t.path.eq_ignore_ascii_case(&source.path)
+                || t.children.iter().any(|child| child.path.eq_ignore_ascii_case(&source.path))) {
+                return None;
+            }
+        }
         let p = Point::new(p.x, p.y + scroll);
         let folder = pinned(&rows[d.row]).is_some_and(|t| !t.children.is_empty());
         let mut end = 0;
@@ -75,8 +116,14 @@ impl Start {
                 r.y -= scroll;
                 c.fill_rrect(r, 12.0, accent.with_alpha(0.22));
                 c.stroke_rrect(r.inset(1.0, 1.0), 11.0, accent, 1.5);
-                if pinned(&rows[i]).unwrap().children.is_empty() { "Create folder" } else { "Add to folder" }
+                let dest = pinned(&rows[i]).unwrap();
+                let count = dest.children.len().max(1) + 1;
+                let badge = Rect::new(r.right() - 30.0, r.y + 4.0, 26.0, 20.0);
+                c.fill_rrect(badge, 10.0, accent);
+                c.text(&count.to_string(), badge, &TextStyle::new(12.0).center().weight(Weight::Bold).color(palette::ON_ACCENT));
+                if dest.children.is_empty() { "Create folder" } else { "Add to folder" }
             }
+            Some(Target::Insert(i)) if !rows[d.row].divider && (i == d.row || i == d.row + 1) => "No change",
             Some(Target::Insert(i)) => {
                 if let Some(row) = rows.get(i).filter(|r| pinned(r).is_some()) {
                     c.fill_rrect(Rect::new(row.rect.x, row.rect.y - scroll + 5.0, 3.0, 66.0), 1.5, accent);
@@ -92,14 +139,21 @@ impl Start {
             Some(Target::Extract) => "Move to Pinned",
             _ => "Cancel",
         };
-        let card = Rect::new((d.at.x - 72.0).clamp(4.0, (b.w - 148.0).max(4.0)),
-            (d.at.y - 54.0).clamp(4.0, (b.h - 46.0).max(4.0)), 144.0, 42.0);
-        c.fill_rrect(card, 12.0, Color::black(0.97));
+        let y = if d.at.y >= 92.0 { d.at.y - 84.0 } else { d.at.y + 44.0 };
+        let card = Rect::new((d.at.x - 92.0).clamp(4.0, (b.w - 188.0).max(4.0)),
+            y.clamp(4.0, (b.h - 54.0).max(4.0)), 184.0, 50.0);
+        c.fill_rrect(card, 12.0, Color::lerp(c.look().ground, accent, 0.08).with_alpha(0.98));
         c.stroke_rrect(card, 12.0, accent.with_alpha(0.8), 1.0);
-        let icon = Rect::new(card.x + 9.0, card.y + 9.0, 24.0, 24.0);
+        let icon = Rect::new(card.x + 10.0, card.y + 12.0, 26.0, 26.0);
         if let Some(img) = &tile.icon { c.image(img, icon, 3.0); }
         else { c.icon(if tile.children.is_empty() { Icon::App } else { Icon::Folder }, icon, accent); }
-        c.text(hint, Rect::new(card.x + 40.0, card.y, 102.0, card.h), &TextStyle::new(12.0).color(Color::white(1.0)));
+        c.text(hint, Rect::new(card.x + 44.0, card.y + 5.0, 132.0, 20.0),
+            &TextStyle::new(13.0).weight(Weight::Semibold).color(accent));
+        let name = match target {
+            Some(Target::Into(i)) if i != d.row => &rows[i].label,
+            _ => &rows[d.row].label,
+        };
+        c.text(name, Rect::new(card.x + 44.0, card.y + 25.0, 132.0, 18.0), &TextStyle::new(12.0));
     }
 }
 

@@ -517,6 +517,11 @@ fn start_drags_recent_apps_and_saves_folders() {
         assert_eq!(opts, before);
         let (a,b) = m.test_tile("One");
         assert!(m.begin_start_drag(x,y));
+        m.move_start_drag(a,b);
+        m.advance(true, 1.4, 0.016);
+        if dpi == 96 { m.capture("drag-folder-order.png"); }
+        assert_eq!(m.test_tile("One"), (a,b));
+        assert_eq!(opts, before);
         assert!(m.end_start_drag(a,b,&mut opts));
         assert_eq!(opts.start_slots[0].paths, [path.clone(), tile("One").path, tile("Two").path]);
         let saved: DockOptions = serde_json::from_str(&serde_json::to_string(&opts).unwrap()).unwrap();

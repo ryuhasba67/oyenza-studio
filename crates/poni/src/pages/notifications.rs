@@ -83,6 +83,21 @@ pub fn height(st: &AppState) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    let undo = !st.notification_undo.is_empty() && st.now < st.notification_undo_until;
+    if undo {
+        let empty = st.recent_notifications.is_empty();
+        let button = if empty {
+            let label = format!("Cleared {} in Oyenza", st.notification_undo.len());
+            ui.c.text(&label, Rect::new(area.x, area.y + 10.0, area.w, 26.0), &TextStyle::body().center());
+            Rect::new(area.center().x - 44.0, area.y + 46.0, 88.0, PILL_SMALL)
+        } else {
+            Rect::new(area.right() - 168.0, area.y, 88.0, PILL_SMALL)
+        };
+        let response = ui.pill(wid("noti.undo"), button, "Undo", Some(Icon::Undo), PillStyle::Utility);
+        if response.hovered { super::action_tip(ui, button, "Restore the last cleared notifications"); }
+        if response.clicked { st.cmd(Command::Notify(NotifyCmd::UndoClear)); }
+        if empty { return; }
+    }
     if st.recent_notifications.is_empty() {
         let hint = if !st.notify_can { "Install the Notifications edition (MSIX) to receive messages." }
             else if st.notify_access != NotifyAccess::Allowed { "Allow access in Advanced settings → Notifications." }
@@ -95,7 +110,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     let count = st.recent_notifications.len();
     let clear = Rect::new(area.right() - 74.0, area.y, 74.0, PILL_SMALL);
-    ui.c.text(&format!("Notifications  ·  {count}"), Rect::new(area.x + 4.0, area.y, area.w - 84.0, clear.h),
+    ui.c.text(&format!("Notifications  ·  {count}"), Rect::new(area.x + 4.0, area.y, area.w - if undo { 178.0 } else { 84.0 }, clear.h),
         &TextStyle::body().weight(Weight::Semibold));
     let resp = ui.pill(wid("noti.clear"), clear, "Clear", Some(Icon::Trash), PillStyle::Utility);
     if resp.hovered { super::action_tip(ui, clear, "Clear only in Oyenza"); }
@@ -232,6 +247,23 @@ pub fn draw_settings(ui: &mut Ui, st: &mut AppState, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_only_restores_the_latest_live_batch_without_replacing_new_messages() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        let entry = |id, created| (id, Seen { created, app_id: "Test".into(), app: "Test".into(), lines: vec![] }, None);
+        st.recent_notifications = vec![entry(1, 3), entry(2, 2), entry(3, 1)];
+        st.clear_recent();
+        st.notification_undo.retain(|n| n.0 != 3); // dismissed externally
+        st.recent_notifications = vec![entry(4, 5), entry(2, 4)];
+        assert_eq!(st.undo_clear(), [(1, "Test".into(), "Test".into())]);
+        assert_eq!(st.recent_notifications.iter().map(|n| n.0).collect::<Vec<_>>(), [4, 2, 1]);
+        assert!(!st.settings.notifications.cleared.contains(&(1, 3)));
+        assert!(st.undo_clear().is_empty());
+        st.clear_recent();
+        st.now += 10.0;
+        assert!(st.undo_clear().is_empty() && st.recent_notifications.is_empty());
+    }
 
     #[test]
     fn bell_is_bounded_and_settings_fit_all_senders() {

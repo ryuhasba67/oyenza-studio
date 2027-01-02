@@ -38,7 +38,7 @@ fn app_term(q: &str) -> &str {
 }
 
 // Preserve punctuation and non-Latin names. Only display names are folded, never launch targets.
-fn key(text: &str) -> String {
+pub(crate) fn key(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
         out.push(match c {

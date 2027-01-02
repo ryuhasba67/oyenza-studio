@@ -2792,7 +2792,9 @@ impl App {
             }
             WM_KEYDOWN => {
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
-                if (ctrl && wp.0 == b'W' as usize) || (wp.0 == VK_ESCAPE.0 as usize && w.view.input.focused.is_none()) {
+                if wp.0 == VK_ESCAPE.0 as usize && w.view.cancel_reset() {
+                    self.paint_settings(deferred);
+                } else if (ctrl && wp.0 == b'W' as usize) || (wp.0 == VK_ESCAPE.0 as usize && w.view.input.focused.is_none()) {
                     self.close_settings_window();
                 } else if ctrl && wp.0 == b'F' as usize {
                     w.view.focus_search();
@@ -4370,6 +4372,9 @@ impl App {
     }
 
     fn tick(&mut self) {
+        if self.locked || self.st.now >= self.st.notification_undo_until {
+            self.st.notification_undo.clear();
+        }
         if !self.font_busy && !self.locked && !self.display_off && self.font_due.is_some_and(|t| self.st.now >= t) {
             self.font_due = None;
             let name = crate::fonts::choice(&self.st.settings.app_font, 0);
@@ -4974,6 +4979,7 @@ impl App {
                 consider(t + 0.005);
             }
         }
+        if !self.st.notification_undo.is_empty() { consider(self.st.notification_undo_until); }
         if next == self.wake_at { return; }
         if let Some(t) = next {
             let ms = (((t - now) * 1000.0).ceil() as u32).clamp(10, 3_600_000);
@@ -5247,6 +5253,7 @@ impl App {
         self.sync_banners(false);
         self.pending_banner = None;
         self.st.recent_notifications.clear();
+        self.st.notification_undo.clear();
         self.dock_badges.clear();
         self.dock_badges_waiting = false;
         self.dock_badges_touched.clear();
@@ -5306,13 +5313,21 @@ impl App {
                 self.open_notification(id);
             }
             NotifyCmd::Clear => {
-                for (id, seen, _) in std::mem::take(&mut self.st.recent_notifications) {
-                    self.st.settings.notifications.cleared.push((id, seen.created));
+                self.st.clear_recent();
+                for i in 0..self.st.notification_undo.len() {
+                    let id = self.st.notification_undo[i].0;
+                    if self.dock_badges_waiting { self.dock_badges_touched.insert(id); }
                     self.dock_badges.remove(&id);
                     self.forget_notice(id);
                 }
-                self.st.ui.notification_scroll = 0.0;
-                self.st.ui.notification_motion = Default::default();
+                self.update_dock_badges();
+                self.save_settings();
+                self.request_frame();
+            }
+            NotifyCmd::UndoClear => {
+                for (id, app_id, name) in self.st.undo_clear() {
+                    self.dock_badges.insert(id, (app_id, name));
+                }
                 self.update_dock_badges();
                 self.save_settings();
                 self.request_frame();
@@ -5336,6 +5351,7 @@ impl App {
                 } else if a != NotifyAccess::Allowed && a != NotifyAccess::Asking {
                     self.pending_banner = None;
                     self.st.recent_notifications.clear();
+                    self.st.notification_undo.clear();
                     self.dock_badges.clear();
                     self.dock_badges_waiting = false;
                     self.dock_badges_touched.clear();
@@ -5362,6 +5378,7 @@ impl App {
                 if let Some(app) = app { self.dock_badges.insert(id, app); }
                 else {
                     self.dock_badges.remove(&id);
+                    self.st.notification_undo.retain(|entry| entry.0 != id);
                     self.st.recent_notifications.retain(|entry| entry.0 != id);
                     self.forget_notice(id);
                 }
@@ -5401,6 +5418,7 @@ impl App {
                 self.st.recent_notifications.retain(|entry| entry.0 != id);
                 let image = image.or_else(|| crate::services::search::shortcut(&seen.app)
                     .and_then(|target| crate::dock_host::app_icon(&target)));
+                self.st.notification_undo.retain(|entry| entry.0 != id);
                 self.st.recent_notifications.insert(0, (id, seen.clone(), image));
                 self.st.ui.notification_scroll = 0.0;
                 self.st.ui.notification_motion = Default::default();

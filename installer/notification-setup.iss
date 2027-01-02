@@ -2,7 +2,7 @@
 ; Windows requires package identity and notification access consent. Install
 ; the packaged app as the current user; only certificate trust needs elevation.
 #ifndef AppVersion
-  #define AppVersion "0.2.46"
+  #define AppVersion "0.2.47"
 #endif
 #ifndef PackageDir
   #define PackageDir "..\test-copy"

@@ -5,6 +5,7 @@ use std::sync::{RwLock, Mutex, OnceLock};
 use crate::events::{AppEvent, EventSink};
 
 mod index;
+pub(crate) use index::key as search_key;
 pub mod watch;
 pub use index::{selection, Entry, Kind};
 use index::{FileSearch, Index};

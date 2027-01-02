@@ -35,7 +35,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     ui.c.text(&time, Rect::new(top.x + 2.0, top.y, top.w * 0.5, 36.0), &TextStyle::display().weight(Weight::Semibold).tabular());
     ui.c.text(&fmt_date_short(&st.local), Rect::new(top.x + 3.0, top.y + 38.0, top.w * 0.5, 18.0), &dim);
     let right = top.right();
-    ui.c.text("Dương Nội, Hà Nội", Rect::new(right - 242.0, top.y, 145.0, 38.0), &dim.clone().right());
+    ui.c.text("Duong Noi, Hanoi", Rect::new(right - 242.0, top.y, 145.0, 38.0), &dim.clone().right());
     if let Some(w) = st.weather {
         ui.c.icon(w.sky.icon(), Rect::new(right - 84.0, top.y + 4.0, 30.0, 30.0), st.accent);
         ui.c.text(&format!("{}°", w.temp_c), Rect::new(right - 92.0, top.y, 92.0, 38.0), &TextStyle::headline().weight(Weight::Semibold).tabular().right());

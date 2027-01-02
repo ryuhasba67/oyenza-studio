@@ -469,7 +469,7 @@ impl Menu {
     fn show_popup(&mut self, origin: usize, mut entries: Vec<Row>) {
         let anchor = self.rows[origin].rect;
         let w = (self.bounds.w - 20.0).min(230.0);
-        let step = ((self.bounds.h - 28.0) / entries.len() as f32).min(36.0);
+        let step = ((self.bounds.h - 28.0) / entries.len() as f32).min(MENU_ROW_H);
         let h = step * entries.len() as f32 + 12.0;
         let x = (anchor.center().x + 10.0).clamp(10.0, (self.bounds.w - w - 10.0).max(10.0));
         let y = if self.rows[origin].footer() {
@@ -550,9 +550,9 @@ impl Menu {
                         icon,
                         choice,
                         divider,
-                        rect: Rect::new(6.0, y, self.bounds.w - 12.0, 35.0),
+                        rect: Rect::new(6.0, y, self.bounds.w - 12.0, MENU_ROW_H),
                     });
-                    y += 35.0;
+                    y += MENU_ROW_H;
                 };
                 if power {
                     add("Back", Icon::Undo, Choice::Tool(Tool::MainMenu), false);
@@ -768,14 +768,15 @@ impl Start {
         if alpha == 0.0 { return; }
         let dim = if c.look().light { 0.31 } else { 0.58 };
         c.fill_rrect(b, 15.0, Color::hex(0x06050B).with_alpha(dim * alpha));
-        let draw = |c: &mut crate::gfx::Canvas<'_>| Self::paint_folder(c, f, rows, selected, accent, lift);
+        let shift = self.shift(rows, b, scroll);
+        let draw = |c: &mut crate::gfx::Canvas<'_>| Self::paint_folder(c, f, rows, selected, accent, lift, shift);
         if alpha < 1.0 {
             c.layered(f.bounds, alpha, crate::gfx::scale_about(f.anchor, f.scale()), draw);
         } else {
             draw(c);
         }
     }
-    fn paint_folder(c: &mut crate::gfx::Canvas, f: &Folder, rows: &[Row], selected: Option<usize>, accent: Color, lift: f32) {
+    fn paint_folder(c: &mut crate::gfx::Canvas, f: &Folder, rows: &[Row], selected: Option<usize>, accent: Color, lift: f32, shift: Option<drag::Shift>) {
         let card = f.bounds;
         c.fill_rrect(card, 21.0, Color::lerp(c.look().ground, accent, 0.075).with_alpha(0.96));
         c.stroke_rrect(card.inset(0.5, 0.5), 20.5, accent.with_alpha(0.35), 1.0);
@@ -806,13 +807,14 @@ impl Start {
             if r.bottom() <= f.view.y || r.y >= f.view.bottom() {
                 continue;
             }
-            let hot = selected == Some(i);
+            let Some(row) = Self::preview_row(c, rows, i, shift, accent) else { continue };
+            let hot = shift.is_none() && selected == Some(i);
             if hot {
                 c.fill_rrect(r.inset(1.0, 1.0), 12.0, accent.with_alpha(0.08 + 0.10 * lift));
                 c.stroke_rrect(r.inset(1.5, 1.5), 11.5, accent.with_alpha(0.26 * lift), 1.0);
             }
             if let Choice::Tile(tile) = &row.choice {
-                Self::paint_tile(c, row, tile, hot, accent, lift);
+                Self::paint_tile(c, r, row, tile, hot, accent, lift);
             }
         }
         c.unclip();
@@ -825,8 +827,16 @@ impl Start {
             );
         }
     }
-    fn paint_tile(c: &mut crate::gfx::Canvas, row: &Row, tile: &Tile, hot: bool, accent: Color, lift: f32) {
-        let r = row.rect;
+    fn preview_row<'a>(c: &mut crate::gfx::Canvas, rows: &'a [Row], i: usize, shift: Option<drag::Shift>, accent: Color) -> Option<&'a Row> {
+        let Some(shift) = shift else { return Some(&rows[i]) };
+        if let Some(index) = shift.source(i) { return rows.get(index); }
+        let gap = rows[i].rect.inset(3.0, 3.0);
+        c.fill_rrect(gap, 11.0, accent.with_alpha(0.16));
+        c.stroke_rrect(gap, 11.0, accent, 1.5);
+        None
+    }
+
+    fn paint_tile(c: &mut crate::gfx::Canvas, r: Rect, row: &Row, tile: &Tile, hot: bool, accent: Color, lift: f32) {
         let mut ir = if row.divider {
             Rect::new(r.x + 9.0, r.y + 9.0, 28.0, 28.0)
         } else {
@@ -922,6 +932,7 @@ impl Start {
             c.text("Recently added", Rect::new(25.0, y + 4.0, b.w - 50.0, 36.0), &caption.right());
         }
         }
+        let shift = if self.folder.is_none() && current { self.shift(rows, b, scroll) } else { None };
         for (i, row) in rows[..count].iter().enumerate() {
             if all && i == 1 {
                 c.clip(Rect::new(1.0, 92.0, b.w - 2.0, (b.h - FOOTER - 92.0).max(0.0)));
@@ -931,7 +942,8 @@ impl Start {
             if !(all && i == 0) && (r.bottom() < scroll || r.y >= scroll + b.h - FOOTER) {
                 continue;
             }
-            let hot = Some(i) == selected;
+            let Some(row) = Self::preview_row(c, rows, i, shift, accent) else { continue };
+            let hot = shift.is_none() && Some(i) == selected;
             if hot {
                 let h = highlight(from, r, lift);
                 c.fill_rrect(h.inset(1.0, 1.0), 11.0, Color::white(0.075 + 0.06 * lift));
@@ -948,9 +960,9 @@ impl Start {
             if all {
                 let mut app = tile.clone();
                 app.icon = app_icon(&tile.path);
-                Self::paint_tile(c, row, &app, hot, accent, lift);
+                Self::paint_tile(c, r, row, &app, hot, accent, lift);
             } else {
-                Self::paint_tile(c, row, tile, hot, accent, lift);
+                Self::paint_tile(c, r, row, tile, hot, accent, lift);
             }
         }
         if all && count > 1 { c.unclip(); }

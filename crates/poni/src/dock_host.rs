@@ -1065,7 +1065,7 @@ impl DockWindow {
         bin.icon=self.bin_icon.clone();
         items.push(bin);
         if self.tray_available {
-            items.push(Item::button(Button::TrayOverflow, "Biểu tượng ẩn · Kéo để sắp xếp"));
+            items.push(Item::button(Button::TrayOverflow, "Hidden items · Drag to rearrange"));
         }
         let tray_start = items.len();
         items.extend(self.tray_shown.iter().map(|t| Item::tray(t, &old)));
@@ -2684,7 +2684,7 @@ impl DockWindow {
                     let name = clean_label(&raw);
                     let pending;
                     let name = if item.tray.as_ref().is_some_and(|icon| icon.callback == 0 && crate::dock_tray::sign_page(icon.id).is_none()) {
-                        pending = format!("{name} · Chờ ứng dụng");
+                        pending = format!("{name} · Waiting for app");
                         pending.as_str()
                     } else { name };
                     let group;

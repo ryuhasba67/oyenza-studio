@@ -3,6 +3,7 @@ use super::*;
 use crate::dock_glass::{Glass, Surface};
 use crate::dock_jump::JumpAction;
 use dock_context::{Command, Commands};
+use poni_core::geom::palette;
 use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
 #[path = "dock_launcher.rs"]
@@ -37,6 +38,8 @@ enum Choice {
     Quit,
     Desktop,
 }
+const MENU_ROW_H: f32 = 35.0;
+
 struct Row {
     rect: Rect,
     icon: Icon,
@@ -46,6 +49,20 @@ struct Row {
 }
 
 impl Row {
+    fn shortcut(&self) -> &'static str {
+        use launcher::Tool;
+        match self.choice {
+            Choice::Manager | Choice::Tool(Tool::Program("taskmgr.exe")) => "Ctrl+Shift+Esc",
+            Choice::Desktop | Choice::Tool(Tool::Key(b'D')) => "Win+D",
+            Choice::Tool(Tool::Key(b'E')) => "Win+E",
+            Choice::Tool(Tool::Key(b'S')) => "Win+S",
+            Choice::Tool(Tool::Key(b'R')) => "Win+R",
+            Choice::Tool(Tool::Settings("")) => "Win+I",
+            Choice::Windows(Command::Back) => "Esc",
+            _ => "",
+        }
+    }
+
     fn warning(&self) -> bool {
         match self.choice {
             Choice::Close | Choice::End | Choice::Quit | Choice::EmptyBin | Choice::Restore => true,
@@ -204,7 +221,7 @@ impl Menu {
         let item = index.and_then(|i| d.items.get(i)).filter(|a| a.button == Button::App).cloned();
         let scale = d.scale();
         let screen = d.monitor.rect;
-        let width = 236.0_f32.min((screen.right - screen.left) as f32 / scale);
+        let width = 268.0_f32.min((screen.right - screen.left) as f32 / scale);
         let mut rows = Vec::new();
         let mut y = 7.0;
         let mut add = |label: &str, icon, choice, divider| {
@@ -212,13 +229,13 @@ impl Menu {
                 y += 9.0;
             }
             rows.push(Row {
-                rect: Rect::new(6.0, y, width - 12.0, 35.0),
+                rect: Rect::new(6.0, y, width - 12.0, MENU_ROW_H),
                 icon,
                 label: label.to_owned(),
                 choice,
                 divider,
             });
-            y += 35.0;
+            y += MENU_ROW_H;
         };
         if index.is_some_and(|i| d.items.get(i).is_some_and(|it| it.button == Button::Start)) {
             launcher::win_x(&mut add);
@@ -658,8 +675,10 @@ impl Menu {
                     } else {
                         c.icon(row.icon, ir, ink);
                     }
+                    let confirmation;
                     let label = if self.confirm && hot {
-                        "Click again to confirm"
+                        confirmation = format!("Confirm {}", row.label);
+                        &confirmation
                     } else {
                         &row.label
                     };
@@ -672,9 +691,24 @@ impl Menu {
                             c.line(Point::new(x, y + dy), Point::new(x + 4.0, y), Color::white(0.75), 1.5);
                         }
                     }
+                    let mut reserve = if sub { 66.0 } else { 50.0 };
+                    let hint = row.shortcut();
+                    let hint = if hint.is_empty() && hot && !sub { "Enter" } else { hint };
+                    if !hint.is_empty() {
+                        let style = TextStyle::new(12.0).right().color(palette::TEXT_DIM);
+                        let width = c.measure(hint, &style, 160.0).0.ceil() + 2.0;
+                        let needed = c.measure(label, &TextStyle::new(14.0).weight(Weight::Semibold), 500.0).0;
+                        if needed + width + 12.0 <= r.w - reserve {
+                            c.text(hint, Rect::new(r.right() - width - 12.0, r.y, width, r.h), &style);
+                            reserve += width + 12.0;
+                        }
+                    }
+                    if hot {
+                        c.fill_rrect(Rect::new(r.x + 2.0, r.center().y - 8.0, 2.5, 16.0), 1.25, ink);
+                    }
                     c.text(
                         label,
-                        Rect::new(r.x + 39.0, r.y, r.w - if sub { 66.0 } else { 45.0 }, r.h),
+                        Rect::new(r.x + 39.0, r.y, (r.w - reserve).max(0.0), r.h),
                         &TextStyle::new(14.0)
                             .weight(if hot || app.is_some() { Weight::Semibold } else { Weight::Regular })
                             .color(if danger || self.season != Season::None { ink } else { Color::white(0.97) }),
@@ -997,8 +1031,8 @@ impl DockWindow {
                 if e.divider {
                     y += 9.0;
                 }
-                let rect = Rect::new(6.0, y, width - 12.0, 35.0);
-                y += 35.0;
+                let rect = Rect::new(6.0, y, width - 12.0, MENU_ROW_H);
+                y += MENU_ROW_H;
                 Row {
                     rect,
                     label: e.label,
