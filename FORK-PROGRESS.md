@@ -2,6 +2,12 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
+**Windows x64 0.2.46 · Bản thử B đã đóng gói, chưa cài.** Nhánh `fix/hidden-items-046` từ `latest` tại `8d00aac`, mã `462cb22`. [Hướng dẫn thử](docs/release-notes/v0.2.46.md). Thư mục cục bộ `D:\Suihm\oyenza-studio\dist\0.2.46-B` có Setup, EXE, ZIP, SHA256SUMS và hướng dẫn. Chưa nhập vào latest, chưa đăng lên mạng. Products giữ 0.2.45.
+
+**Bước tiếp theo** thoát Oyenza rồi chạy Setup từ tài khoản Windows đang dùng. Kiểm tra About, khay ẩn và các mục trong hướng dẫn. Chờ Suihm xác nhận bản B trước khi làm C.
+
+### Bản ổn định · 02/01/2027
+
 **Windows x64 [0.2.45](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.45) · Đã phát hành ổn định.** Nhánh `fix/confirm-close-preview-intent` từ `d484d03`, mã `8ac9b58` đã nhập vào `latest`. [Gói Windows](builds/0.2.45/) · [Ghi chú](docs/release-notes/v0.2.45.md). Bao gồm giao diện 0.2.44 và ba sửa lỗi Taskbar, Alt+Tab và Start. Đã cập nhật Products.
 
 **Tiếp theo** kiểm tra bằng chuột thật với cửa sổ game và trình duyệt, hộp thoại lưu của trình soạn thảo, đổi biểu tượng lối tắt qua Explorer và cập nhật từ bản cài 0.2.43.
@@ -29,7 +35,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.45
+## Lộ trình Windows 0.2.34–0.2.46
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -142,6 +148,22 @@
 - [x] Đối chiếu kích thước, nội dung ảnh và biểu tượng thư mục của Start, kể cả các ứng dụng trong thư mục.
 - [x] Kiểm thử Windows, đóng gói và đối chiếu EXE của Setup với Portable.
 - [ ] Kiểm tra chuột thật, lớp ảnh DWM, hộp thoại lưu và nâng cấp tại chỗ.
+
+### 0.2.46 · Khay ẩn và thao tác cửa sổ · bản thử B
+
+- [x] Lưu ô, giữ chỗ cho ứng dụng tạm thoát, nhận diện qua lần đổi phiên bản MSIX, khôi phục biểu tượng đăng ký bằng GUID.
+- [x] Xem trước khi kéo, hủy thả ngoài, ghim và bỏ ghim, Esc, trạng thái tooltip. Làm rõ lựa chọn Alt+Tab, tiêu đề preview, thư mục tệp trùng tên và trạng thái tìm tệp.
+- [x] Đóng gói thử cục bộ, xác minh MSIX và EXE trong hai gói. Có danh sách thao tác và kết quả cần kiểm tra.
+- [ ] Nâng cấp trên tài khoản chính, thử với chuột và bàn phím thật, kiểm tra lại menu Vanguard, Discord, khay sau khi đăng nhập lại, DWM và nhiều màn hình. Thử truyền tệp ngoài sandbox.
+- [ ] Chờ xác nhận bản B trước khi làm C.
+
+## Nhật ký 02/01/2027 · Bản thử B · 0.2.46
+
+- Phiên trước ghi nhận 10 biểu tượng chưa ghim ở Explorer, Oyenza 0.2.45 hiện 9, thiếu Riot Vanguard. Bài thử với Explorer tìm lại vgtray.exe, Discord và không lặp khi quét lại. Khi ứng dụng chưa gửi callback, mục hiển thị “Chờ ứng dụng”. Chưa xác minh thao tác bấm lên Vanguard trên bản cài mới.
+- Nhật ký trước `target/046-workspace.log` có 1.220 đạt, 37 bỏ qua, 0 lỗi. `046-focus.log` có 15/15 đạt. Chạy lại trong CodexSandboxOffline có 13/13 bài tập trung đạt, gồm mô phỏng khay, DPI, Alt+Tab và Search. Toàn workspace đạt 1.201, bỏ qua 37, lỗi 19 liên quan socket, HTTP, chứng chỉ DTLS, DPAPI và quyền Registry trong môi trường này. Xem `target/046-recheck.log`. Không thay điều kiện kiểm thử. Notices, tokens, diff --check và build release đạt. Còn cảnh báo Rust.
+- EXE giải nén từ ZIP đạt 73/73 trạng thái Honey GPU 100% và 73/73 Pill phần mềm 125%. Cả hai self-test trả mã 1 do kiểm tra riêng phone-drop-server gặp lỗi socket 10013. Đối chứng 0.2.45 Honey cùng lỗi. Xem `target/qa-046-honey`, `target/qa-046-pill` và `target/qa-045-control`. Đã xem ảnh kéo, Alt+Tab và preview mô phỏng trong `target/046-shots`. Chưa đo tài nguyên lúc nghỉ.
+- Build Windows GNU, SDK và NSIS cục bộ. Đã kiểm tra VerifyOnly, chữ ký MSIX tự ký, JatevoLabs.OyenzaStudio 0.2.46.0 và quyền thông báo. SHA-256 nguồn và bản chép tại dist khớp. Setup 3.904.849 byte `35e8b75d411589c8361d6144fd5c998fe8d58b9a58d163cf7f98055f78e8bede`. ZIP 3.642.535 byte `2c8a7a2acbe4fcd04b26cd8c7b42684238d3c5b4d599f1d448df132913285808`. EXE 0.2.46 trong cả hai gói, bản build và bản chép cùng SHA-256 `331f5d42c618b03644b69055447a13524dc66708b5a82dd833a6042d393d85e2`.
+- Riêng Setup thử đã thêm sao lưu JSON trước nâng cấp vào %LOCALAPPDATA%\OyenzaBackups\Before-0.2.46. Đã thử với bốn tệp mẫu và kiểm tra mã băm. Tệp nguồn của bước này nằm trong `target/windows-046/setup/payload/Install.ps1` sau khi chạy package046.ps1, cần giữ bước này nếu đóng gói lại. Chưa chạy sao lưu thật. Chính sách phiên từ chối kiểm tra Appx ngoài sandbox, không thể cài cho tài khoản của Suihm. Không gỡ bản cũ, không đổi chứng chỉ trên máy.
 
 ## Nhật ký 02/01/2027 · Taskbar, Alt+Tab và Start · 0.2.45
 
