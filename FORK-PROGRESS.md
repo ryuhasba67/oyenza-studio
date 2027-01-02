@@ -2,9 +2,9 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.46 · Bản thử B đã đóng gói, chưa cài.** Nhánh `fix/hidden-items-046` từ `latest` tại `8d00aac`, mã `462cb22`. [Hướng dẫn thử](docs/release-notes/v0.2.46.md). Thư mục cục bộ `D:\Suihm\oyenza-studio\dist\0.2.46-B` có Setup, EXE, ZIP, SHA256SUMS và hướng dẫn. Chưa nhập vào latest, chưa đăng lên mạng. Products giữ 0.2.45.
+**Windows x64 0.2.47 · Bản thử C đã đóng gói.** Nhánh `feat/oyenza-c-047` tiếp nối bản B tại `a4679b2`, mã `dea490b`. [Hướng dẫn thử](docs/release-notes/v0.2.47.md). Thư mục `D:\Suihm\oyenza-studio\dist\0.2.47-C` có Setup, EXE, ZIP, SHA256SUMS.txt và Test-guide.txt. Chưa cài C cho tài khoản chính, chưa nhập vào `latest` hoặc đăng lên mạng. Products giữ 0.2.45.
 
-**Bước tiếp theo** thoát Oyenza rồi chạy Setup từ tài khoản Windows đang dùng. Kiểm tra About, khay ẩn và các mục trong hướng dẫn. Chờ Suihm xác nhận bản B trước khi làm C.
+**Bước tiếp theo** thoát Oyenza và chạy Setup 0.2.47 từ tài khoản Windows đang dùng, giữ nguyên bản cài cũ để nâng cấp. Kiểm tra About, Hidden items, Start, Settings, menu chuột phải và Undo với thông báo thật theo hướng dẫn. Bản portable không có định danh MSIX để đọc thông báo Windows.
 
 ### Bản ổn định · 02/01/2027
 
@@ -35,7 +35,7 @@
 - Ưu tiên chuyển động mượt, có ý nghĩa, dừng khi ổn định. Xem quy ước tương tác, kiểm thử và ghi công trong [AGENTS.md](AGENTS.md).
 - Mỗi dấu [x] ghi nhận đúng bước đã thực hiện. Kiểm thử Windows, đo hiệu năng và phát hành là các bước riêng.
 
-## Lộ trình Windows 0.2.34–0.2.46
+## Lộ trình Windows 0.2.34–0.2.47
 
 ### 0.2.34 · Ổn định, phản hồi giao diện và cập nhật riêng · đã phát hành
 
@@ -155,7 +155,23 @@
 - [x] Xem trước khi kéo, hủy thả ngoài, ghim và bỏ ghim, Esc, trạng thái tooltip. Làm rõ lựa chọn Alt+Tab, tiêu đề preview, thư mục tệp trùng tên và trạng thái tìm tệp.
 - [x] Đóng gói thử cục bộ, xác minh MSIX và EXE trong hai gói. Có danh sách thao tác và kết quả cần kiểm tra.
 - [ ] Nâng cấp trên tài khoản chính, thử với chuột và bàn phím thật, kiểm tra lại menu Vanguard, Discord, khay sau khi đăng nhập lại, DWM và nhiều màn hình. Thử truyền tệp ngoài sandbox.
-- [ ] Chờ xác nhận bản B trước khi làm C.
+- [x] Suihm đã thử B và đồng ý triển khai C.
+
+### 0.2.47 · Start, Settings, menu và thông báo · bản thử C
+
+- [x] Xem trước khi đổi vị trí trong Start và trong thư mục, báo số ứng dụng sau khi gộp. Làm rõ phím tắt, lựa chọn và thao tác xóa trong menu chuột phải.
+- [x] Tìm thiết lập bằng Ctrl+F, xác nhận hoặc hủy Reset theo nhóm. Giữ ứng dụng ghim, thư mục, vị trí khay và dữ liệu cá nhân.
+- [x] Cho phép Undo trong 10 giây sau Clear. Chỉ khôi phục đợt gần nhất còn hợp lệ, giữ thông báo mới ở trên.
+- [x] Chuyển các nhãn còn sót và bộ cài thử sang tiếng Anh. Giữ ngôn ngữ gốc của nội dung, tên người dùng đặt và lệnh do Windows cung cấp.
+- [x] Kiểm tra gói, chữ ký MSIX, sao lưu với dữ liệu mẫu và ảnh mô phỏng. Đã có danh sách thao tác thử trong Test-guide.txt.
+- [ ] Nâng cấp trên tài khoản chính, thử thông báo thật, khóa phiên, kiểm tra Vanguard và Discord sau đăng nhập lại, thao tác chuột và bàn phím trên nhiều màn hình. Chưa đo tài nguyên lúc nghỉ.
+
+## Nhật ký 02/01/2027 · Bản thử C · 0.2.47
+
+- Nhánh `feat/oyenza-c-047`, mã `dea490b`. Đã đối chiếu nhật ký Windows của phiên đóng gói. `target/047-workspace.log` có 1.224 đạt, 37 bỏ qua, 0 lỗi. `target/047-focus2.log` đạt 40/40, gồm khôi phục biểu tượng GUID với Explorer. Hai báo cáo `target/qa-047-honey` (GPU 100%) và `target/qa-047-pill` (phần mềm 125%) đều đạt 73/73, mã thoát 0.
+- Chạy lại trong CodexSandboxOffline đạt 39/39 bài ở `target/047-recheck.log`. Không chạy lại bài cần khay Explorer thật. Đã xem ảnh Start, khay, menu Win+X, Settings và thông báo mô phỏng. Tooltip dùng “Hidden items · Drag to rearrange” và “Waiting for app”. Kiểm tra notices và tokens đạt. Vẫn có cảnh báo Rust.
+- Chạy lại `target/verify047.ps1`, VerifyOnly, đối chiếu chữ ký tự ký, JatevoLabs.OyenzaStudio 0.2.47.0 và quyền userNotificationListener. SHA-256 nguồn và bản chép trong dist khớp. Setup 3.910.701 byte `9b7054b5f8b3749859b667ff4099e5108d230711b113b060ecbde47a6d3cb77f`. ZIP 3.655.083 byte `899b653b091744a843577d02b54182013ee04de55e46ce892531e26a2255f24a`. EXE 0.2.47 trong MSIX, ZIP, bản build và dist cùng SHA-256 `d31f2fc08e597a81f6227effb7eb2d49dd753a5de9b5afc599adeb811f87689e`.
+- Đã thử riêng hàm sao lưu trích từ Setup với thư mục rỗng và bốn tệp JSON mẫu, mã băm khớp, bỏ qua tệp ngoài danh sách. Khi đóng gói lại cần giữ `target/package047.ps1` và `target/047-templates` cục bộ. Chưa sao lưu dữ liệu thật, cài chứng chỉ hoặc nâng cấp ứng dụng trong phiên này. Thử tiếp theo hướng dẫn ở đầu nhật ký.
 
 ## Nhật ký 02/01/2027 · Bản thử B · 0.2.46
 
