@@ -2,9 +2,11 @@
 
 ## Bàn giao hiện tại · 02/01/2027
 
-**Windows x64 0.2.49 · Bản thử Hidden items.** Nhánh `fix/hidden-items-context` từ `latest` tại `d97b2b7`, mã `c0af1c1`. [Ghi chú](docs/release-notes/v0.2.49.md). Setup, ZIP, EXE và hướng dẫn thử nằm ở `D:\Suihm\oyenza-studio\dist\0.2.49-preview`. Chưa nhập vào latest, chưa thay bản đang chạy hoặc Products, chưa phát hành.
+**Windows x64 [0.2.49](https://github.com/ryuhasba67/oyenza-studio/releases/tag/v0.2.49) · Đã phát hành ổn định.** Đã nhập `fix/hidden-items-context` vào `latest`. Mã sửa `c0af1c1`, tag `v0.2.49` tại `342ebea`, [gói Windows](builds/0.2.49/) tại `b9c8a9f`. [Ghi chú](docs/release-notes/v0.2.49.md). Đã cập nhật EXE và ZIP trong `D:\Suihm\Products\Oyenza`. Giữ nguyên bản MSIX đang chạy.
 
-**Thử tiếp** menu và menu con của Discord, Vanguard bằng chuột thật, Esc khi menu có tiêu điểm, tự ẩn và nhiều màn hình. Bản ổn định gần nhất là 0.2.48.
+**Thử tiếp** nâng cấp MSIX, menu và menu con của Discord, Vanguard bằng chuột thật, Esc khi menu có tiêu điểm, tự ẩn và nhiều màn hình.
+
+### Bản trước · 0.2.48
 
 **Windows x64 0.2.48 · Đã đóng gói để phát hành.** Nhánh `latest` cục bộ, mã `5929669`, tag `v0.2.48` tại `ea45584` kèm [ghi chú](docs/release-notes/v0.2.48.md), [gói Windows](builds/0.2.48/) tại `dcdece8`. Chưa xác minh phát hành công khai. Khi chuẩn bị, GitHub và Products vẫn là 0.2.45.
 
@@ -180,13 +182,20 @@
 - [x] Nhập vào latest cục bộ và đóng gói lại phần giao diện Setup. Kiểm tra MSIX, EXE và SHA-256 của hai gói trong builds/0.2.48.
 - [ ] Đẩy latest và tag lên origin, đối chiếu tệp nháp, đánh dấu stable/latest, xác nhận bản tải xuống và Products.
 
-### 0.2.49 · Menu của Hidden items · bản thử
+### 0.2.49 · Menu của Hidden items · đã phát hành
 
 - [x] Giữ khay khi nhấp phải và di chuột sang menu. Nhường Esc cho menu. Bỏ qua nhấp phải vào ô trống và giữ cú nhấp trái khi chuột nhích trong cùng biểu tượng.
 - [x] Kiểm tra callback Windows, menu Win32, mô phỏng thao tác ở bốn cạnh và bốn DPI, kiểm tra các gói Windows x64.
+- [x] Đẩy latest và tag lên origin, xác minh bản nháp, phát hành stable/latest, tải lại ba tệp và kiểm tra bản chép vào Products.
 - [ ] Thử MSIX, menu tự vẽ và ứng dụng phản hồi chậm, chuột và Esc thật trên nhiều màn hình. Chưa đo tài nguyên khi nghỉ.
 
-## Nhật ký 02/01/2027 · Hidden items 0.2.49
+## Nhật ký 02/01/2027 · Phát hành 0.2.49
+
+- Đã nhập nhánh bằng fast-forward, giữ nguyên mã ứng dụng đã thử. Chạy lại 3/3 bài Hidden items, notices, tokens và diff --check đạt. Bỏ chữ preview trong lời dẫn NSIS, giữ nguyên MSIX và ZIP. `target/verify049stable.ps1` xác nhận VerifyOnly, chữ ký MSIX tự ký, JatevoLabs.OyenzaStudio 0.2.49.0 và quyền thông báo. Chưa cài đè, chưa thử chuột và Esc với ứng dụng bên ngoài.
+- GitHub Release `507511064` lúc 17:53 giờ Việt Nam trên `ryuhasba67/oyenza-studio`. Đã xác minh tag, trạng thái Latest, tên, kích thước và SHA-256 của cả ba tệp nháp và tệp tải lại tại `target/049-published-507511064` khớp `builds/0.2.49`. Setup 3.905.690 byte `2699d56052682350e3b02b01579ca309f85fa305dc15a8dfd47f4a41cc80d45d`. ZIP 3.650.595 byte `043a65a87e5bb5f15d232a98e7f4572c0ba9075533880faec73324c7b673502e`. SHA256SUMS.txt `2b6a9eed540973bbbfd25f0ac0347ed9f0536ca6e67cafb2fe659f5597104c7d`.
+- EXE 0.2.49 trong bản build, Setup, ZIP và Products cùng SHA-256 `9cd3afba8c631f8f7881a4f725edcec9f3d1a3370ed59b7f47c621b6eaa4d819`. ZIP tại Products khớp mã trên. Đã lưu lại EXE và ZIP 0.2.48 trong thư mục kiểm tra cục bộ. Không đổi main, upstream hoặc website.
+
+## Nhật ký 02/01/2027 · Bản thử Hidden items 0.2.49
 
 - Tái hiện lỗi đóng khi gửi callback, đóng khi rời khay, mất cú nhấp lệch 6 px và mở nhầm menu Taskbar trong `target/049-red.log` và `target/049-red2.log`. Giữ khay khi chờ menu, kiểm tra trạng thái menu mỗi 300 ms trong phiên chuột phải. Không tạo luồng mới. Khi kết thúc, kiểm tra lại vị trí con trỏ rồi áp dụng tự ẩn. Menu tự vẽ được nhận diện qua cửa sổ nổi mới của cùng tiến trình.
 - Windows GNU, `cargo test --workspace --locked --target x86_64-pc-windows-gnu --no-fail-fast` đạt 1.226, bỏ qua 38, không lỗi. Chạy riêng 20/20 bài trong số đó tại `target/049-ui.log`, `049-more-ui.log`, `049-guid.log`. Có thử phục hồi GUID với Explorer, gửi callback cho cửa sổ thử và nhận diện menu thật bằng TrackPopupMenu. Mô phỏng chuột ở dưới 100%, trên 125%, trái 150%, phải 200%. Bản test tắt đăng ký Esc toàn hệ thống. Đã xem ảnh khay, kéo thả, Start, menu sáng và tối, preview trong `target/049-shots`. Notices, tokens, diff --check đạt. Build release còn cảnh báo Rust.
